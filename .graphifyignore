@@ -1,0 +1,4 @@
+# graphify: files to leave out of the code graph (same syntax as .gitignore).
+# docs/assets/ holds minified build output (the compiled frontend and MapLibre),
+# not hand-written code; left in, it swamps the graph.
+docs/assets/
