@@ -19,6 +19,8 @@ You are working on FleetMind with nobody watching. Follow these rules exactly.
 - Use AGENT_MODE=rules for tests so tests never call Claude.
 - If the same error happens 3 times, stop that task, mark it `[!]` with the reason, and move on.
 - If a task is unclear, skip it, mark it `[?]` and write your question in the report.
+- Graphify is at `C:\Users\Admin\AppData\Roaming\Python\Python312\Scripts\graphify.exe`. At the start of a task, read graphify-out/GRAPH_REPORT.md. After finishing, run a code-only graph update.
+- If the weekly limit stops the run, the unfinished tasks stay on the list for tomorrow.
 
 ## Never
 - Never commit to, merge into or push `main`. Render deploys from `main`; only the owner merges.
