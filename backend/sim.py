@@ -161,6 +161,34 @@ class World:
             self.jobs[jid]["hazmat"] = self.jobs[jid]["cargo"] in HAZMAT_CARGO
             return self.jobs[jid]
 
+    # Demo tour: made-up orders, tagged "sample" everywhere they show. One is priced below its cost so the
+    # orders board has a "this order loses money" card to point at.
+    SAMPLE_ORDERS = [
+        {"pickup": "FREEPORT", "dropoff": "VALMIERA", "weight": 12000, "cargo": "timber",
+         "customer": "Baltic Wood (sample customer)", "price_eur": 110},     # costs about EUR 135: loses money
+        {"pickup": "RIX_CARGO", "dropoff": "JELGAVA", "weight": 600, "cargo": "medical supplies",
+         "customer": "Riga Pharma (sample customer)", "urgent": True},
+        {"pickup": "SALASPILS", "dropoff": "LIEPAJA", "weight": 8500, "cargo": "building materials",
+         "customer": "Kurzeme Build (sample customer)"},
+    ]
+
+    def add_sample_orders(self, by=None):
+        """Adds the demo tour's sample orders, unless they are still open from an earlier tour."""
+        with self.lock:
+            open_ = [j for j in self.jobs.values() if j.get("sample") and j["status"] != "delivered"]
+            if open_:
+                return [j["id"] for j in open_], False
+            ids = []
+            for s in self.SAMPLE_ORDERS:
+                job = self.new_job(urgent=s.get("urgent", False), pickup=s["pickup"], dropoff=s["dropoff"], weight=s["weight"])
+                job.update(cargo=s["cargo"], customer=s["customer"], sample=True, created_by=by,
+                           hazmat=s["cargo"] in HAZMAT_CARGO)
+                if "price_eur" in s:
+                    job["price_eur"] = s["price_eur"]
+                ids.append(job["id"])
+        self.add_log("Orchestrator", f"Demo tour: added sample orders {', '.join(ids)} [Sample data].")
+        return ids, True
+
     def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None,
                      deadline=None, customer=None):
         """A dispatcher or admin types in a new order. It goes into the queue like any other.

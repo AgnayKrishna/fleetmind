@@ -8,7 +8,7 @@ import { api } from '@/lib/api'
 import { eur } from '@/lib/fleet'
 import type { Approval, FleetState, Job } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { Badge, Btn } from '@/components/fm'
+import { Badge, Btn, SampleTag } from '@/components/fm'
 
 export interface NewOrder { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string; deadline?: string; customer?: string }
 
@@ -51,11 +51,13 @@ export function columnOf(j: Job, s: FleetState): Col {
 
 const placeName = (n: string) => n.replace(/\s*\(.*\)$/, '')
 
-export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatIf, onAssign, onCreate, onReview, onShowVehicle }: {
+export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteText, onPasteOpened, onWhatIf, onAssign, onCreate, onReview, onShowVehicle }: {
   state: FleetState
   canWrite: boolean
   newOrder: boolean
   onNewOrderClose: () => void
+  pasteText?: string | null        // demo tour: open "From a message" with this sample text
+  onPasteOpened?: () => void
   onWhatIf?: (o: { pickup: string; dropoff: string; weight: number; urgent: boolean }) => void
   onAssign: (jid: string, vid?: string) => Promise<boolean>
   onCreate: (o: NewOrder) => Promise<boolean>
@@ -85,6 +87,10 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatI
   const losing = econ ? jobs.filter(j => j.status !== 'delivered' && econ[j.id]?.loses_money).length : 0
   const [quoteOpen, setQuoteOpen] = useState(false)
   const [pasteOpen, setPasteOpen] = useState(false)
+  const [pasteInitial, setPasteInitial] = useState('')
+  useEffect(() => {
+    if (pasteText && canWrite) { setPasteInitial(pasteText); setPasteOpen(true); onPasteOpened?.() }
+  }, [pasteText, canWrite])   // eslint-disable-line react-hooks/exhaustive-deps
   const approvalFor = (j: Job) => state.approvals.find(a => `${a.title} ${a.summary}`.includes(j.id) || (j.vehicle && `${a.title} ${a.summary}`.includes(j.vehicle)))
 
   async function assign(jid: string, vid?: string) {
@@ -128,7 +134,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatI
       {canWrite && <NewOrderDialog open={newOrder} places={board?.places ?? []} onClose={onNewOrderClose}
         onWhatIf={onWhatIf && (o => { onNewOrderClose(); onWhatIf(o) })}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); onNewOrderClose() } return ok }} />}
-      {canWrite && pasteOpen && <PasteOrderDialog places={board?.places ?? []} onClose={() => setPasteOpen(false)}
+      {canWrite && pasteOpen && <PasteOrderDialog places={board?.places ?? []} initial={pasteInitial} onClose={() => { setPasteOpen(false); setPasteInitial('') }}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); setPasteOpen(false) } return ok }} />}
       {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} canEdit={state.me.role === 'logistics_admin'}
         onClose={() => setQuoteOpen(false)} onSaved={load} />}
@@ -201,8 +207,9 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
       <div className="text-[15px] leading-snug font-extrabold">{placeName(j.pickup.name)} → {placeName(j.dropoff.name)}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg{j.customer ? ` · ${j.customer}` : ''}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{when}</div>
-      {(j.priority === 'urgent' || j.hazmat) && (
+      {(j.priority === 'urgent' || j.hazmat || j.sample) && (
         <div className="flex flex-wrap gap-1.5">
+          {j.sample && <SampleTag />}
           {j.priority === 'urgent' && <Badge tone="act">Urgent</Badge>}
           {j.hazmat && <Badge tone="watch" title="ADR dangerous goods: needs a trained driver"><AlertTriangle className="mr-1 size-3" />Dangerous goods</Badge>}
         </div>
@@ -432,12 +439,13 @@ interface Draft {
 
 /** Orders from pasted text: read an email or message (simple rules on the server, no paid AI), check the draft,
  *  then Create order. Nothing is created before that button. */
-function PasteOrderDialog({ places, onClose, onCreate }: {
+function PasteOrderDialog({ places, initial, onClose, onCreate }: {
   places: { key: string; name: string }[]
+  initial?: string
   onClose: () => void
   onCreate: (o: NewOrder) => Promise<boolean>
 }) {
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initial ?? '')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [f, setF] = useState({ pickup: '', dropoff: '', weight: '', cargo: '', urgent: false, deadline: '', customer: '' })
   const [busy, setBusy] = useState(false)

@@ -17,6 +17,7 @@ import { NeedsYou } from '@/components/NeedsYou'
 import { AiTeam } from '@/components/AiTeam'
 import { VehicleSheet } from '@/components/VehicleSheet'
 import { WhatIfDialog, type WhatIfStart } from '@/components/WhatIf'
+import { Tour } from '@/components/Tour'
 import { ApprovalDialog, MessageDialog } from '@/components/Dialogs'
 import { Chat } from '@/components/Chat'
 import { VehicleSymbols } from '@/components/VehicleSymbols'
@@ -69,6 +70,9 @@ export default function App() {
   const [approvalId, setApprovalId] = useState<string | null>(null)
   const [msgFor, setMsgFor] = useState<string | null>(null)
   const [whatIf, setWhatIf] = useState<WhatIfStart | null>(null)
+  const [tourOn, setTourOn] = useState(false)
+  const [pasteText, setPasteText] = useState<string | null>(null)
+  const tourAsked = useRef(new URLSearchParams(location.search).get('tour') === '1')
   const [chat, setChat] = useState<{ open: boolean; q: { text: string; key: number } | null }>({ open: false, q: null })
   const [newOrder, setNewOrder] = useState(false)
   const liteMode = useLite()
@@ -116,6 +120,19 @@ export default function App() {
     const v = feed.state?.vehicles.find(x => x.id === id)
     if (v) setFocus({ lon: v.lon, lat: v.lat, zoom: 10, key: Date.now() })
   }, [feed.state, setPage])
+
+  // Demo tour (account menu, or ?tour=1 after signing in). The company admin also gets the sample orders.
+  const startTour = useCallback(async () => {
+    if (role === 'logistics_admin') {
+      try { await api('/api/demo/sample', {}) } catch { /* the tour works without them */ }
+    }
+    setWhatIf(null)
+    setPasteText(null)
+    setTourOn(true)
+  }, [role])
+  useEffect(() => {
+    if (tourAsked.current && user && feed.state) { tourAsked.current = false; startTour() }
+  }, [user, feed.state, startTour])
 
   // Offline: changes wait in a queue and send by themselves when the connection is back.
   const [queued, setQueued] = useState<QueuedChange[]>([])
@@ -210,6 +227,7 @@ export default function App() {
               ? <Btn tone="primary" className="h-[42px] min-h-0 rounded-[12px]" onClick={() => setNewOrder(true)}><Plus className="size-4" />New order</Btn>
               : undefined}
             lite={lite} liteAuto={liteMode.auto} liteReason={liteMode.reason} onLite={liteMode.toggle} onLiteReset={liteMode.reset}
+            onTour={startTour}
             onAsk={q => setChat({ open: true, q: { text: q, key: Date.now() } })}
             onEvent={type => write('/api/event', { type, vehicle_id: selected }, 'Event started. Watch the AI team.')}
             onWhatIf={() => setWhatIf(selected ? { kind: 'breakdown', vehicle: selected } : { kind: 'breakdown' })}
@@ -257,7 +275,7 @@ export default function App() {
             {page === 'activity' && <ActivityPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onUndo={undoAction} />}
             {page === 'orders' && (
               <OrdersPage state={s} canWrite={canWrite} newOrder={newOrder} onNewOrderClose={() => setNewOrder(false)}
-                onWhatIf={o => setWhatIf({ kind: 'order', ...o })}
+                onWhatIf={o => setWhatIf({ kind: 'order', ...o })} pasteText={pasteText} onPasteOpened={() => setPasteText(null)}
                 onAssign={async (jid, vid) => !!(await write<{ ok: boolean }>(`/api/orders/${encodeURIComponent(jid)}/assign`, { vehicle_id: vid ?? null },
                   vid ? `${jid} assigned to ${vid}` : `${jid} assigned`))}
                 onCreate={async o => {
@@ -285,6 +303,11 @@ export default function App() {
 
       <ApprovalDialog approval={approval} onClose={() => setApprovalId(null)} onDecide={decide} />
       {whatIf && s && <WhatIfDialog start={whatIf} state={s} onClose={() => setWhatIf(null)} />}
+      {tourOn && s && <Tour onEnd={() => { setTourOn(false); setPasteText(null); setWhatIf(null) }}
+        ctx={{ state: s, canWrite, setPage, selectVehicle,
+          openWhatIf: st => setWhatIf(st),
+          // clear first, so going Back to this step opens the dialog again
+          openPaste: text => { setPasteText(null); window.setTimeout(() => setPasteText(text), 0) } }} />}
       <MessageDialog vehicle={msgFor} driver={s?.vehicles.find(v => v.id === msgFor)?.driver ?? 'the driver'}
         onClose={() => setMsgFor(null)}
         onSend={async text => { const r = await write(`/api/vehicles/${encodeURIComponent(msgFor!)}/message`, { text }, 'Message sent'); if (r) setMsgFor(null) }} />

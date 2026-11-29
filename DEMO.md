@@ -25,3 +25,22 @@ Open **💬 Ask the agents** → "Which jobs are at risk and what did fuel cost 
 KPI strip: on-time %, cost per km, CO₂, auto vs approved decisions. "Sonnet runs the orchestration, Haiku runs the specialists, all on a normal Claude subscription through Claude Code. The public version runs on Railway and GitHub Pages in rules mode."
 
 **If Claude is slow:**, the same buttons still work. The rules engine answers in under a second and the log shows "rules fallback".
+
+---
+
+## Built-in demo tour (new dashboard)
+
+The dashboard has its own guided 5-minute tour. Start it from the account menu (**Demo tour (5 min)**) or open the site with **`/?tour=1`** and sign in.
+
+- A panel in the bottom-right corner gives each step: what is on screen, one line to say, and a timer against 5:00. **Next** moves the app by itself (page, vehicle, dialogs). Clicking Next also closes any dialog the step opened.
+- The 8 steps:
+  1. the live fleet
+  2. Needs you
+  3. the driving-time co-pilot
+  4. orders that lose money
+  5. an order from an email
+  6. what if a truck breaks down
+  7. Undo teaches the team
+  8. what is real and what is sample
+- **Sign in as the company admin (`admin`) for the full tour.** It then adds three sample orders tagged "Sample data" (sample customers; the Baltic Wood one loses money) and opens the email step with a sample email. With **View as guest** the tour still works, but read only: no sample orders and no email dialog.
+- Everything made up is tagged "Sample data". The last step says what is real (routing, EU driving-time rules, decision rules) and what is sample (fleet, customers, prices, fuel stations).

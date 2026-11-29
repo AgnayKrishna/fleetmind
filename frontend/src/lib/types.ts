@@ -110,6 +110,7 @@ export interface Job {
   window_end: number
   window_end_str: string
   customer?: string
+  sample?: boolean              // made-up order from the demo tour, shown with a "Sample data" tag
   est_km: number
   late: boolean
   customer_notified: boolean

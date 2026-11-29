@@ -394,6 +394,13 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
     return r
 
 
+@app.post("/api/demo/sample")
+def demo_sample(request: Request):
+    """Demo tour: add the sample orders (tagged sample, one loses money). Company admin only."""
+    ids, added = world.add_sample_orders(by=request.state.user["name"])
+    return {"ok": True, "orders": ids, "added": added}
+
+
 @app.get("/api/memory")
 def company_memory():
     """What people said when they undid AI actions, newest first, and which kinds need approval."""

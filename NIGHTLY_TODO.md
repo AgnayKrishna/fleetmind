@@ -14,7 +14,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **Learning from Undo.** When someone undoes an AI action, ask for a reason and store it as company memory. Make "Ask me first next time" a real setting that makes that action type need approval.
 - [x] **What-if simulator.** "What if truck X breaks down, or this order is added?" Show which deliveries become late and the cost, without changing any real data. Add tests.
 - [x] **Orders from pasted text.** Paste an email or message and get a draft order to approve. Use simple rules, no paid API. Never create the order without approval.
-- [ ] **Demo tour.** A guided 5-minute scenario with sample data tagged "Sample data", for a professor or carrier meeting.
+- [x] **Demo tour.** A guided 5-minute scenario with sample data tagged "Sample data", for a professor or carrier meeting.
 
 ## Daytime (DAY mode, 1-2 tasks only)
 
