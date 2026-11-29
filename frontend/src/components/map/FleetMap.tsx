@@ -6,10 +6,16 @@ import * as maplibregl from 'maplibre-gl'
 import type { FilterSpecification, GeoJSONSource, StyleSpecification } from 'maplibre-gl'
 import type { FeatureCollection } from 'geojson'
 import 'maplibre-gl/dist/maplibre-gl.css'
+// MapLibre 6 looks for its worker next to its own bundle (assets/maplibre-gl-worker.mjs), but Vite
+// doesn't copy that file, so the worker failed to load and the map stayed blank. Ship it as an
+// asset and point MapLibre at it.
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { STATUS, isMoving, isTruck, statusOf, VEHICLE_COLOR } from '@/lib/fleet'
 import { tileUrl } from '@/lib/api'
 import type { FleetState, Vehicle } from '@/lib/types'
 import type { Theme } from '@/hooks/useTheme'
+
+maplibregl.setWorkerUrl(workerUrl)
 
 const TOKENS = {
   light: { bg: '#ECEDEF', water: '#D5E1EA', park: '#DFE8DD', road: '#FFFFFF', minor: '#F6F6F7', label: '#80848B',
@@ -306,6 +312,13 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     src.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } })
   }
 
-  return <div ref={box} className={'absolute inset-0 transition-[filter] duration-500' + (offline ? ' grayscale-[0.85] opacity-80' : '')}
-    aria-label="Live map of the fleet" role="region" />
+  // MapLibre adds `.maplibregl-map { position: relative }` to the element it gets. That CSS has no
+  // cascade layer, so it beats Tailwind's `absolute inset-0` and the map shrank to its content height
+  // (a 300 px strip, often empty). The outer div does the positioning; MapLibre gets a full-size inner div.
+  return (
+    <div className={'absolute inset-0 transition-[filter] duration-500' + (offline ? ' grayscale-[0.85] opacity-80' : '')}
+      aria-label="Live map of the fleet" role="region">
+      <div ref={box} className="fm-map h-full w-full" />
+    </div>
+  )
 }

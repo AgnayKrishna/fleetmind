@@ -1,4 +1,5 @@
 """FleetMind API. Run: uvicorn backend.app:app --port 8000"""
+import mimetypes
 import os
 import threading
 import time
@@ -18,6 +19,10 @@ from .db import Store
 from .gtm import GtmAgent
 from .data import LOCATIONS
 from .sim import World, clock_str
+
+# The map's worker is docs/assets/maplibre-gl-worker-*.mjs. Browsers refuse a module worker that isn't
+# served as JavaScript, and some systems' MIME tables don't know .mjs.
+mimetypes.add_type("text/javascript", ".mjs")
 
 def _load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
     """KEY=value lines from .env (TOMTOM_API_KEY, HERE_API_KEY, ...). Never overrides real env vars,
@@ -471,7 +476,10 @@ def allowed_origins():
 
 def tile_origin_ok(request):
     """Origin (or Referer) must match ALLOWED_ORIGINS. An entry without a port allows any port.
-    The backend's own pages (same host) are always allowed."""
+    The backend's own pages (same host) are always allowed, also when the browser sends no Referer
+    (strict referrer policy or a privacy extension): it still sends Sec-Fetch-Site, which pages can't set."""
+    if request.headers.get("sec-fetch-site") == "same-origin":
+        return True
     src = _parse_origin(request.headers.get("origin")) or _parse_origin(request.headers.get("referer"))
     if not src:
         return False

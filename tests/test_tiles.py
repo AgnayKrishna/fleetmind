@@ -41,6 +41,9 @@ def tomtom(monkeypatch):
     {"Referer": "http://localhost:8000/index.html"}, {"Origin": "http://127.0.0.1:5173"},
     {"Referer": "https://agnaykrishna.github.io/fleetmind/?ref=x"}, {"Origin": "https://fleetmind-brr9.onrender.com"},
     {"Referer": "http://testserver/"},                                 # the backend's own pages (same host)
+    {"Referer": "http://localhost:5173/"},                             # Vite dev server (npm run dev)
+    {"Referer": "http://localhost:8000/", "Host": "127.0.0.1:8000"},   # opened as localhost, proxied to 127.0.0.1
+    {"Sec-Fetch-Site": "same-origin"},                                 # same page, browser sent no Referer
 ])
 def test_allowed_origins_get_tiles(tomtom, headers):
     r = TestClient(app).get(TILE, headers=headers)
@@ -52,6 +55,7 @@ def test_allowed_origins_get_tiles(tomtom, headers):
     {}, {"Referer": "https://evil.example/map"}, {"Origin": "https://agnaykrishna.github.io.evil.example"},
     {"Origin": "https://fleetmind-brr9.onrender.com.evil.example"}, {"Referer": "not a url"},
     {"Origin": "http://fleetmind-brr9.onrender.com"},                  # wrong scheme
+    {"Sec-Fetch-Site": "cross-site", "Referer": "https://evil.example/"},
 ])
 def test_other_sites_are_refused(tomtom, headers):
     assert TestClient(app).get(TILE, headers=headers).status_code == 403

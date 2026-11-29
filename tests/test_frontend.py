@@ -38,6 +38,30 @@ def test_root_serves_the_react_app():
     assert css and all(client.get("/" + c).status_code == 200 for c in css)
 
 
+def test_map_worker_is_shipped_and_found():
+    """The blank map on localhost: MapLibre 6 loads assets/maplibre-gl-worker.mjs, which Vite didn't copy (404),
+    so no tiles were drawn. The build must ship the worker and the bundle must point MapLibre at that file."""
+    workers = sorted((ROOT / "docs" / "assets").glob("maplibre-gl-worker*.mjs"))
+    assert workers, "docs/assets has no MapLibre worker; rebuild the frontend"
+    _, js = bundle()
+    maplib = "\n".join(client.get("/assets/" + p.name).text
+                       for p in (ROOT / "docs" / "assets").glob("maplibre-*.js"))
+    assert any(w.name in js + maplib for w in workers), "no bundle refers to the shipped worker file"
+    for w in workers:
+        r = client.get("/assets/" + w.name)
+        assert r.status_code == 200 and "javascript" in r.headers["content-type"]
+
+
+def test_map_element_is_not_fighting_maplibre_css():
+    """MapLibre's own `.maplibregl-map { position: relative }` (no cascade layer) beats Tailwind's `absolute`,
+    which shrank the map to a 300 px strip. The element MapLibre gets must be sized with h-full, not inset-0."""
+    src = (ROOT / "frontend" / "src" / "components" / "map" / "FleetMap.tsx").read_text(encoding="utf-8")
+    assert re.search(r'<div ref=\{box\} className="[^"]*\bh-full\b', src)
+    assert "setWorkerUrl(" in src
+    css = (ROOT / "frontend" / "src" / "index.css").read_text(encoding="utf-8")
+    assert re.search(r"\.fm-veh\s*\{\s*position:\s*absolute", css)   # markers must not sit in normal flow
+
+
 def test_classic_and_driver_pages_still_served():
     assert 'id="attn"' in client.get("/classic.html").text
     assert 'data-action="delivered"' in client.get("/driver.html").text

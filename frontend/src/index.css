@@ -187,7 +187,9 @@
 .num { font-weight: 800; letter-spacing: -0.4px; font-variant-numeric: tabular-nums; }
 
 /* map markers */
-.fm-veh { position: relative; width: 0; height: 0; cursor: pointer; }
+/* absolute, like MapLibre's own .maplibregl-marker: relative put every marker in normal flow at the
+   top-left of the map, so the trucks ended up away from their real positions */
+.fm-veh { position: absolute; width: 0; height: 0; cursor: pointer; }
 .fm-veh .halo { position: absolute; left: 50%; top: 50%; border-radius: 50%; transform: translate(-50%, -50%); }
 .fm-veh .pulse { animation: fm-pulse 2.4s ease-out infinite; }
 .fm-veh .body { position: absolute; left: 50%; top: 50%; transform-origin: 0 0; }
