@@ -158,7 +158,12 @@ export interface AiAction {
   undone_by?: string
   instead?: string
   undone_at?: string
+  undo_reason?: string | null
+  kind?: string | null           // assign | reroute | service_trip | customer_notice
 }
+
+/** Company memory: why someone undid an AI action (GET /api/memory). */
+export interface MemoryItem { id: number; kind: string | null; agent: string; action: string; reason: string; ask_first: boolean; by: string | null; created_at: string }
 
 export interface Kpi {
   delivered: number
@@ -216,5 +221,7 @@ export interface FleetState {
   me: { role: Role; trucks: string[] | null; approval_limit_eur: number | null; can_write: boolean; admin_name: string }
   company: { name: string }
   actions: AiAction[]
+  ask_first?: string[]                       // AI action kinds that need approval ("Ask me first")
+  action_kinds?: Record<string, string>      // kind -> label
   gtm_kpi: { leads: number; sent: number; replies: number; opens: number } | null
 }

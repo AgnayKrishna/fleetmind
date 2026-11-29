@@ -11,7 +11,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **New driver page.** Make the new app driver.html, keep the old one as driver-classic.html. Check the amber theme on a phone-sized screen.
 - [x] **Driving-time co-pilot.** Per driver: drive time left today and this week, next required break and rest under the EU rules (561/2006), with a warning before a driver runs out. Show it in "My shift", the control centre alerts and the driver app. Add tests for the rules.
 - [x] **Profit-aware quotes.** A quote calculator using fuel, driver time, tolls and the company's margin, stored as company settings. Show a "this order loses money" warning on the orders board. Only the company admin sees prices. Add the permission tests.
-- [ ] **Learning from Undo.** When someone undoes an AI action, ask for a reason and store it as company memory. Make "Ask me first next time" a real setting that makes that action type need approval.
+- [x] **Learning from Undo.** When someone undoes an AI action, ask for a reason and store it as company memory. Make "Ask me first next time" a real setting that makes that action type need approval.
 - [ ] **What-if simulator.** "What if truck X breaks down, or this order is added?" Show which deliveries become late and the cost, without changing any real data. Add tests.
 - [ ] **Orders from pasted text.** Paste an email or message and get a draft order to approve. Use simple rules, no paid API. Never create the order without approval.
 - [ ] **Demo tour.** A guided 5-minute scenario with sample data tagged "Sample data", for a professor or carrier meeting.

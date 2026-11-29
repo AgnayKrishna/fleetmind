@@ -42,6 +42,8 @@ store = Store()
 job_seq, appr_seq = store.next_seq()
 world = World(seed=int(os.getenv("SEED", "7")), job_seq=job_seq, appr_seq=appr_seq)
 team = AgentTeam(world)
+world.ask_first_kinds = set(store.get_settings(auth.DEFAULT_SETTINGS)["ask_first"]) & set(world.ACTION_KINDS)
+world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
 gtm = GtmAgent(world, store)
 store.seed_users(auth.DEMO_USERS, auth.hash_password)
 for _u in auth.DEMO_USERS:
@@ -302,6 +304,8 @@ def state(request: Request, since: int = 0):
     for v in s["vehicles"]:
         v["mine"] = mine is None or v["id"] in mine
     s["actions"] = actions_for(user)[:60]
+    s["ask_first"] = sorted(world.ask_first_kinds)
+    s["action_kinds"] = world.ACTION_KINDS
     if role not in auth.ADMIN_VIEW:        # customer prices, revenue and profit are for the company admin
         s["jobs"] = [{k: v for k, v in j.items() if k not in auth.PRICE_FIELDS} for j in s["jobs"]]
         for k in auth.REVENUE_KPIS:
@@ -327,16 +331,54 @@ def actions(request: Request):
     return {"ok": True, "actions": actions_for(request.state.user)}
 
 
+class UndoIn(BaseModel):
+    reason: str | None = None       # why: kept as company memory
+    ask_first: bool = False         # company admin: this kind of action needs approval from now on
+
+
+def set_ask_first(kinds, who):
+    kinds = sorted(set(kinds))
+    store.set_setting("ask_first", kinds, by=who)
+    world.ask_first_kinds = set(kinds)
+
+
 @app.post("/api/actions/{aid}/undo")
-def undo_action(aid: str, request: Request):
+def undo_action(aid: str, request: Request, body: UndoIn | None = None):
     user = request.state.user
+    body = body or UndoIn()
     a = next((x for x in world.actions_view() if x["id"] == aid), None)
     if not a:
         return JSONResponse({"ok": False, "error": "unknown action"}, status_code=404)
     if not can_undo(user, a):
         return JSONResponse({"ok": False, "error": "you can only undo AI actions on your own trucks"}, status_code=403)
-    r = world.undo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})")
-    return r if r["ok"] else JSONResponse(r, status_code=409)
+    if body.ask_first and user["role"] not in auth.ADMIN:
+        return JSONResponse({"ok": False, "error": f"only the company admin ({admin_name()}) can turn on Ask me first"},
+                            status_code=403)
+    if body.ask_first and a.get("kind") not in world.ACTION_KINDS:
+        return JSONResponse({"ok": False, "error": "Ask me first isn't available for this kind of action"}, status_code=422)
+    reason = (body.reason or "").strip()[:300] or None
+    who = f"{user['name']} ({user['username']}, {user['role']})"
+    r = world.undo_action(aid, by=who, reason=reason)
+    if not r["ok"]:
+        return JSONResponse(r, status_code=409)
+    if reason:                       # company memory: the agents see it next time (see AgentTeam._decide)
+        m = store.add_memory(r["kind"], r["agent"], r["text"], reason, body.ask_first, by=user["name"])
+        with world.lock:
+            world.memory = (world.memory + [m])[-200:]
+        r["memory"] = m
+    if body.ask_first:
+        set_ask_first(world.ask_first_kinds | {r["kind"]}, user["name"])
+        world.add_log("Fleet manager", f"{user['name']} turned on Ask me first for "
+                      f"{world.ACTION_KINDS[r['kind']].lower()}: the AI team will ask before doing it.", "approval")
+    r["ask_first"] = sorted(world.ask_first_kinds)
+    return r
+
+
+@app.get("/api/memory")
+def company_memory():
+    """What people said when they undid AI actions, newest first, and which kinds need approval."""
+    return {"ok": True, "memory": store.list_memory(), "ask_first": sorted(world.ask_first_kinds),
+            "kinds": world.ACTION_KINDS}
 
 
 class SettingsIn(BaseModel):
@@ -348,6 +390,7 @@ class SettingsIn(BaseModel):
     pricing_toll_truck_eur_km: float | None = None
     pricing_toll_van_eur_km: float | None = None
     pricing_margin_pct: float | None = None
+    ask_first: list[str] | None = None     # action kinds that need approval (World.ACTION_KINDS)
 
 
 def visible_settings(user):
@@ -370,6 +413,15 @@ def set_settings(body: SettingsIn, request: Request):
     for k, v in pricing.items():
         if err := quotes.check(k, v):
             return JSONResponse({"ok": False, "error": err}, status_code=422)
+    if body.ask_first is not None:
+        bad = [k for k in body.ask_first if k not in world.ACTION_KINDS]
+        if bad:
+            return JSONResponse({"ok": False, "error": f"unknown action kinds: {', '.join(bad[:5])}"}, status_code=422)
+        before = set(world.ask_first_kinds)
+        set_ask_first(body.ask_first, who)
+        for k in sorted(set(body.ask_first) ^ before):
+            world.add_log("Fleet manager", f"{who} turned {'on' if k in world.ask_first_kinds else 'off'} Ask me first "
+                          f"for {world.ACTION_KINDS[k].lower()}.", "approval")
     for k, v in pricing.items():
         store.set_setting(k, round(v, 4), by=who)
     if pricing:

@@ -88,9 +88,14 @@ class AgentTeam:
             self.w.add_log("Orchestrator", f"Error while handling event: {e}", "alert")
 
     def _decide(self, event, title, situation, decider, options, rule_choice, advisors, risk_of, apply,
-                fallback=None):
-        """Shared flow: specialists -> orchestrator -> risk policy -> apply or approval."""
+                fallback=None, kind=None):
+        """Shared flow: specialists -> orchestrator -> risk policy -> apply or approval.
+        kind: the action kind (World.ACTION_KINDS). If the company set "Ask me first" for it, it is never
+        applied automatically. What people said when they undid this kind before goes to the LLM too."""
         w = self.w
+        lessons = [m["reason"] for m in w.memory if m.get("kind") == kind and m.get("reason")][-5:] if kind else []
+        if lessons:
+            situation = dict(situation, company_memory=lessons)
         names = [decider] + [a[0] for a in advisors]
         w.add_log("Orchestrator", f"{title}. Calling: {', '.join(names)}.", "info",
                   model=model_label("orchestrator") if llm.enabled() else "rules engine")
@@ -140,6 +145,10 @@ class AgentTeam:
         risk = risk_of(choice)
         if llm_risk == "high":
             risk = "high"
+        asked = bool(kind and w.ask_first(kind))
+        if asked:
+            risk = "high"
+            summary = f"{summary} (Ask me first is on for {w.ACTION_KINDS[kind].lower()}.)"
         if risk == "low":
             apply(choice)
             w.kpi["auto_decisions"] += 1
@@ -155,8 +164,8 @@ class AgentTeam:
                 w.approvals[aid] = {"id": aid, "event": event, "title": title, "summary": summary,
                                     "options": options, "recommended": choice, "state": "pending",
                                     "created": clock_str(w.sim), "notes": notes, "apply": apply,
-                                    "fallback": fallback, "cost_eur": cost}
-            w.add_log("Orchestrator", f"High risk, needs manager approval ({aid}): {summary}", "approval",
+                                    "fallback": fallback, "cost_eur": cost, "ask_first": kind if asked else None}
+            w.add_log("Orchestrator", f"{'Ask me first' if asked else 'High risk'}, needs manager approval ({aid}): {summary}", "approval",
                       model=model_label("orchestrator") if llm.enabled() else "rules engine")
 
     @staticmethod
@@ -301,11 +310,11 @@ class AgentTeam:
             w.add_log("Route Agent", text, "decision")
             if moved:
                 w.record_action("Route Agent", f"Rerouted {', '.join(moved)} around {zone['label']}.", moved,
-                                undo=self._undo_reroute(moved, zone["id"]))
+                                undo=self._undo_reroute(moved, zone["id"]), kind="reroute")
 
         self._decide("traffic", f"Traffic incident near {place}", situation, "Route Agent", options, rule,
                      [("Fuel & Cost Agent", f"Detour adds {extra_km:.0f} km (about EUR {extra_cost} fuel); a late delivery costs EUR {PRICES['late_penalty_eur']}.")],
-                     lambda c: "low", apply)
+                     lambda c: "low", apply, kind="reroute")
 
     def _weather(self, vehicle_id, source):
         w = self.w
@@ -355,12 +364,13 @@ class AgentTeam:
             if choice in ("notify_extend", "hold_long_haul") and at_risk:
                 # customers have been told: a message already sent can't be taken back
                 w.record_action("Dispatch Agent", f"Told {len(at_risk)} customer(s) about weather delays and "
-                                "extended their time windows by 60 min.", sorted({r["vehicle"] for r in at_risk}))
+                                "extended their time windows by 60 min.", sorted({r["vehicle"] for r in at_risk}),
+                                kind="customer_notice")
 
         self._decide("weather", "Severe weather warning for Latvia", situation, "Route Agent", options, rule,
                      [("Maintenance Agent", f"Cold weather: check tyres and brakes on trucks; {len(evs)} EVs lose about 20% range below 0°C."),
                       ("Fuel & Cost Agent", f"Slower speeds raise fuel use per hour; late penalty is EUR {PRICES['late_penalty_eur']} per job.")],
-                     lambda c: "high" if c == "hold_long_haul" else "low", apply)
+                     lambda c: "high" if c == "hold_long_haul" else "low", apply, kind="customer_notice")
 
     def _breakdown(self, vehicle_id, source):
         w = self.w
@@ -490,12 +500,47 @@ class AgentTeam:
                                                          if c["bumps_job"] else ".")
             w.add_log("Dispatch Agent", text, "decision")
             w.record_action("Dispatch Agent", f"Urgent order {text}", [c["vehicle"]],
-                            undo=w._undo_assignment(c["vehicle"], jid), job=jid)
+                            undo=w._undo_assignment(c["vehicle"], jid), job=jid, kind="assign")
 
         self._decide("urgent_order", f"Urgent order {jid}", situation, "Dispatch Agent", options, rule,
                      [("Route Agent", f"Best ETA {best['eta'][-5:]} vs deadline {clock_str(job['window_end'])[-5:]}."),
                       ("Fuel & Cost Agent", f"Trip energy cost about EUR {best['energy_cost_eur']}.")],
-                     risk, apply)
+                     risk, apply, kind="assign")
+
+    def _send_for_service(self, v, due, approved=False):
+        w = self.w
+        v["service_pending"] = True
+        d = loc(v["home"])
+        w.request_route(v, d["lat"], d["lon"], "to_depot")
+        if not approved:
+            w.kpi["auto_decisions"] += 1
+        text = (f"{v['id']} due for service ({max(0, due)} km left, health "
+                f"{v['health']}%). Sent to {d['name']}{' (approved)' if approved else ' while idle'}.")
+        w.add_log("Maintenance Agent", text, "decision")
+        w.record_action("Maintenance Agent", text, [v["id"]], undo=self._undo_service_trip(v["id"]), kind="service_trip")
+
+    def _propose_service(self, v, due):
+        """Ask me first (service trips): an approval; Not now snoozes the vehicle for 3 sim hours."""
+        w, vid = self.w, v["id"]
+        v["service_proposed"] = True
+
+        def apply(choice):
+            with w.lock:
+                x = w.vehicles[vid]
+                x["service_proposed"] = False
+                if choice != "send":
+                    x["service_snooze_until"] = w.sim + 180
+                    return
+                if x["status"] != "idle":
+                    w.add_log("Maintenance Agent", f"{vid} is busy now; it goes for service when it is free again.", "info")
+                    return
+                self._send_for_service(x, x["service_km"] - x["km_since_service"], approved=True)
+
+        w.propose("service_trip", "Maintenance Agent", f"Send {vid} for service?",
+                  f"{vid} has {max(0, round(due))} km to its service and {v['health']}% health. It is idle now; "
+                  f"sending it to {loc(v['home'])['name']} keeps it off the road for a while.",
+                  [{"id": "send", "label": f"Send {vid} now", "cost_eur": 0},
+                   {"id": "later", "label": "Not now (ask again in 3 h)", "cost_eur": 0}], "send", apply, fallback="later")
 
     # ================= periodic background checks (rules, no LLM) =================
     def periodic(self, w, now):
@@ -517,15 +562,12 @@ class AgentTeam:
                     continue
                 due = v["service_km"] - v["km_since_service"]
                 if due < 1500 or v["health"] < 45:
-                    v["service_pending"] = True
-                    d = loc(v["home"])
-                    w.request_route(v, d["lat"], d["lon"], "to_depot")
                     sent += 1
-                    w.kpi["auto_decisions"] += 1
-                    text = (f"{v['id']} due for service ({max(0, due)} km left, health "
-                            f"{v['health']}%). Sent to {d['name']} while idle.")
-                    w.add_log("Maintenance Agent", text, "decision")
-                    w.record_action("Maintenance Agent", text, [v["id"]], undo=self._undo_service_trip(v["id"]))
+                    if w.ask_first("service_trip"):
+                        if not v.get("service_proposed"):
+                            self._propose_service(v, due)
+                        continue
+                    self._send_for_service(v, due)
             for v in w.vehicles.values():
                 if v["use_mult"] > 1.2 and not v.get("anomaly_flagged") and v["trip_km"] > 20:
                     v["anomaly_flagged"] = True

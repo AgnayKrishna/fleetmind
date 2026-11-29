@@ -174,9 +174,11 @@ export default function App() {
     else if (r && !r.ok) toast.error(r.error ?? 'Not applied')
   }
 
-  async function undoAction(a: AiAction) {
-    const r = await write<{ ok: boolean; instead?: string; error?: string }>(`/api/actions/${encodeURIComponent(a.id)}/undo`, {})
-    if (r?.ok) toast.success(`Undone. ${r.instead ?? ''}`)
+  async function undoAction(a: AiAction, reason: string, askFirst: boolean) {
+    const r = await write<{ ok: boolean; instead?: string; error?: string }>(`/api/actions/${encodeURIComponent(a.id)}/undo`,
+      { reason, ask_first: askFirst })
+    if (r?.ok) toast.success(`Undone. ${r.instead ?? ''}${askFirst ? ' From now on the AI team asks you first.' : ' The team will remember why.'}`)
+    else if (r && !r.ok) toast.error(r.error ?? 'Not undone')
     return !!r?.ok
   }
 

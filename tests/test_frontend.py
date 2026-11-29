@@ -160,6 +160,19 @@ def test_driving_time_co_pilot_in_bundles():
         assert needle in djs, needle
 
 
+def test_learning_from_undo_in_bundle():
+    _, js = bundle()
+    for needle in ("Undo this?", "The AI team remembers it next time", "Ask me first next time", "What the team learned",
+                   "/api/memory", "ask_first", "Driver needs rest"):
+        assert needle in js, needle
+
+
+def test_quotes_in_bundle():
+    _, js = bundle()
+    for needle in ("This order loses money", "Low margin", "Pricing settings", "/api/quote", "pricing_margin_pct"):
+        assert needle in js, needle
+
+
 def test_lite_mode_in_bundle():
     _, js = bundle()
     for needle in ("Lite mode", "fmLite", "(max-width: 1440px), (max-height: 800px)", "prefers-reduced-transparency",

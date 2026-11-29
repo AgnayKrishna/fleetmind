@@ -63,7 +63,8 @@ PERMISSIONS = [
     ("POST", r"/api/users/[^/]+/trucks", ADMIN),
     ("POST", r"/api/event", ADMIN),
     ("POST", r"/api/approvals/[^/]+", DISPATCH),          # employee: up to the approval limit
-    ("POST", r"/api/actions/[^/]+/undo", DISPATCH),       # employee: own trucks only
+    ("POST", r"/api/actions/[^/]+/undo", DISPATCH),       # employee: own trucks only; Ask me first: admin only
+    ("GET", r"/api/memory", STAFF),                       # reasons for undos, and which kinds need approval
     ("GET", r"/api/orders/board", STAFF),       # prices stripped for everyone but the company admin
     ("GET", r"/api/quote", ADMIN_VIEW),         # quote calculator: prices and the company's costs
     ("POST", r"/api/orders", DISPATCH),
@@ -82,7 +83,8 @@ PRICE_FIELDS = ("price_eur",)                         # customer price on each o
 REVENUE_KPIS = ("revenue", "profit")
 COST_KPIS = ("fuel_cost", "energy_cost", "repairs", "penalties", "total_cost", "cost_per_km", "fuel_savings")
 
-DEFAULT_SETTINGS = {"approval_limit_eur": 300, "company_name": "Baltic Freight (demo)"}
+DEFAULT_SETTINGS = {"approval_limit_eur": 300, "company_name": "Baltic Freight (demo)",
+                    "ask_first": []}     # AI action kinds that need approval ("Ask me first next time")
 EMPLOYEE_DEFAULT_TRUCKS = 12      # seed: the demo employee looks after 12 of the vehicles
 _COMPILED = [(m, re.compile(p + r"/?"), roles) for m, p, roles in PERMISSIONS]
 

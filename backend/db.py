@@ -111,6 +111,20 @@ class Setting(Base):
     updated_at: Mapped[str] = mapped_column(String(32))
 
 
+class Memory(Base):
+    """Company memory: what people said when they undid an AI action. Kept across restarts; the agents
+    get the latest reasons for the same kind of action, and the AI activity screen lists them."""
+    __tablename__ = "company_memory"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    kind: Mapped[str | None] = mapped_column(String(32), nullable=True)      # World.ACTION_KINDS key
+    agent: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(Text)            # what the AI did
+    reason: Mapped[str] = mapped_column(Text)            # why a person undid it
+    ask_first: Mapped[bool] = mapped_column(Boolean, default=False)
+    by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
 class TruckAssignment(Base):
     """Which vehicles a dispatcher (employee) looks after."""
     __tablename__ = "truck_assignments"
@@ -186,6 +200,25 @@ class Store:
             row = s.get(Setting, key) or Setting(key=key)
             row.value, row.updated_by, row.updated_at = {"v": value}, by, _now()
             s.merge(row)
+
+    # ---------- company memory ----------
+    def add_memory(self, kind, agent, action, reason, ask_first=False, by=None):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            m = Memory(kind=kind, agent=agent, action=action, reason=reason, ask_first=ask_first, by=by,
+                       created_at=_now())
+            s.add(m)
+            s.flush()
+            return self._memory_dict(m)
+
+    def list_memory(self, limit=200):
+        with Session(self.engine) as s:
+            rows = s.scalars(select(Memory).order_by(Memory.id.desc()).limit(limit))
+            return [self._memory_dict(m) for m in rows]
+
+    @staticmethod
+    def _memory_dict(m):
+        return {"id": m.id, "kind": m.kind, "agent": m.agent, "action": m.action, "reason": m.reason,
+                "ask_first": m.ask_first, "by": m.by, "created_at": m.created_at}
 
     # ---------- dispatcher truck assignments ----------
     def trucks_for(self, username):

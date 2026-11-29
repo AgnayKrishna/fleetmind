@@ -49,6 +49,8 @@ class World:
         self.history = []
         self.actions = {}            # AI actions that can be undone (AI activity screen)
         self.messages = deque(maxlen=300)   # dispatcher -> driver messages
+        self.ask_first_kinds = set()        # company setting ask_first, kept in sync by the app
+        self.memory = []                    # company memory (reasons people gave for undoing), newest last
         self.seq = {"job": max(100, job_seq), "log": 0, "appr": appr_seq, "zone": 0, "act": 0, "msg": 0}
         self.next_job_at = self.sim + 20
         self.next_history = self.sim
@@ -194,20 +196,42 @@ class World:
         return {"ok": True, "job": jid, "vehicle": c["vehicle"]}
 
     # ---------------- AI actions that can be undone ----------------
-    def record_action(self, agent, text, vehicles, undo=None, job=None):
+    # Kinds of automatic AI action. "Ask me first next time" (company setting ask_first) turns a kind
+    # into an approval instead of an automatic change.
+    ACTION_KINDS = {"assign": "Assigning orders to vehicles", "reroute": "Rerouting around traffic",
+                    "service_trip": "Sending vehicles for service", "customer_notice": "Telling customers about delays"}
+
+    def record_action(self, agent, text, vehicles, undo=None, job=None, kind=None):
         """undo: function(world) -> text saying what happens instead, or None if it is too late.
-        No undo = can't be reversed (e.g. a customer message already sent)."""
+        No undo = can't be reversed (e.g. a customer message already sent). kind: one of ACTION_KINDS."""
         with self.lock:
             self.seq["act"] += 1
             aid = f"X{self.seq['act']}"
             self.actions[aid] = {"id": aid, "agent": agent, "text": text, "t": clock_str(self.sim),
-                                 "vehicles": list(vehicles), "job": job, "state": "done",
+                                 "vehicles": list(vehicles), "job": job, "state": "done", "kind": kind,
                                  "reversible": undo is not None, "undo": undo}
             if len(self.actions) > 300:
                 self.actions.pop(next(iter(self.actions)))
             return aid
 
-    def undo_action(self, aid, by=None):
+    def ask_first(self, kind):
+        """True when the company wants this kind of AI action as an approval, not done automatically."""
+        return kind in self.ask_first_kinds
+
+    def propose(self, kind, agent, title, summary, options, recommended, apply, fallback=None, cost=0.0):
+        """'Ask me first': an approval card instead of an automatic action. Returns the approval id."""
+        with self.lock:
+            self.seq["appr"] += 1
+            aid = f"A{self.seq['appr']}"
+            self.approvals[aid] = {"id": aid, "event": f"ask_first_{kind}", "title": title, "summary": summary,
+                                   "options": options, "recommended": recommended, "state": "pending",
+                                   "created": clock_str(self.sim), "notes": {}, "apply": apply,
+                                   "fallback": fallback, "cost_eur": cost, "ask_first": kind}
+        self.add_log(agent, f"Ask me first is on for {self.ACTION_KINDS[kind].lower()}: waiting for approval "
+                     f"({aid}). {summary}", "approval")
+        return aid
+
+    def undo_action(self, aid, by=None, reason=None):
         with self.lock:
             a = self.actions.get(aid)
             if not a:
@@ -218,9 +242,10 @@ class World:
             if instead is None:
                 return {"ok": False, "error": "too late to undo: the vehicle has moved on"}
             a["state"], a["undone_by"], a["instead"], a["undone_at"] = "undone", by, instead, clock_str(self.sim)
-        self.add_log("Fleet manager", f"{by or 'Fleet manager'} undid {aid} ({a['agent']}: {a['text']}). {instead}",
-                     "approval")
-        return {"ok": True, "id": aid, "instead": instead}
+            a["undo_reason"] = reason
+        self.add_log("Fleet manager", f"{by or 'Fleet manager'} undid {aid} ({a['agent']}: {a['text']}). {instead}"
+                     + (f" Reason: {reason}" if reason else ""), "approval")
+        return {"ok": True, "id": aid, "instead": instead, "kind": a.get("kind"), "text": a["text"], "agent": a["agent"]}
 
     def actions_view(self):
         with self.lock:
@@ -692,7 +717,13 @@ class World:
             if done >= 3:
                 break
             cands = self.dispatch_candidates(job, limit=1)
-            if cands:
+            if cands and self.ask_first("assign"):
+                open_ = sum(a["state"] == "pending" and a.get("ask_first") == "assign" for a in self.approvals.values())
+                if open_ >= 3:          # don't flood the manager; the rest wait in the queue
+                    break
+                self._propose_assignment(job, cands[0])
+                done += 1
+            elif cands:
                 c = cands[0]
                 self.assign(c["vehicle"], job["id"])
                 self.kpi["auto_decisions"] += 1
@@ -701,7 +732,40 @@ class World:
                         f"({c['type']}, {c['deadhead_km']} km away, ETA {c['eta'][-5:]}).")
                 self.add_log("Dispatch Agent", text, "decision")
                 self.record_action("Dispatch Agent", text, [c["vehicle"]],
-                                   undo=self._undo_assignment(c["vehicle"], job["id"]), job=job["id"])
+                                   undo=self._undo_assignment(c["vehicle"], job["id"]), job=job["id"], kind="assign")
+
+    def _propose_assignment(self, job, c):
+        """Ask me first (assignments): the job waits on hold until someone approves or skips it."""
+        jid, vid = job["id"], c["vehicle"]
+        job["hold"] = True
+
+        def apply(choice):
+            with self.lock:
+                j = self.jobs.get(jid)
+                if not j or j["status"] != "pending":
+                    return
+                j["hold"] = False
+                if choice != "assign":
+                    j["hold"], j["hold_until"] = True, self.sim + 30     # asked again in 30 min
+                    return
+                cands = self.dispatch_candidates(j, limit=100)
+                pick = next((x for x in cands if x["vehicle"] == vid), cands[0] if cands else None)
+                if not pick:
+                    self.add_log("Dispatch Agent", f"No vehicle can take {jid} any more; it stays in the queue.", "alert")
+                    return
+                self.assign(pick["vehicle"], jid)
+            text = f"Assigned {jid} to {pick['vehicle']} (approved)."
+            self.add_log("Dispatch Agent", text, "decision")
+            self.record_action("Dispatch Agent", text, [pick["vehicle"]], undo=self._undo_assignment(pick["vehicle"], jid),
+                               job=jid, kind="assign")
+
+        self.propose("assign", "Dispatch Agent", f"Assign {jid} to {vid}?",
+                     f"{job['weight']:,} kg {job['cargo']}, {job['pickup']['name']} -> {job['dropoff']['name']}. "
+                     f"{vid} ({c['type']}) is {c['deadhead_km']} km away, ETA {c['eta'][-5:]}"
+                     f"{'' if c['on_time'] else ', late'}.",
+                     [{"id": "assign", "label": f"Assign {vid}", "cost_eur": 0},
+                      {"id": "skip", "label": "Not now (ask again in 30 min)", "cost_eur": 0}],
+                     "assign", apply, fallback="skip")
 
     def _move(self, v, dt):
         spec = VEHICLE_TYPES[v["type"]]
