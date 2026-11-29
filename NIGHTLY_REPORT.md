@@ -291,3 +291,24 @@ Newest at the bottom.
     - Needs you (control centre, and My shift for the employee's trucks): drivers on a job close to a limit. A break that's just coming up is left out, because drivers take those on their own.
     - The vehicle sheet and fleet table use the real time left.
     - Driver phone: today, this week, weekly rest by, and a warning banner in LV / RU / EN.
+- [x] **Profit-aware quotes.** The calculator is in a new `backend/quotes.py`:
+  - cost = fuel or electricity + driver time (km ÷ 62 km/h + 40 min handling) + tolls
+  - quote = cost ÷ (1 − margin), plus 20 % for urgent orders
+
+  The rates are company settings (`pricing_*`): diesel, electricity, driver per hour, truck and van tolls per km, and target margin.
+  - The defaults are my estimates: €2.08/L, €0.40/kWh, €16/h, €0.06/km for trucks, €0 for vans, 15 % margin.
+  - Only the company admin can change them. They're hidden from the super admin's support view, like trip costs.
+  - **Orders board** (company admin only): each order's price is compared with its cost, using the assigned vehicle and the empty drive recorded at assignment (or the suggested vehicle). Cards show a red "This order loses money: €X below its cost of €Y" or an amber "Low margin". The header shows "N orders lose money". Hovering the price shows the breakdown.
+  - A **Quote** button opens the calculator and the pricing settings (read only for the guest view).
+  - New orders typed in by hand are now priced by the quote. Only the company admin may type a price.
+  - `GET /api/quote` is in the permission table for the company admin and the guest view.
+  - New permission tests: employee, super and driver are refused, and the board, settings and new-order responses carry no prices or costs for them.
+- [x] **Learning from Undo.**
+  - **Reasons:** Undo now opens a dialog that asks why. It has quick reasons for each kind of action, or you can type one. The reason goes into the log and into a new database table, `company_memory`, so it survives restarts. AI activity lists it under "What the team learned". In API mode, the agents get the last 5 reasons for the same kind of decision in their prompt.
+  - **Kinds:** every AI action now has a kind: `assign`, `reroute`, `service_trip` or `customer_notice`.
+  - **Ask me first** is a real company setting (`ask_first`). The company admin turns it on with a tick box in the Undo dialog, or with the toggles at the top of AI activity. For those kinds, the AI team opens an approval instead of acting:
+    - for the shared decisions (traffic, weather, urgent orders)
+    - for routine dispatch: at most 3 open proposals at once, and "Not now" asks again in 30 min
+    - for service trips: "Not now" snoozes 3 sim hours
+
+    Employees can give a reason but can't change the setting (the API returns 403, and the dialog tells them who can).
