@@ -70,14 +70,23 @@ def _cost(w):
     return {"energy": k["fuel_cost"] + k["energy_cost"], "repairs": k["repairs"]}
 
 
-def run(w, tracked, c0, horizon=HORIZON_MIN):
-    """Run the copy forward until every tracked order is delivered or the horizon ends.
-    c0: the costs at the moment of copying, so a scenario's own costs (a repair) count too."""
-    start = w.sim
+def advance(w, tracked, start, horizon=HORIZON_MIN):
+    """Run the copy forward until every tracked order is delivered or the horizon ends."""
     while w.sim - start < horizon:
         w.tick(STEP_MIN)
         if all(w.jobs[j]["status"] == "delivered" for j in tracked if j in w.jobs):
             break
+
+
+def extend(w, until):
+    """Keep a copy running to the same end time as the other one, so their costs cover the same hours."""
+    while w.sim < until - 1e-6:
+        w.tick(min(STEP_MIN, until - w.sim))
+
+
+def results(w, tracked, c0):
+    """Per order: delivered when, late by how much. Costs since c0 (the moment of copying), so a scenario's
+    own costs (a repair) count too."""
     out = {}
     for jid in tracked:
         j = w.jobs.get(jid)
@@ -151,8 +160,13 @@ def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=Non
                      "text": f"{'Urgent order' if urgent else 'Order'} {new['weight']:,} kg {new['pickup']['name']} -> "
                              f"{new['dropoff']['name']} is added now"}
         scen_tracked = tracked + [new["id"]]
-    base = run(base_w, tracked, c0, horizon)
-    scen = run(scen_w, scen_tracked, c0, horizon)
+    advance(base_w, tracked, start, horizon)
+    advance(scen_w, scen_tracked, start, horizon)
+    end = max(base_w.sim, scen_w.sim)
+    extend(base_w, end)
+    extend(scen_w, end)
+    base = results(base_w, tracked, c0)
+    scen = results(scen_w, scen_tracked, c0)
 
     newly_late, later = [], []
     for jid, b in base["jobs"].items():

@@ -68,6 +68,7 @@ PERMISSIONS = [
     ("GET", r"/api/whatif", STAFF),                       # runs on a copy, changes nothing (costs stripped for super)
     ("GET", r"/api/orders/board", STAFF),       # prices stripped for everyone but the company admin
     ("GET", r"/api/quote", ADMIN_VIEW),         # quote calculator: prices and the company's costs
+    ("POST", r"/api/orders/parse", DISPATCH),   # reads a pasted message into a draft; creates nothing
     ("POST", r"/api/orders", DISPATCH),
     ("POST", r"/api/orders/[^/]+/assign", DISPATCH),
     ("POST", r"/api/vehicles/[^/]+/message", DISPATCH),

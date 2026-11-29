@@ -109,6 +109,7 @@ export interface Job {
   created: number
   window_end: number
   window_end_str: string
+  customer?: string
   est_km: number
   late: boolean
   customer_notified: boolean

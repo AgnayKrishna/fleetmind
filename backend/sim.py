@@ -1,5 +1,6 @@
 """Live fleet simulation of a mixed freight fleet in Latvia."""
 import random
+import re
 import threading
 import time
 from collections import deque
@@ -160,9 +161,15 @@ class World:
             self.jobs[jid]["hazmat"] = self.jobs[jid]["cargo"] in HAZMAT_CARGO
             return self.jobs[jid]
 
-    def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None):
+    def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None,
+                     deadline=None, customer=None):
         """A dispatcher or admin types in a new order. It goes into the queue like any other.
-        price_fn(job) -> EUR, if given, sets the customer price (the quote) instead of the demo formula."""
+        price_fn(job) -> EUR, if given, sets the customer price (the quote) instead of the demo formula.
+        deadline: "HH:MM" (today, or tomorrow if that time has passed). customer: name or company."""
+        if deadline is not None:
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(deadline).strip())
+            if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+                return {"ok": False, "error": "deadline must be HH:MM"}
         if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
             return {"ok": False, "error": "pick two different known places"}
         if not 1 <= int(weight) <= 40000:
@@ -173,6 +180,12 @@ class World:
                 job["cargo"] = str(cargo)[:80]
                 job["hazmat"] = job["cargo"] in HAZMAT_CARGO
             job["created_by"] = by
+            if deadline is not None:
+                day = int(self.sim // 1440) * 1440
+                end = day + int(m.group(1)) * 60 + int(m.group(2))
+                job["window_end"] = end if end > self.sim else end + 1440
+            if customer and str(customer).strip():
+                job["customer"] = str(customer).strip()[:80]
             if price_fn:
                 job["price_eur"] = round(price_fn(job))
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} created order {job['id']}: {job['weight']:,} kg "

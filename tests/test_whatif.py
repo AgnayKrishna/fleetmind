@@ -92,6 +92,19 @@ def test_added_order_shows_its_own_delivery_and_cost():
     assert r["cost_delta"]["energy_eur"] > 0                     # someone drives the extra trip
 
 
+def test_both_copies_cover_the_same_hours():
+    w = make_world()
+    r = whatif.what_if(w, "order", pickup="FREEPORT", dropoff="DAUGAVPILS", weight=12000)
+    assert r["new_order"]["delivered"]                      # the long trip sets the end time for both runs
+    assert r["cost_delta"]["energy_eur"] > 0                # so its fuel shows up as extra cost
+
+
+def test_order_too_long_for_one_driving_day_is_not_taken():
+    w = make_world()
+    r = whatif.what_if(w, "order", pickup="LIEPAJA", dropoff="REZEKNE", weight=15000)   # ~500 km + empty drive
+    assert not r["new_order"]["delivered"] and r["new_order"]["vehicle"] is None
+
+
 def test_bad_requests():
     w = make_world(10)
     assert not whatif.what_if(w, "breakdown", vehicle="LV-NOPE")["ok"]
@@ -119,7 +132,8 @@ ORDER = "/api/whatif?kind=order&pickup=FREEPORT&dropoff=JELGAVA&weight=5000"
 
 def test_api_roles():
     admin = client_for("admin").get(ORDER).json()
-    assert admin["ok"] and admin["revenue_eur"] > 0 and admin["cost_delta"]["total_eur"] > 0 and "profit_eur" in admin
+    assert admin["ok"] and admin["revenue_eur"] > 0 and "profit_eur" in admin
+    assert admin["profit_eur"] == round(admin["revenue_eur"] - admin["cost_delta"]["total_eur"], 2)
     emp = client_for("employee").get(ORDER).json()
     assert emp["ok"] and "revenue_eur" not in emp and "profit_eur" not in emp and emp["cost_delta"]
     sup = client_for("super").get(ORDER).json()

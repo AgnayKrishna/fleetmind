@@ -167,6 +167,13 @@ def test_learning_from_undo_in_bundle():
         assert needle in js, needle
 
 
+def test_order_from_a_message_in_bundle():
+    _, js = bundle()
+    for needle in ("From a message", "Order from a message", "/api/orders/parse", "Read it",
+                   "nothing is created until you press Create order"):
+        assert needle in js, needle
+
+
 def test_what_if_in_bundle():
     _, js = bundle()
     for needle in ("What if…", "/api/whatif", "What if it breaks down?", "Check the impact first", "Become late",

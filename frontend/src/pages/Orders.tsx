@@ -2,13 +2,15 @@
 // New cards show the rules engine's suggestion with a one-click amber Assign. Problem cards get a
 // 2px red border and the proposed fix. Prices only reach the company admin (the server strips them).
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Calculator } from 'lucide-react'
+import { AlertTriangle, Calculator, ClipboardPaste } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { eur } from '@/lib/fleet'
 import type { Approval, FleetState, Job } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn } from '@/components/fm'
+
+export interface NewOrder { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string; deadline?: string; customer?: string }
 
 export interface Suggestion { vehicle: string; type: string; driver: string; deadhead_km: number; eta: string; on_time: boolean; energy_cost_eur?: number }
 export interface DeliveredJob extends Job { delivered_str: string | null }
@@ -56,7 +58,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatI
   onNewOrderClose: () => void
   onWhatIf?: (o: { pickup: string; dropoff: string; weight: number; urgent: boolean }) => void
   onAssign: (jid: string, vid?: string) => Promise<boolean>
-  onCreate: (o: { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string }) => Promise<boolean>
+  onCreate: (o: NewOrder) => Promise<boolean>
   onReview: (a: Approval) => void
   onShowVehicle: (id: string) => void
 }) {
@@ -82,6 +84,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatI
   const econ = board?.economics
   const losing = econ ? jobs.filter(j => j.status !== 'delivered' && econ[j.id]?.loses_money).length : 0
   const [quoteOpen, setQuoteOpen] = useState(false)
+  const [pasteOpen, setPasteOpen] = useState(false)
   const approvalFor = (j: Job) => state.approvals.find(a => `${a.title} ${a.summary}`.includes(j.id) || (j.vehicle && `${a.title} ${a.summary}`.includes(j.vehicle)))
 
   async function assign(jid: string, vid?: string) {
@@ -95,7 +98,10 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatI
         <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Orders today</h1>
         <span className="text-[14px] text-muted-ink">{jobs.length} orders{showPrices ? `, ${eur(planned)} revenue planned` : ''}</span>
         {losing > 0 && <Badge tone="act">{losing} order{losing > 1 ? 's' : ''} lose{losing > 1 ? '' : 's'} money</Badge>}
-        {econ && <Btn size="sm" className="ml-auto self-center" onClick={() => setQuoteOpen(true)}><Calculator className="mr-1.5 size-4" />Quote</Btn>}
+        <div className="ml-auto flex gap-2 self-center">
+          {canWrite && <Btn size="sm" onClick={() => setPasteOpen(true)}><ClipboardPaste className="mr-1.5 size-4" />From a message</Btn>}
+          {econ && <Btn size="sm" onClick={() => setQuoteOpen(true)}><Calculator className="mr-1.5 size-4" />Quote</Btn>}
+        </div>
       </div>
       <div className="grid min-h-0 flex-1 gap-3.5 overflow-x-auto max-lg:auto-cols-[260px] max-lg:grid-flow-col lg:grid-cols-5">
         {COLS.map(c => {
@@ -122,6 +128,8 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatI
       {canWrite && <NewOrderDialog open={newOrder} places={board?.places ?? []} onClose={onNewOrderClose}
         onWhatIf={onWhatIf && (o => { onNewOrderClose(); onWhatIf(o) })}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); onNewOrderClose() } return ok }} />}
+      {canWrite && pasteOpen && <PasteOrderDialog places={board?.places ?? []} onClose={() => setPasteOpen(false)}
+        onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); setPasteOpen(false) } return ok }} />}
       {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} canEdit={state.me.role === 'logistics_admin'}
         onClose={() => setQuoteOpen(false)} onSaved={load} />}
     </div>
@@ -191,7 +199,7 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
         {j.price_eur != null && <span title={econ ? costTitle(econ) : undefined} className={cn(econ?.loses_money && 'text-act-text')}>{eur(j.price_eur)}</span>}
       </div>
       <div className="text-[15px] leading-snug font-extrabold">{placeName(j.pickup.name)} → {placeName(j.dropoff.name)}</div>
-      <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg</div>
+      <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg{j.customer ? ` · ${j.customer}` : ''}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{when}</div>
       {(j.priority === 'urgent' || j.hazmat) && (
         <div className="flex flex-wrap gap-1.5">
@@ -410,6 +418,104 @@ function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
             </Btn>
           )}
         </section>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface Draft {
+  pickup: { key: string; name: string; said: string; check: boolean } | null
+  dropoff: { key: string; name: string; said: string; check: boolean } | null
+  weight: number | null; weight_estimated: boolean; cargo: string; urgent: boolean; deadline: string | null
+  customer: string | null; found: string[]; missing: string[]; ready: boolean; check: string[]
+}
+
+/** Orders from pasted text: read an email or message (simple rules on the server, no paid AI), check the draft,
+ *  then Create order. Nothing is created before that button. */
+function PasteOrderDialog({ places, onClose, onCreate }: {
+  places: { key: string; name: string }[]
+  onClose: () => void
+  onCreate: (o: NewOrder) => Promise<boolean>
+}) {
+  const [text, setText] = useState('')
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [f, setF] = useState({ pickup: '', dropoff: '', weight: '', cargo: '', urgent: false, deadline: '', customer: '' })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  async function read() {
+    setBusy(true)
+    setErr(null)
+    try {
+      const d = (await api<{ draft: Draft }>('/api/orders/parse', { text })).draft
+      setDraft(d)
+      setF({ pickup: d.pickup?.key ?? '', dropoff: d.dropoff?.key ?? '', weight: d.weight ? String(d.weight) : '',
+        cargo: d.cargo === 'general cargo' ? '' : d.cargo, urgent: d.urgent, deadline: d.deadline ?? '', customer: d.customer ?? '' })
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+
+  const w = Number(f.weight)
+  const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000 && (!f.deadline || /^\d{1,2}:\d{2}$/.test(f.deadline))
+  const field = 'min-h-10 rounded-[12px] border border-line bg-chip px-3 text-[14px] text-ink outline-none focus-visible:border-amber'
+  const flag = (k: string) => draft?.check.includes(k) ? 'border-watch' : ''
+  return (
+    <Dialog open onOpenChange={o => { if (!o) onClose() }}>
+      <DialogContent className="glass max-h-[92vh] max-w-[620px] overflow-y-auto rounded-[22px] border-0 p-6 text-ink sm:max-w-[620px]">
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Order from a message</DialogTitle>
+        <DialogDescription className="text-[13px] text-muted-ink">
+          Paste an email or chat message (English, Latvian or Russian). FleetMind fills in a draft; nothing is created until you press Create order.
+        </DialogDescription>
+        <textarea value={text} onChange={e => { setText(e.target.value); setDraft(null) }} rows={draft ? 4 : 8} maxLength={5000}
+          aria-label="Message" placeholder={'e.g. "Hi, we need 12 t of timber from the Freeport of Riga to Valmiera by 15:00. SIA Baltic Wood"'}
+          className="rounded-[14px] border border-line bg-chip p-3 text-[14px] outline-none focus-visible:border-amber" />
+        {!draft && <Btn tone="primary" disabled={busy || text.trim().length < 10} onClick={read}>{busy ? 'Reading…' : 'Read it'}</Btn>}
+        {err && <p className="text-[13px] font-bold text-act-text">{err}</p>}
+        {draft && <>
+          <section aria-label="What FleetMind read" className="rounded-[14px] bg-[var(--fm-solid)] p-3 text-[13px] leading-[1.55]">
+            {draft.found.length > 0 && <ul className="list-disc pl-5">{draft.found.map(x => <li key={x}>{x}</li>)}</ul>}
+            {draft.missing.length > 0 && <p className="mt-1 font-bold text-watch-text">Not in the message: {draft.missing.join(', ')}. Fill it in below.</p>}
+          </section>
+          <form className="grid grid-cols-2 gap-3" onSubmit={async e => {
+            e.preventDefault()
+            if (!valid) return
+            setBusy(true)
+            try {
+              await onCreate({ pickup: f.pickup, dropoff: f.dropoff, weight: w, cargo: f.cargo.trim() || undefined,
+                priority: f.urgent ? 'urgent' : 'normal', deadline: f.deadline || undefined, customer: f.customer.trim() || undefined })
+            } finally { setBusy(false) }
+          }}>
+            <label className="flex flex-col gap-1 text-[13px] font-bold">Pickup
+              <select required value={f.pickup} onChange={e => setF(x => ({ ...x, pickup: e.target.value }))} className={cn(field, flag('pickup'))}>
+                <option value="">Choose…</option>
+                {places.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] font-bold">Drop-off
+              <select required value={f.dropoff} onChange={e => setF(x => ({ ...x, dropoff: e.target.value }))} className={cn(field, flag('dropoff'))}>
+                <option value="">Choose…</option>
+                {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] font-bold">Weight (kg){draft.weight_estimated && <span className="font-normal text-watch-text"> estimated</span>}
+              <input type="number" min={1} max={40000} required value={f.weight} onChange={e => setF(x => ({ ...x, weight: e.target.value }))} className={cn(field, flag('weight'))} />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] font-bold">Cargo
+              <input value={f.cargo} maxLength={80} onChange={e => setF(x => ({ ...x, cargo: e.target.value }))} placeholder="general cargo" className={field} />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] font-bold">Deadline (HH:MM)
+              <input value={f.deadline} maxLength={5} onChange={e => setF(x => ({ ...x, deadline: e.target.value }))} placeholder="usual window" className={field} />
+            </label>
+            <label className="flex flex-col gap-1 text-[13px] font-bold">Customer
+              <input value={f.customer} maxLength={80} onChange={e => setF(x => ({ ...x, customer: e.target.value }))} className={field} />
+            </label>
+            <label className="col-span-2 flex items-center gap-2 text-[14px] font-bold">
+              <input type="checkbox" checked={f.urgent} onChange={e => setF(x => ({ ...x, urgent: e.target.checked }))} className="size-5 accent-[var(--fm-amber)]" />Urgent
+            </label>
+            <Btn type="button" className="col-span-2 sm:col-span-1" onClick={() => setDraft(null)}>Read again</Btn>
+            <Btn tone="primary" type="submit" className="col-span-2 sm:col-span-1" disabled={busy || !valid}>{busy ? 'Creating…' : 'Create order'}</Btn>
+          </form>
+        </>}
       </DialogContent>
     </Dialog>
   )

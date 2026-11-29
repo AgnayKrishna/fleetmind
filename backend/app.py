@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, quotes, services, whatif
+from . import auth, llm, parse_order, quotes, services, whatif
 from .agents import AGENTS, AgentTeam
 from .db import Store
 from .gtm import GtmAgent
@@ -500,6 +500,12 @@ class OrderIn(BaseModel):
     cargo: str | None = None
     priority: str = "normal"
     price_eur: float | None = None     # company admin only; default: the quote
+    deadline: str | None = None        # "HH:MM"; default: the usual time window
+    customer: str | None = None
+
+
+class ParseIn(BaseModel):
+    text: str
 
 
 class AssignIn(BaseModel):
@@ -526,10 +532,20 @@ def create_order(o: OrderIn, request: Request):
         return quotes.quote(rates, quotes.pick_type(job["weight"]), job["est_km"], 0.0, job["priority"] == "urgent")["price_eur"]
 
     r = world.create_order(o.pickup, o.dropoff, o.weight, o.cargo,
-                           "urgent" if o.priority == "urgent" else "normal", by=user["name"], price_fn=price_fn)
+                           "urgent" if o.priority == "urgent" else "normal", by=user["name"], price_fn=price_fn,
+                           deadline=o.deadline, customer=o.customer)
     if r["ok"] and user["role"] in auth.ADMIN_VIEW:
         r["job"]["price_eur"] = world.jobs[r["job"]["id"]]["price_eur"]
     return r if r["ok"] else JSONResponse(r, status_code=422)
+
+
+@app.post("/api/orders/parse")
+def parse_order_text(p: ParseIn):
+    """Read a pasted email or message into a draft order. Creates nothing: a person checks the draft and
+    presses Create order (POST /api/orders)."""
+    if len(p.text) > 5000:
+        return JSONResponse({"ok": False, "error": "paste at most 5000 characters"}, status_code=422)
+    return {"ok": True, "draft": parse_order.parse(p.text)}
 
 
 @app.get("/api/orders/board")
