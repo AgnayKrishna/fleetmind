@@ -391,3 +391,5 @@ Newest at the bottom.
 **For the owner:** please add new Daytime tasks to NIGHTLY_TODO.md for the next DAY run.
 
 **Questions:** none new. The 5 questions from last night's report are still open.
+
+**Push:** failed. `git push origin nightly` needed approval that this unattended run could not give. The report commits are only local on `nightly`, so please push them.
