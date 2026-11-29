@@ -312,3 +312,70 @@ Newest at the bottom.
     - for service trips: "Not now" snoozes 3 sim hours
 
     Employees can give a reason but can't change the setting (the API returns 403, and the dialog tells them who can).
+- [x] **What-if simulator.** New `backend/whatif.py`. It copies the live world (holding the lock only for the copy) and runs two copies forward from the same moment, one as it is and one with the change. Both run to the same end time, up to 16 h.
+  - The copies use straight-line routes (no API calls), no new random orders and no agents. Routine dispatch keeps going in both.
+  - **Breakdown:** an order that isn't loaded yet goes back to the queue for another vehicle; a load already on board waits for the repair (default 150 min, adjustable).
+  - **Added order:** shows which vehicle takes it and whether it arrives on time.
+  - **Answer:** the deliveries that become late or get later, and the extra cost (fuel, repair + tow, €150 per late delivery). For an added order, the company admin also sees what the customer would pay and the profit.
+  - `GET /api/whatif`: staff roles; costs are hidden from the super admin. It runs in about 0.2 s.
+  - **Where:**
+    - "What if…" in the flask menu (admin)
+    - "What if it breaks down?" on the vehicle sheet (everyone who can see the map)
+    - "Check the impact first" in New order
+  - 9 tests, including one that checks nothing real changes (orders, vehicles, KPIs, log and counters).
+- [x] **Orders from pasted text.** New `backend/parse_order.py`. Plain rules for English, Latvian (with case endings such as "no Jelgavas uz Liepāju") and Russian ("из Даугавпилса в Ригу"):
+  - **Places:** the app's known places, pickup and drop-off from cue words or the order they're mentioned. "Riga" on its own becomes the Riga depot and is marked to check.
+  - **Weight:** in kg or tonnes, with European number formats. Without a weight, pallets × 400 kg, marked as an estimate.
+  - **Also read:** cargo keywords (mapped to the app's cargo types), urgency, a "by 14:00" / "līdz 14:00" / "до 14:00" deadline, and the customer (SIA …, a From: line, or the name under "Regards").
+  - **Never creates an order by itself:** `POST /api/orders/parse` only returns the draft. A person checks and edits it in the "From a message" dialog on Orders, then presses Create order.
+  - Create order now also takes a deadline and a customer; the cards show the customer.
+  - 13 tests.
+- [x] **Demo tour.**
+  - **Start:** the account menu → "Demo tour (5 min)", or `/?tour=1` and sign in.
+  - **Panel:** bottom right, 8 steps, a line to say for each, and a timer against 5:00. Each step moves the app itself (page, vehicle, the email and what-if dialogs).
+  - **Sample data:** for the company admin, the start adds three sample orders (`POST /api/demo/sample`) with sample customers, tagged "Sample data" on their cards. The Baltic Wood order is priced below its cost, so the money step has something to point at. The guest view runs the tour read only.
+  - The last step says what is real and what is sample. `DEMO.md` has a new section on it.
+  - I walked through the tour in headless Chromium as admin and as guest: every step, dialogs open and close, no page errors.
+
+**Tests:** `AGENT_MODE=rules .venv/Scripts/python.exe -m pytest tests -q` → **178 passed** (94 at the start of the night, so 84 new). `npm --prefix frontend run build` passes, and `lint` shows only the 4 warnings in `FleetMap.tsx` that were already there. I ran the tests and the build before every commit. No paid API was called. The headless Chromium checks used test settings (no `.env`, throwaway database).
+
+**Not done / limits**
+- **Graphify was not updated.** Running `graphify.exe` needs approval in this unattended run (blocked every time, even `--help`), so `graphify-out/` is from 28 Nov. Please run a code-only update, or allow the exe for night runs.
+- I couldn't delete files (`git rm`, `git mv` and `rm` need approval). The only effect is the two `driver-app.html` forwarding pages mentioned above.
+- I made one process slip: a `cd frontend` while looking at a package file. I went straight back to the repo root and nothing was run from there.
+- **Driving-time co-pilot:** a planning aid, not a legal record. It has no tachograph data and doesn't cover two-driver crews, ferry or train breaks, compensation for reduced weekly rests, or the emergency exception. The sim treats a new day as the daily rest and, after 5 days, as the weekly rest.
+- **Long orders:** dispatch can't take an order that needs more than one driving day (for example Liepāja → Rēzekne, about 500 km). The sim has no multi-day trips, so such orders wait in the queue. What-if shows "no vehicle could take it". This was already true before tonight, but the co-pilot makes it visible.
+- **Translations:** the LV and RU strings for the driver-hours warnings are mine. Please have a native speaker check them.
+- Quote rates (driver €16/h, tolls €0.06/km for trucks) are my estimates for a Latvian carrier.
+- The tour's sample orders stay in the queue like real ones until they're delivered (they're tagged). They aren't added again while the earlier ones are still open.
+
+**What to test in the browser** (sign in at `/`; demo passwords are on the login page)
+1. **Map on localhost:** run the app and open `http://localhost:8000/`. The map should fill the screen with streets and the trucks around Riga, and DevTools → Network should show no 404 for `maplibre-gl-worker`. Then try `npm --prefix frontend run dev` (port 5173) the same way. With a TomTom key, the traffic layer should show.
+2. **Driver page on a real phone:** sign in as `driver` at `/driver.html`. Check the amber outline on the job, the buttons, light and dark mode, and the LV / RU / EN switch. Then go through Arrived → Loaded → Hand over → Delivered. `/driver-classic.html` is the old page; `/driver-app.html` should forward to the new one.
+3. **Co-pilot:**
+   - As `employee`, My shift: each truck has a time line, and LV-T03 shows "3 h 30 of driving left this week" in colour.
+   - As `admin`: Needs you lists LV-T03 while it's on a job; clicking LV-T03 shows the warning in the vehicle sheet.
+   - As `driver` (LV-T01): the card shows "This week … left" and "Weekly rest by …".
+4. **Quotes:**
+   - As `admin`, Orders: check the "N orders lose money" badge and the red "This order loses money" cards. Hover a price to see the breakdown.
+   - Open Quote, change the margin to 25 %, Save, and check the quote changes.
+   - As `employee`: no prices, no Quote button, no money warnings.
+5. **Undo:**
+   - As `admin`, AI activity: press Undo on an assignment, pick "Wrong vehicle for this load", tick "Ask me first next time", and Undo.
+   - "What the team learned" should list the reason, and the "Assigning orders" toggle should be on.
+   - Within a minute, Needs you should get "Assign J… to LV-…?" cards instead of automatic assignments. Approve one, then turn the toggle off again.
+   - As `employee`: the Undo dialog asks for a reason, but has no tick box.
+6. **What if:**
+   - Click a truck that has a load, then "What if it breaks down?". Try 480 min and check which deliveries become late and the cost.
+   - Orders → New order → fill it in → "Check the impact first".
+7. **From a message:** Orders → "From a message". Paste a real customer email (EN, LV or RU) and check what it read and what it missed. Fix anything wrong, then Create order.
+8. **Demo tour:** as `admin`, open `/?tour=1` and go through all 8 steps with Next. Time it. The sample orders should show the "Sample data" tag. Try it once as guest too.
+
+**Questions**
+1. **Money warning for dispatchers:** should they see "this order loses money" without the amounts? Tonight only the company admin (and the guest view, which mirrors the admin) sees it.
+2. **Guest view:** it sees prices and the Quote dialog (read only) because it mirrors the admin. For a professor that's fine; for a carrier meeting, do you want prices hidden from guests?
+3. **Multi-day trips:** should orders longer than one driving day (about 450 km and up) be planned over two days with a night's rest, or offered to a two-driver crew?
+4. **Ask me first:** routine dispatch shows at most 3 proposals at a time. Is that a good number, or should it be a setting?
+5. **Sample orders:** should "End the tour" remove the sample orders, or should they stay until they're delivered (as now)?
+
+**Push:** see below.
