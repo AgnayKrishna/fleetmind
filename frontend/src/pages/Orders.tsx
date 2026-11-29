@@ -2,7 +2,7 @@
 // New cards show the rules engine's suggestion with a one-click amber Assign. Problem cards get a
 // 2px red border and the proposed fix. Prices only reach the company admin (the server strips them).
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle } from 'lucide-react'
+import { AlertTriangle, Calculator } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { eur } from '@/lib/fleet'
@@ -12,7 +12,19 @@ import { Badge, Btn } from '@/components/fm'
 
 export interface Suggestion { vehicle: string; type: string; driver: string; deadhead_km: number; eta: string; on_time: boolean; energy_cost_eur?: number }
 export interface DeliveredJob extends Job { delivered_str: string | null }
-interface Board { places: { key: string; name: string }[]; suggestions: Record<string, Suggestion>; delivered: DeliveredJob[] }
+export interface CostBreakdown {
+  vehicle_type: string; vehicle_label: string; km: number; empty_km: number; driver_hours: number
+  energy_eur: number; energy_unit: string; driver_eur: number; tolls_eur: number; cost_eur: number
+}
+/** Price vs cost of one order. Only the company admin gets these (the server leaves them out for others). */
+export interface Economics {
+  price_eur: number; cost_eur: number; profit_eur: number; margin_pct: number; target_margin_pct: number
+  loses_money: boolean; under_margin: boolean; breakdown: CostBreakdown
+}
+interface Board {
+  places: { key: string; name: string }[]; suggestions: Record<string, Suggestion>; delivered: DeliveredJob[]
+  economics?: Record<string, Economics>; target_margin_pct?: number
+}
 
 type Col = 'new' | 'assigned' | 'progress' | 'delivered' | 'problem'
 const COLS: { id: Col; title: string; dot: string }[] = [
@@ -66,6 +78,9 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onAssig
   for (const list of byCol.values()) list.sort((a, b) => (a.priority === 'urgent' ? 0 : 1) - (b.priority === 'urgent' ? 0 : 1) || a.window_end - b.window_end)
   const planned = jobs.reduce((sum, j) => sum + (j.price_eur ?? 0), 0)
   const showPrices = jobs.some(j => j.price_eur != null)
+  const econ = board?.economics
+  const losing = econ ? jobs.filter(j => j.status !== 'delivered' && econ[j.id]?.loses_money).length : 0
+  const [quoteOpen, setQuoteOpen] = useState(false)
   const approvalFor = (j: Job) => state.approvals.find(a => `${a.title} ${a.summary}`.includes(j.id) || (j.vehicle && `${a.title} ${a.summary}`.includes(j.vehicle)))
 
   async function assign(jid: string, vid?: string) {
@@ -78,6 +93,8 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onAssig
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
         <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Orders today</h1>
         <span className="text-[14px] text-muted-ink">{jobs.length} orders{showPrices ? `, ${eur(planned)} revenue planned` : ''}</span>
+        {losing > 0 && <Badge tone="act">{losing} order{losing > 1 ? 's' : ''} lose{losing > 1 ? '' : 's'} money</Badge>}
+        {econ && <Btn size="sm" className="ml-auto self-center" onClick={() => setQuoteOpen(true)}><Calculator className="mr-1.5 size-4" />Quote</Btn>}
       </div>
       <div className="grid min-h-0 flex-1 gap-3.5 overflow-x-auto max-lg:auto-cols-[260px] max-lg:grid-flow-col lg:grid-cols-5">
         {COLS.map(c => {
@@ -93,7 +110,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onAssig
                 {list.length === 0 && <p className="px-1 py-3 text-[13px] text-muted-ink">{c.id === 'problem' ? 'No problems.' : 'Nothing here.'}</p>}
                 {list.map(j => (
                   <OrderCard key={j.id} j={j} col={c.id} state={state} canWrite={canWrite} busy={busy === j.id}
-                    suggestion={board?.suggestions[j.id]} approval={approvalFor(j)}
+                    suggestion={board?.suggestions[j.id]} approval={approvalFor(j)} econ={econ?.[j.id]}
                     onAssign={vid => assign(j.id, vid)} onReview={onReview} onShowVehicle={onShowVehicle} />
                 ))}
               </div>
@@ -103,11 +120,20 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onAssig
       </div>
       {canWrite && <NewOrderDialog open={newOrder} places={board?.places ?? []} onClose={onNewOrderClose}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); onNewOrderClose() } return ok }} />}
+      {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} canEdit={state.me.role === 'logistics_admin'}
+        onClose={() => setQuoteOpen(false)} onSaved={load} />}
     </div>
   )
 }
 
-function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, onAssign, onReview, onShowVehicle }: {
+function costTitle(e: Economics) {
+  const b = e.breakdown
+  return `Price ${eur(e.price_eur)} − cost ${eur(e.cost_eur)} = ${eur(e.profit_eur)} (${e.margin_pct}% margin, target ${e.target_margin_pct}%).\n`
+    + `${b.vehicle_label}, ${b.km} km${b.empty_km ? ` (${b.empty_km} km empty to the pickup)` : ''}:\n`
+    + `${b.energy_unit === 'L' ? 'Fuel' : 'Electricity'} ${eur(b.energy_eur)} · driver ${b.driver_hours} h ${eur(b.driver_eur)} · tolls ${eur(b.tolls_eur)}`
+}
+
+function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, onAssign, onReview, onShowVehicle }: {
   j: Job | DeliveredJob
   col: Col
   state: FleetState
@@ -115,6 +141,7 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, onAssi
   busy: boolean
   suggestion?: Suggestion
   approval?: Approval
+  econ?: Economics
   onAssign: (vid?: string) => void
   onReview: (a: Approval) => void
   onShowVehicle: (id: string) => void
@@ -159,7 +186,7 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, onAssi
       col === 'problem' ? 'shadow-[inset_0_0_0_2px_var(--fm-act)]' : 'shadow-[inset_0_0_0_1px_var(--fm-line)]')}>
       <div className="flex justify-between gap-2 text-[12px] font-bold text-muted-ink">
         <span>{j.id}</span>
-        {j.price_eur != null && <span>{eur(j.price_eur)}</span>}
+        {j.price_eur != null && <span title={econ ? costTitle(econ) : undefined} className={cn(econ?.loses_money && 'text-act-text')}>{eur(j.price_eur)}</span>}
       </div>
       <div className="text-[15px] leading-snug font-extrabold">{placeName(j.pickup.name)} → {placeName(j.dropoff.name)}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg</div>
@@ -168,6 +195,14 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, onAssi
         <div className="flex flex-wrap gap-1.5">
           {j.priority === 'urgent' && <Badge tone="act">Urgent</Badge>}
           {j.hazmat && <Badge tone="watch" title="ADR dangerous goods: needs a trained driver"><AlertTriangle className="mr-1 size-3" />Dangerous goods</Badge>}
+        </div>
+      )}
+      {econ && (econ.loses_money || econ.under_margin) && (
+        <div title={costTitle(econ)} className={cn('rounded-[8px] px-2 py-1 text-[13px] font-bold',
+          econ.loses_money ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
+          {econ.loses_money
+            ? `This order loses money: ${eur(-econ.profit_eur)} below its cost of ${eur(econ.cost_eur)}`
+            : `Low margin: ${econ.margin_pct}% (target ${econ.target_margin_pct}%)`}
         </div>
       )}
       {meta && <div className={cn('text-[13px] font-bold', metaCls[meta.tone])}>{meta.text}</div>}
@@ -237,6 +272,135 @@ function NewOrderDialog({ open, places, onClose, onCreate }: {
             {busy ? 'Creating…' : 'Create order'}
           </Btn>
         </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+interface QuoteResult extends CostBreakdown { margin_pct: number; urgent_surcharge_pct: number; price_eur: number; profit_eur: number }
+type Rates = Record<string, number>
+const RATE_FIELDS: { key: string; label: string; step: number }[] = [
+  { key: 'pricing_diesel_eur_l', label: 'Diesel, € per litre', step: 0.01 },
+  { key: 'pricing_electricity_eur_kwh', label: 'Electricity, € per kWh', step: 0.01 },
+  { key: 'pricing_driver_eur_h', label: 'Driver, € per hour', step: 0.5 },
+  { key: 'pricing_toll_truck_eur_km', label: 'Tolls trucks, € per km', step: 0.01 },
+  { key: 'pricing_toll_van_eur_km', label: 'Tolls vans, € per km', step: 0.01 },
+  { key: 'pricing_margin_pct', label: 'Target margin, %', step: 1 },
+]
+
+/** Quote calculator plus the company's pricing settings (company admin; the guest view can look only). */
+function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
+  open: boolean
+  places: { key: string; name: string }[]
+  canEdit: boolean
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [f, setF] = useState({ pickup: 'RIGA_DEPOT', dropoff: 'JELGAVA', weight: '5000', urgent: false })
+  const [q, setQ] = useState<QuoteResult | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [rates, setRates] = useState<Rates | null>(null)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const w = Number(f.weight)
+
+  useEffect(() => {
+    if (!open) return
+    api<{ settings: Rates }>('/api/settings').then(d => {
+      setRates(d.settings)
+      setDraft(Object.fromEntries(RATE_FIELDS.map(r => [r.key, String(d.settings[r.key] ?? '')])))
+    }).catch(() => { /* the quote still works with the saved rates */ })
+  }, [open])
+
+  const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000
+  useEffect(() => {
+    if (!open || !valid) return
+    const p = new URLSearchParams({ pickup: f.pickup, dropoff: f.dropoff, weight: String(Math.round(w)), urgent: String(f.urgent) })
+    let live = true
+    api<{ quote: QuoteResult }>(`/api/quote?${p}`).then(d => { if (live) { setQ(d.quote); setErr(null) } })
+      .catch(e => { if (live) setErr(e instanceof Error ? e.message : String(e)) })
+    return () => { live = false }
+  }, [open, valid, f.pickup, f.dropoff, f.urgent, w, rates])
+
+  const changed = rates ? RATE_FIELDS.filter(r => draft[r.key] !== '' && Number(draft[r.key]) !== rates[r.key]) : []
+  async function save() {
+    setSaving(true)
+    try {
+      const body = Object.fromEntries(changed.map(r => [r.key, Number(draft[r.key])]))
+      const d = await api<{ settings: Rates }>('/api/settings', body)
+      setRates(d.settings)
+      setSaved(true)
+      window.setTimeout(() => setSaved(false), 2000)
+      onSaved()
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setSaving(false) }
+  }
+
+  const field = 'min-h-10 rounded-[12px] border border-line bg-chip px-3 text-[14px] text-ink outline-none focus-visible:border-amber disabled:opacity-70'
+  const row = (label: string, value: string, strong = false) => (
+    <div className={cn('flex justify-between gap-3 text-[14px]', strong && 'border-t border-line pt-1.5 font-extrabold')}>
+      <span className={strong ? '' : 'text-[var(--fm-park-text)]'}>{label}</span><span>{value}</span>
+    </div>
+  )
+  return (
+    <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
+      <DialogContent className="glass max-h-[92vh] max-w-[620px] overflow-y-auto rounded-[22px] border-0 p-6 text-ink sm:max-w-[620px]">
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Quote</DialogTitle>
+        <DialogDescription className="text-[13px] text-muted-ink">
+          Fuel or electricity, driver time and tolls for the smallest vehicle that fits, plus your margin. Only you see prices and these rates.
+        </DialogDescription>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1 text-[13px] font-bold">Pickup
+            <select value={f.pickup} onChange={e => setF(x => ({ ...x, pickup: e.target.value }))} className={field}>
+              {places.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-[13px] font-bold">Drop-off
+            <select value={f.dropoff} onChange={e => setF(x => ({ ...x, dropoff: e.target.value }))} className={field}>
+              {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-[13px] font-bold">Weight (kg)
+            <input type="number" min={1} max={40000} value={f.weight} onChange={e => setF(x => ({ ...x, weight: e.target.value }))} className={field} />
+          </label>
+          <label className="flex items-end gap-2 pb-2 text-[14px] font-bold">
+            <input type="checkbox" checked={f.urgent} onChange={e => setF(x => ({ ...x, urgent: e.target.checked }))} className="size-5 accent-[var(--fm-amber)]" />
+            Urgent (+20%)
+          </label>
+        </div>
+        {err && <p className="text-[13px] font-bold text-act-text">{err}</p>}
+        {q && valid && (
+          <section aria-label="Quote result" className="flex flex-col gap-1.5 rounded-[14px] bg-[var(--fm-solid)] p-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[14px] text-muted-ink">{q.vehicle_label} · {q.km} km · {q.driver_hours} h</span>
+              <span className="text-[26px] font-extrabold tracking-[-0.4px]">{eur(q.price_eur)}</span>
+            </div>
+            {row(q.energy_unit === 'L' ? 'Fuel' : 'Electricity', eur(q.energy_eur))}
+            {row('Driver time', eur(q.driver_eur))}
+            {row('Tolls', eur(q.tolls_eur))}
+            {row('Cost', eur(q.cost_eur), true)}
+            {row(`Profit (${q.margin_pct}% margin${q.urgent_surcharge_pct ? ' + urgent' : ''})`, eur(q.profit_eur))}
+            <p className="text-[12px] text-muted-ink">The empty drive to the pickup isn’t included: it depends on which vehicle takes the order. The orders board counts it once a vehicle is chosen.</p>
+          </section>
+        )}
+        <section aria-label="Pricing settings" className="flex flex-col gap-2">
+          <h3 className="text-[15px] font-extrabold">Pricing settings{!canEdit && <span className="ml-2 text-[12px] font-bold text-muted-ink">read only</span>}</h3>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            {RATE_FIELDS.map(r => (
+              <label key={r.key} className="flex flex-col gap-1 text-[12px] font-bold">{r.label}
+                <input type="number" step={r.step} min={0} disabled={!canEdit} value={draft[r.key] ?? ''}
+                  onChange={e => setDraft(d => ({ ...d, [r.key]: e.target.value }))} className={field} />
+              </label>
+            ))}
+          </div>
+          <p className="text-[12px] text-muted-ink">Starting values are estimates for a Latvian carrier. Put in your own.</p>
+          {canEdit && (
+            <Btn tone="primary" disabled={saving || changed.length === 0} onClick={save}>
+              {saving ? 'Saving…' : saved ? 'Saved' : changed.length ? `Save ${changed.length} change${changed.length > 1 ? 's' : ''}` : 'No changes'}
+            </Btn>
+          )}
+        </section>
       </DialogContent>
     </Dialog>
   )

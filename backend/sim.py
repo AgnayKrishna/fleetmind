@@ -157,8 +157,9 @@ class World:
             self.jobs[jid]["hazmat"] = self.jobs[jid]["cargo"] in HAZMAT_CARGO
             return self.jobs[jid]
 
-    def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None):
-        """A dispatcher or admin types in a new order. It goes into the queue like any other."""
+    def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None):
+        """A dispatcher or admin types in a new order. It goes into the queue like any other.
+        price_fn(job) -> EUR, if given, sets the customer price (the quote) instead of the demo formula."""
         if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
             return {"ok": False, "error": "pick two different known places"}
         if not 1 <= int(weight) <= 40000:
@@ -169,6 +170,8 @@ class World:
                 job["cargo"] = str(cargo)[:80]
                 job["hazmat"] = job["cargo"] in HAZMAT_CARGO
             job["created_by"] = by
+            if price_fn:
+                job["price_eur"] = round(price_fn(job))
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} created order {job['id']}: {job['weight']:,} kg "
                      f"{job['cargo']}, {job['pickup']['name']} -> {job['dropoff']['name']}.", "approval")
         return {"ok": True, "job": {k: job[k] for k in ("id", "status", "weight", "cargo", "priority")}}
@@ -379,6 +382,9 @@ class World:
             target = job["transfer_from"]
         else:
             target = job["pickup"]
+        # empty drive to the pickup, for the order's cost (quotes / "this order loses money")
+        job["empty_km"] = round(services.haversine(v["lat"], v["lon"], target["lat"], target["lon"]) * 1.25, 1)
+        job["vehicle_type"] = v["type"]
         self.request_route(v, target["lat"], target["lon"], "to_pickup")
 
     def target_of(self, v, st=None):

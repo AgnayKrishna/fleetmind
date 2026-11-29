@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, services
+from . import auth, llm, quotes, services
 from .agents import AGENTS, AgentTeam
 from .db import Store
 from .gtm import GtmAgent
@@ -223,7 +223,23 @@ def health():
 
 # ---------- company settings, dispatcher trucks and the approval limit ----------
 def company_settings():
-    return store.get_settings(auth.DEFAULT_SETTINGS)
+    return store.get_settings(auth.DEFAULT_SETTINGS | quotes.DEFAULTS)
+
+
+def pricing_rates():
+    s = company_settings()
+    return {k: float(s[k]) for k in quotes.DEFAULTS}
+
+
+def job_cost(job, rates, suggestion=None):
+    """What this order costs with its vehicle (or the suggested one, or the smallest type that fits)."""
+    if job.get("vehicle_type"):
+        vtype, empty = job["vehicle_type"], job.get("empty_km", 0.0)
+    elif suggestion:
+        vtype, empty = world.vehicles[suggestion["vehicle"]]["type"], suggestion["deadhead_km"]
+    else:
+        vtype, empty = quotes.pick_type(job["weight"]), 0.0
+    return quotes.trip_cost(rates, vtype, job["est_km"], empty)
 
 
 def own_trucks(user):
@@ -326,16 +342,38 @@ def undo_action(aid: str, request: Request):
 class SettingsIn(BaseModel):
     approval_limit_eur: float | None = None
     company_name: str | None = None
+    pricing_diesel_eur_l: float | None = None
+    pricing_electricity_eur_kwh: float | None = None
+    pricing_driver_eur_h: float | None = None
+    pricing_toll_truck_eur_km: float | None = None
+    pricing_toll_van_eur_km: float | None = None
+    pricing_margin_pct: float | None = None
+
+
+def visible_settings(user):
+    """Pricing rates (costs and margin) are for the company admin; FleetMind support doesn't get them."""
+    s = company_settings()
+    if user["role"] not in auth.ADMIN_VIEW:
+        s = {k: v for k, v in s.items() if not k.startswith("pricing_")}
+    return s
 
 
 @app.get("/api/settings")
-def get_settings():
-    return {"ok": True, "settings": company_settings()}
+def get_settings(request: Request):
+    return {"ok": True, "settings": visible_settings(request.state.user)}
 
 
 @app.post("/api/settings")
 def set_settings(body: SettingsIn, request: Request):
     who = request.state.user["name"]
+    pricing = {k: v for k, v in body.model_dump().items() if k.startswith("pricing_") and v is not None}
+    for k, v in pricing.items():
+        if err := quotes.check(k, v):
+            return JSONResponse({"ok": False, "error": err}, status_code=422)
+    for k, v in pricing.items():
+        store.set_setting(k, round(v, 4), by=who)
+    if pricing:
+        world.add_log("Fleet manager", f"{who} updated the pricing settings used for quotes.", "approval")
     if body.approval_limit_eur is not None:
         if not 0 <= body.approval_limit_eur <= 100000:
             return JSONResponse({"ok": False, "error": "approval limit must be 0 to 100000 EUR"}, status_code=422)
@@ -344,7 +382,21 @@ def set_settings(body: SettingsIn, request: Request):
                       "approval")
     if body.company_name is not None and body.company_name.strip():
         store.set_setting("company_name", body.company_name.strip()[:80], by=who)
-    return {"ok": True, "settings": company_settings()}
+    return {"ok": True, "settings": visible_settings(request.state.user)}
+
+
+@app.get("/api/quote")
+def get_quote(pickup: str, dropoff: str, weight: int, urgent: bool = False):
+    """Quote calculator (company admin): cost of the trip and the price that keeps the margin."""
+    if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
+        return JSONResponse({"ok": False, "error": "pick two different known places"}, status_code=422)
+    if not 1 <= weight <= 40000:
+        return JSONResponse({"ok": False, "error": "weight must be 1 to 40000 kg"}, status_code=422)
+    P, D = LOCATIONS[pickup], LOCATIONS[dropoff]
+    km = services.haversine(P[1], P[2], D[1], D[2]) * 1.25
+    rates = pricing_rates()
+    return {"ok": True, "quote": quotes.quote(rates, quotes.pick_type(weight), km, 0.0, urgent),
+            "rates": rates, "note": "Empty drive to the pickup isn't known until a vehicle is chosen."}
 
 
 @app.get("/api/users")
@@ -375,6 +427,7 @@ class OrderIn(BaseModel):
     weight: int
     cargo: str | None = None
     priority: str = "normal"
+    price_eur: float | None = None     # company admin only; default: the quote
 
 
 class AssignIn(BaseModel):
@@ -387,8 +440,23 @@ class MessageIn(BaseModel):
 
 @app.post("/api/orders")
 def create_order(o: OrderIn, request: Request):
+    user = request.state.user
+    if o.price_eur is not None:
+        if user["role"] not in auth.ADMIN:
+            return JSONResponse({"ok": False, "error": "only the company admin sets prices"}, status_code=403)
+        if not 0 < o.price_eur <= 1_000_000:
+            return JSONResponse({"ok": False, "error": "price must be above 0"}, status_code=422)
+    rates = pricing_rates()
+
+    def price_fn(job):     # the admin's price, or the quote for the smallest vehicle that fits
+        if o.price_eur is not None:
+            return o.price_eur
+        return quotes.quote(rates, quotes.pick_type(job["weight"]), job["est_km"], 0.0, job["priority"] == "urgent")["price_eur"]
+
     r = world.create_order(o.pickup, o.dropoff, o.weight, o.cargo,
-                           "urgent" if o.priority == "urgent" else "normal", by=request.state.user["name"])
+                           "urgent" if o.priority == "urgent" else "normal", by=user["name"], price_fn=price_fn)
+    if r["ok"] and user["role"] in auth.ADMIN_VIEW:
+        r["job"]["price_eur"] = world.jobs[r["job"]["id"]]["price_eur"]
     return r if r["ok"] else JSONResponse(r, status_code=422)
 
 
@@ -407,13 +475,24 @@ def orders_board(request: Request):
                                                                  "on_time", "energy_cost_eur")}
         delivered = [j | {"delivered_str": clock_str(j["delivered_at"])[-5:] if j.get("delivered_at") else None}
                      for j in world.jobs.values() if j["status"] == "delivered"][-30:]
+        # price vs cost per order: the company admin only (prices and the company's costs)
+        economics = None
+        if user["role"] in auth.ADMIN_VIEW:
+            rates = pricing_rates()
+            shown = [j for j in world.jobs.values() if j["status"] != "delivered"] + delivered   # what the board shows
+            economics = {j["id"]: quotes.economics(rates, j["price_eur"], job_cost(j, rates, suggestions.get(j["id"])))
+                         for j in shown if j.get("price_eur") is not None}
     if user["role"] not in auth.ADMIN_VIEW:
         delivered = [{k: v for k, v in j.items() if k not in auth.PRICE_FIELDS} for j in delivered]
     if user["role"] == "superadmin":         # no trip costs in the support view
         for s in suggestions.values():
             s.pop("energy_cost_eur", None)
     places = [{"key": k, "name": v[0]} for k, v in LOCATIONS.items()]
-    return {"ok": True, "places": places, "suggestions": suggestions, "delivered": list(reversed(delivered))}
+    out = {"ok": True, "places": places, "suggestions": suggestions, "delivered": list(reversed(delivered))}
+    if economics is not None:
+        out["economics"] = economics
+        out["target_margin_pct"] = rates["pricing_margin_pct"]
+    return out
 
 
 @app.post("/api/orders/{jid}/assign")
