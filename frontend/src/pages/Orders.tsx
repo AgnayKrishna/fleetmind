@@ -49,11 +49,12 @@ export function columnOf(j: Job, s: FleetState): Col {
 
 const placeName = (n: string) => n.replace(/\s*\(.*\)$/, '')
 
-export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onAssign, onCreate, onReview, onShowVehicle }: {
+export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onWhatIf, onAssign, onCreate, onReview, onShowVehicle }: {
   state: FleetState
   canWrite: boolean
   newOrder: boolean
   onNewOrderClose: () => void
+  onWhatIf?: (o: { pickup: string; dropoff: string; weight: number; urgent: boolean }) => void
   onAssign: (jid: string, vid?: string) => Promise<boolean>
   onCreate: (o: { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string }) => Promise<boolean>
   onReview: (a: Approval) => void
@@ -119,6 +120,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, onAssig
         })}
       </div>
       {canWrite && <NewOrderDialog open={newOrder} places={board?.places ?? []} onClose={onNewOrderClose}
+        onWhatIf={onWhatIf && (o => { onNewOrderClose(); onWhatIf(o) })}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); onNewOrderClose() } return ok }} />}
       {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} canEdit={state.me.role === 'logistics_admin'}
         onClose={() => setQuoteOpen(false)} onSaved={load} />}
@@ -218,10 +220,11 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
   )
 }
 
-function NewOrderDialog({ open, places, onClose, onCreate }: {
+function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
   open: boolean
   places: { key: string; name: string }[]
   onClose: () => void
+  onWhatIf?: (o: { pickup: string; dropoff: string; weight: number; urgent: boolean }) => void
   onCreate: (o: { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string }) => Promise<boolean>
 }) {
   const [f, setF] = useState({ pickup: '', dropoff: '', weight: '1000', cargo: '', priority: 'normal' })
@@ -268,7 +271,13 @@ function NewOrderDialog({ open, places, onClose, onCreate }: {
           <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold">Cargo (optional)
             <input value={f.cargo} maxLength={80} onChange={set('cargo')} placeholder="e.g. 12 pallets of timber" className={field} />
           </label>
-          <Btn tone="primary" size="lg" type="submit" className="col-span-2" disabled={busy || !valid}>
+          {onWhatIf && (
+            <Btn type="button" size="lg" className="col-span-2 sm:col-span-1" disabled={!valid}
+              onClick={() => onWhatIf({ pickup: f.pickup, dropoff: f.dropoff, weight: w, urgent: f.priority === 'urgent' })}>
+              Check the impact first
+            </Btn>
+          )}
+          <Btn tone="primary" size="lg" type="submit" className={cn('col-span-2', onWhatIf && 'sm:col-span-1')} disabled={busy || !valid}>
             {busy ? 'Creating…' : 'Create order'}
           </Btn>
         </form>

@@ -65,6 +65,7 @@ PERMISSIONS = [
     ("POST", r"/api/approvals/[^/]+", DISPATCH),          # employee: up to the approval limit
     ("POST", r"/api/actions/[^/]+/undo", DISPATCH),       # employee: own trucks only; Ask me first: admin only
     ("GET", r"/api/memory", STAFF),                       # reasons for undos, and which kinds need approval
+    ("GET", r"/api/whatif", STAFF),                       # runs on a copy, changes nothing (costs stripped for super)
     ("GET", r"/api/orders/board", STAFF),       # prices stripped for everyone but the company admin
     ("GET", r"/api/quote", ADMIN_VIEW),         # quote calculator: prices and the company's costs
     ("POST", r"/api/orders", DISPATCH),

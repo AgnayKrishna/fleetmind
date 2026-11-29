@@ -7,7 +7,7 @@ import { Badge, Btn, Panel, SampleTag, StatusChip } from './fm'
 import { VehicleGlyph } from './VehicleSymbols'
 
 /** Bolt-style bottom sheet for the selected vehicle, with one full-width amber primary action. */
-export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessage, onEnergy, onReview, className }: {
+export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessage, onEnergy, onReview, onWhatIf, className }: {
   v: Vehicle
   approval: Approval | null          // a pending decision about this vehicle
   canWrite: boolean
@@ -16,6 +16,7 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
   onMessage: () => void
   onEnergy: () => Promise<void>
   onReview: (a: Approval) => void
+  onWhatIf?: () => void              // "What if it breaks down?" (runs on a copy, changes nothing)
   className?: string
 }) {
   const reduce = useReducedMotion() || compact     // lite mode: no sliding
@@ -77,6 +78,7 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
           {energyBtn && primary?.label.startsWith('Review') && (
             <Btn size="lg" onClick={() => { onEnergy() }}>{v.unit === 'kWh' ? 'Charge now' : 'Refuel now'}</Btn>
           )}
+          {onWhatIf && !['broken', 'service'].includes(v.status) && <Btn size="lg" onClick={onWhatIf}>What if it breaks down?</Btn>}
           {approval && !approval.can_decide && <p className="self-center text-[13px] text-muted-ink">{approval.blocked_reason}</p>}
           {primary && <Btn tone="primary" size="lg" className="flex-[1_1_220px] text-[16px]" onClick={primary.run}>{primary.label}</Btn>}
         </div>

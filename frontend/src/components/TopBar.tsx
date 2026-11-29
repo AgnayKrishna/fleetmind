@@ -43,7 +43,7 @@ function StatusPills({ state }: { state: FleetState }) {
   )
 }
 
-export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEvent, onControl, theme, onTheme, onLogout, extra,
+export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEvent, onWhatIf, onControl, theme, onTheme, onLogout, extra,
   lite, liteAuto, liteReason, onLite, onLiteReset }: {
   state: FleetState | null
   user: User
@@ -52,6 +52,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
   onSelectVehicle: (id: string) => void
   onAsk: (q: string) => void
   onEvent: (type: string) => void
+  onWhatIf?: () => void
   onControl: (action: string, value?: number) => void
   theme: 'light' | 'dark'
   onTheme: () => void
@@ -198,6 +199,12 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64 rounded-[16px] p-1.5">
             {can.admin(user.role) && <>
+              {onWhatIf && <>
+                <DropdownMenuItem onSelect={onWhatIf} className="flex-col items-start gap-0 rounded-[10px] py-2">
+                  <span className="font-bold">What if…</span><span className="text-[12px] text-muted-ink">A breakdown or a new order, tried on a copy. Nothing real changes.</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>}
               <DropdownMenuLabel>Simulate an event</DropdownMenuLabel>
               {EVENTS.map(e => (
                 <DropdownMenuItem key={e.type} onSelect={() => onEvent(e.type)} className="flex-col items-start gap-0 rounded-[10px] py-2">

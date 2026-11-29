@@ -54,6 +54,7 @@ class World:
         self.seq = {"job": max(100, job_seq), "log": 0, "appr": appr_seq, "zone": 0, "act": 0, "msg": 0}
         self.next_job_at = self.sim + 20
         self.next_history = self.sim
+        self.projection = False      # True on a what-if copy (backend/whatif.py): no new random orders
         self.periodic_hook = None    # set by agents: called with (world, sim) every tick
         self.event_hook = None       # set by agents: random breakdowns go through it
         self.router = ThreadPoolExecutor(max_workers=2)
@@ -663,7 +664,8 @@ class World:
             if self.storm and now > self.storm["until"]:
                 self.add_log("Route Agent", "Storm conditions cleared, normal speeds resumed.")
                 self.storm = None
-            if now >= self.next_job_at or sum(j["status"] == "pending" for j in self.jobs.values()) < 3:
+            if not self.projection and (now >= self.next_job_at
+                                        or sum(j["status"] == "pending" for j in self.jobs.values()) < 3):
                 j = self.new_job()
                 self.next_job_at = now + self.rng.randint(25, 50)
                 self.add_log("Orchestrator", f"New freight order {j['id']}: {j['weight']:,} kg {j['cargo']} "

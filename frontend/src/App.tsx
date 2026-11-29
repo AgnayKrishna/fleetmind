@@ -16,6 +16,7 @@ import { FleetMap, type MapFocus } from '@/components/map/FleetMap'
 import { NeedsYou } from '@/components/NeedsYou'
 import { AiTeam } from '@/components/AiTeam'
 import { VehicleSheet } from '@/components/VehicleSheet'
+import { WhatIfDialog, type WhatIfStart } from '@/components/WhatIf'
 import { ApprovalDialog, MessageDialog } from '@/components/Dialogs'
 import { Chat } from '@/components/Chat'
 import { VehicleSymbols } from '@/components/VehicleSymbols'
@@ -67,6 +68,7 @@ export default function App() {
   const [focus, setFocus] = useState<MapFocus | null>(null)
   const [approvalId, setApprovalId] = useState<string | null>(null)
   const [msgFor, setMsgFor] = useState<string | null>(null)
+  const [whatIf, setWhatIf] = useState<WhatIfStart | null>(null)
   const [chat, setChat] = useState<{ open: boolean; q: { text: string; key: number } | null }>({ open: false, q: null })
   const [newOrder, setNewOrder] = useState(false)
   const liteMode = useLite()
@@ -210,6 +212,7 @@ export default function App() {
             lite={lite} liteAuto={liteMode.auto} liteReason={liteMode.reason} onLite={liteMode.toggle} onLiteReset={liteMode.reset}
             onAsk={q => setChat({ open: true, q: { text: q, key: Date.now() } })}
             onEvent={type => write('/api/event', { type, vehicle_id: selected }, 'Event started. Watch the AI team.')}
+            onWhatIf={() => setWhatIf(selected ? { kind: 'breakdown', vehicle: selected } : { kind: 'breakdown' })}
             onControl={(action, value) => write('/api/control', { action, value })}
             theme={theme} onTheme={toggle} onLogout={async () => { await logout(); setUser(null) }} />
           {(feed.offline || alerts.length > 0) && (
@@ -233,6 +236,7 @@ export default function App() {
                   onClose={() => setSelected(null)} onMessage={() => setMsgFor(vehicle.id)}
                   onEnergy={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/energy_stop`, {}, `Stop added for ${vehicle.id}`) }}
                   onReview={a => setApprovalId(a.id)}
+                  onWhatIf={() => setWhatIf({ kind: 'breakdown', vehicle: vehicle.id })}
                   className={cn('absolute z-20 max-[900px]:static max-[900px]:m-3 max-[900px]:w-auto max-[900px]:translate-x-0',
                     lite ? 'bottom-3 left-1/2 w-[min(560px,calc(100%-400px))] -translate-x-1/2' : 'right-[360px] bottom-5 left-[400px]')} />
               )}
@@ -253,6 +257,7 @@ export default function App() {
             {page === 'activity' && <ActivityPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onUndo={undoAction} />}
             {page === 'orders' && (
               <OrdersPage state={s} canWrite={canWrite} newOrder={newOrder} onNewOrderClose={() => setNewOrder(false)}
+                onWhatIf={o => setWhatIf({ kind: 'order', ...o })}
                 onAssign={async (jid, vid) => !!(await write<{ ok: boolean }>(`/api/orders/${encodeURIComponent(jid)}/assign`, { vehicle_id: vid ?? null },
                   vid ? `${jid} assigned to ${vid}` : `${jid} assigned`))}
                 onCreate={async o => {
@@ -279,6 +284,7 @@ export default function App() {
       </div>
 
       <ApprovalDialog approval={approval} onClose={() => setApprovalId(null)} onDecide={decide} />
+      {whatIf && s && <WhatIfDialog start={whatIf} state={s} onClose={() => setWhatIf(null)} />}
       <MessageDialog vehicle={msgFor} driver={s?.vehicles.find(v => v.id === msgFor)?.driver ?? 'the driver'}
         onClose={() => setMsgFor(null)}
         onSend={async text => { const r = await write(`/api/vehicles/${encodeURIComponent(msgFor!)}/message`, { text }, 'Message sent'); if (r) setMsgFor(null) }} />

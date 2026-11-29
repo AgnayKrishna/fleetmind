@@ -1,0 +1,182 @@
+"""What-if simulator: "what if truck X breaks down?" or "what if this order is added?".
+
+Nothing real changes. The live world is copied (under its lock, for a moment), and the copy is run
+forward twice from the same starting point: once as it is (the baseline) and once with the change.
+Comparing the two shows which deliveries become late (or later) and what it costs.
+
+How the copies run (simplifications, said in the answer too):
+- straight-line routes with a road factor (no routing API calls), same in both runs, so the
+  difference between the runs is fair even where the absolute times are rough;
+- no new random orders, no random breakdowns, no agent decisions (approvals stay as they are);
+  routine dispatch keeps assigning waiting orders, as if every proposal were approved;
+- a breakdown: an order not yet loaded goes back to the queue for another vehicle; a load
+  already on board waits for the repair and then carries on.
+"""
+import copy
+import random
+import threading
+from collections import deque
+
+from . import services
+from .data import PRICES
+from .sim import World, clock_str
+
+HORIZON_MIN = 16 * 60          # look up to 16 h ahead
+STEP_MIN = 2.0
+DEFAULT_REPAIR_MIN = 150       # typical roadside repair in the sim's fault list, plus waiting for the mechanic
+DEFAULT_REPAIR_EUR = 400       # typical repair (the sim's faults cost 120-600) ...
+SKIP = ("lock", "router", "periodic_hook", "event_hook", "rng", "log", "actions", "approvals", "messages",
+        "memory", "history")
+
+
+class _SyncRouter:
+    def submit(self, fn):
+        fn()
+
+
+def clone(world, seed=1):
+    """A private copy of the world that runs on its own, with straight-line routes and no side effects."""
+    with world.lock:
+        state = copy.deepcopy({k: v for k, v in world.__dict__.items() if k not in SKIP})
+    w = World.__new__(World)
+    w.__dict__.update(state)
+    w.lock = threading.RLock()
+    w.router = _SyncRouter()
+    w.periodic_hook = w.event_hook = None
+    w.rng = random.Random(seed)
+    w.log = deque(maxlen=50)
+    w.actions, w.approvals, w.messages, w.memory, w.history = {}, {}, deque(maxlen=10), [], []
+    w.projection = True
+    w.ask_first_kinds = set()          # as if the manager approved what the AI team proposes
+
+    def request_route(v, lat, lon, next_status, alternatives=False, pick=0):
+        v["route_token"] += 1
+        w.set_route(v, services._straight_route((v["lat"], v["lon"]), (lat, lon)))
+        v["status"], v["after_route"] = next_status, next_status
+    w.request_route = request_route
+    # vehicles still waiting for a route in the real world: route them now in the copy
+    for v in w.vehicles.values():
+        if v["status"] == "routing":
+            t = w.target_of(v, v["after_route"])
+            if t:
+                request_route(v, t["lat"], t["lon"], v["after_route"])
+            else:
+                v["status"] = "idle"
+    return w
+
+
+def _cost(w):
+    k = w.kpi
+    return {"energy": k["fuel_cost"] + k["energy_cost"], "repairs": k["repairs"]}
+
+
+def run(w, tracked, c0, horizon=HORIZON_MIN):
+    """Run the copy forward until every tracked order is delivered or the horizon ends.
+    c0: the costs at the moment of copying, so a scenario's own costs (a repair) count too."""
+    start = w.sim
+    while w.sim - start < horizon:
+        w.tick(STEP_MIN)
+        if all(w.jobs[j]["status"] == "delivered" for j in tracked if j in w.jobs):
+            break
+    out = {}
+    for jid in tracked:
+        j = w.jobs.get(jid)
+        if not j:
+            continue
+        done = j["status"] == "delivered"
+        at = j.get("delivered_at") if done else None
+        late_min = max(0, round((at if done else w.sim) - j["window_end"])) if (done or w.sim > j["window_end"]) else 0
+        out[jid] = {"id": jid, "delivered": done, "at": at, "late": late_min > 0, "late_min": late_min,
+                    "vehicle": j.get("vehicle"), "deadline": clock_str(j["window_end"])[-5:],
+                    "dropoff": j["dropoff"]["name"], "pickup": j["pickup"]["name"], "priority": j["priority"]}
+    c1 = _cost(w)
+    late = sum(o["late"] for o in out.values())
+    return {"jobs": out, "until": w.sim, "energy_eur": c1["energy"] - c0["energy"],
+            "repairs_eur": c1["repairs"] - c0["repairs"], "penalties_eur": late * PRICES["late_penalty_eur"]}
+
+
+def _break_down(w, vid, repair_min, repair_eur):
+    v = w.vehicles[vid]
+    v["status"], v["fault"] = "broken", "What-if breakdown"
+    v["phase_until"] = w.sim + repair_min
+    v["route"], v["cum"], v["route_km"], v["pos_km"] = [], [], 0.0, 0.0
+    v["resume"] = None
+    v.pop("fuel_stop", None)
+    w.kpi["repairs"] += repair_eur + PRICES["tow_eur"]
+    job = w.jobs.get(v["job_id"]) if v["job_id"] else None
+    if job and job["status"] == "assigned":          # not loaded yet: another vehicle can take it
+        job["status"], job["vehicle"] = "pending", None
+        job.setdefault("exclude", []).append(vid)
+        v["job_id"] = None
+        return job["id"], "back to the queue for another vehicle"
+    if job:
+        return job["id"], f"load on board waits for the repair ({repair_min} min)"
+    return None, None
+
+
+def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=None, dropoff=None, weight=None,
+            urgent=False, horizon=HORIZON_MIN):
+    """kind 'breakdown' (vehicle, repair_min) or 'order' (pickup, dropoff, weight, urgent).
+    Returns {"ok": False, "error"} or the comparison. Never changes `world`."""
+    if kind == "breakdown":
+        if vehicle not in world.vehicles:
+            return {"ok": False, "error": "unknown vehicle"}
+        if world.vehicles[vehicle]["status"] in ("broken", "service"):
+            return {"ok": False, "error": f"{vehicle} is already off the road"}
+        repair_min = max(15, min(int(repair_min), 24 * 60))
+    elif kind == "order":
+        from .data import LOCATIONS
+        if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
+            return {"ok": False, "error": "pick two different known places"}
+        if not weight or not 1 <= int(weight) <= 40000:
+            return {"ok": False, "error": "weight must be 1 to 40000 kg"}
+    else:
+        return {"ok": False, "error": "kind must be breakdown or order"}
+
+    base_w = clone(world)
+    scen_w = clone(world)
+    start, c0 = base_w.sim, _cost(base_w)
+    tracked = [j["id"] for j in base_w.jobs.values() if j["status"] != "delivered"]
+    scenario = {"kind": kind, "at": clock_str(start)}
+    if kind == "breakdown":
+        jid, what = _break_down(scen_w, vehicle, repair_min, DEFAULT_REPAIR_EUR)
+        scenario |= {"vehicle": vehicle, "repair_min": repair_min, "job": jid, "job_effect": what,
+                     "text": f"{vehicle} breaks down now and is repaired in {repair_min} min"}
+        scen_tracked = tracked
+    else:
+        new = scen_w.new_job(urgent=bool(urgent), pickup=pickup, dropoff=dropoff, weight=int(weight))
+        scenario |= {"order": new["id"], "pickup": new["pickup"]["name"], "dropoff": new["dropoff"]["name"],
+                     "weight": new["weight"], "urgent": bool(urgent), "deadline": clock_str(new["window_end"])[-5:],
+                     "est_km": round(new["est_km"], 1),
+                     "text": f"{'Urgent order' if urgent else 'Order'} {new['weight']:,} kg {new['pickup']['name']} -> "
+                             f"{new['dropoff']['name']} is added now"}
+        scen_tracked = tracked + [new["id"]]
+    base = run(base_w, tracked, c0, horizon)
+    scen = run(scen_w, scen_tracked, c0, horizon)
+
+    newly_late, later = [], []
+    for jid, b in base["jobs"].items():
+        s = scen["jobs"].get(jid)
+        if not s:
+            continue
+        row = s | {"baseline_late_min": b["late_min"], "baseline_vehicle": b["vehicle"]}
+        if s["late"] and not b["late"]:
+            newly_late.append(row)
+        elif s["late"] and b["late"] and s["late_min"] - b["late_min"] >= 5:
+            later.append(row)
+    for rows in (newly_late, later):
+        rows.sort(key=lambda r: -r["late_min"])
+        for r in rows:
+            r["at"] = clock_str(r["at"])[-5:] if r["at"] is not None else None
+    delta = {k: round(scen[k] - base[k], 2) for k in ("energy_eur", "repairs_eur", "penalties_eur")}
+    out = {"ok": True, "scenario": scenario, "horizon_h": round((max(base["until"], scen["until"]) - start) / 60, 1),
+           "newly_late": newly_late, "later": later,
+           "late_before": sum(o["late"] for o in base["jobs"].values()),
+           "late_after": sum(o["late"] for o in scen["jobs"].values() if o["id"] in base["jobs"]),
+           "cost_delta": delta | {"total_eur": round(sum(delta.values()), 2)},
+           "note": "Simulated on a copy of the fleet with straight-line routes and no new orders; nothing real was "
+                   "changed. Compare the two runs rather than reading the times as exact."}
+    if kind == "order":
+        n = scen["jobs"].get(scenario["order"])
+        out["new_order"] = None if not n else n | {"at": clock_str(n["at"])[-5:] if n["at"] is not None else None}
+    return out

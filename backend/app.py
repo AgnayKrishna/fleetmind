@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, quotes, services
+from . import auth, llm, quotes, services, whatif
 from .agents import AGENTS, AgentTeam
 from .db import Store
 from .gtm import GtmAgent
@@ -371,6 +371,26 @@ def undo_action(aid: str, request: Request, body: UndoIn | None = None):
         world.add_log("Fleet manager", f"{user['name']} turned on Ask me first for "
                       f"{world.ACTION_KINDS[r['kind']].lower()}: the AI team will ask before doing it.", "approval")
     r["ask_first"] = sorted(world.ask_first_kinds)
+    return r
+
+
+@app.get("/api/whatif")
+def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min: int = whatif.DEFAULT_REPAIR_MIN,
+            pickup: str | None = None, dropoff: str | None = None, weight: int | None = None, urgent: bool = False):
+    """What if a vehicle breaks down, or an order is added? Runs on a copy: nothing real changes."""
+    r = whatif.what_if(world, kind, vehicle=vehicle, repair_min=repair_min, pickup=pickup, dropoff=dropoff,
+                       weight=weight, urgent=urgent)
+    if not r["ok"]:
+        return JSONResponse(r, status_code=422)
+    role = request.state.user["role"]
+    if role == "superadmin":                 # support view: no trip costs
+        r["cost_delta"] = None
+    if kind == "order" and role in auth.ADMIN_VIEW:      # what the customer would pay (the quote)
+        rates = pricing_rates()
+        q = quotes.quote(rates, quotes.pick_type(weight), r["scenario"]["est_km"], 0.0, urgent)
+        r["revenue_eur"] = q["price_eur"]
+        if r["cost_delta"]:
+            r["profit_eur"] = round(q["price_eur"] - r["cost_delta"]["total_eur"], 2)
     return r
 
 
