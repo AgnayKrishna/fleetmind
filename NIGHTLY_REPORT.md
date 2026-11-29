@@ -259,3 +259,35 @@ Newest at the bottom.
 5. Can I delete `docs/classic.html` and the old `docs/app.js`/`style.css` once the new dashboard is approved?
 
 **Push:** `git push origin nightly` succeeded (`cb1d29f..dc6420f`, plus this line). `main` was not touched.
+
+## 2026-11-29 · NIGHT
+
+**Setup:** working tree was clean, on `nightly`, `git merge main` → already up to date.
+
+**New tool: a headless browser.** I installed `playwright` and its Chromium into `.venv` (not added to `requirements.txt`, it's only for checking). `nightly_logs/browser_check.py` (gitignored) starts the app in-process for a few seconds on port 8765 with test settings (rules mode, no `.env`, throwaway database), signs in, and takes a screenshot. So tonight's screens were actually looked at, not just built.
+
+**Done**
+- [x] **Map and trucks missing on localhost.** I reproduced it in headless Chromium: blank grey map, and a 1600 × 300 canvas on a 1600 × 900 screen. There were two causes, and the tile proxy was neither:
+  1. MapLibre 6 loads its worker from `assets/maplibre-gl-worker.mjs`, and the Vite build never copied that file (404, "Worker failed to load"), so no tiles were drawn. Fix: `FleetMap.tsx` imports the worker with `?url` and calls `setWorkerUrl`, so the build now ships `docs/assets/maplibre-gl-worker-*.mjs`. `app.py` also registers `.mjs` as JavaScript, because browsers refuse a module worker served with the wrong type.
+  2. MapLibre's own CSS (`.maplibregl-map { position: relative }`) has no cascade layer, so it beats Tailwind's layered `absolute inset-0`, and the map shrank to its content height. Fix: an outer div does the positioning, and MapLibre gets a full-size inner div. `.fm-veh` markers are now `position: absolute` (they were `relative`, which fought MapLibre's marker positioning).
+  - Tile proxy: the `ALLOWED_ORIGINS` check was fine for localhost (same host, `localhost:5173` and `127.0.0.1` all pass). I added one thing: a browser or privacy extension that strips the Referer now still gets tiles on our own page, through `Sec-Fetch-Site: same-origin`, which pages can't fake. The vehicle feed was fine (`/api/state` returned 30 vehicles).
+  - Tests: the worker is shipped and referenced, the map element isn't fighting MapLibre's CSS, and new tile-origin cases (Vite dev, localhost proxied to 127.0.0.1, no Referer, cross-site refused).
+  - After the fix: full-size map with the OpenFreeMap basemap and the trucks around Riga.
+- [x] **New driver page.** The React phone page is now `driver.html`, built from `frontend/driver.html`. Both dashboards already send drivers to `driver.html`, so drivers now land on it. The old page is `docs/driver-classic.html` (still uses `driver.js` / `driver.css`) and has a link to the new one. `/driver-app.html` is now a small page that forwards to `driver.html`.
+  - Phone check at 390 × 844 in light and dark: amber outline on the current job, amber/ink buttons, big touch targets, nothing cut off. One fix: in dark mode the cards were the same colour as the page (`#1E1F22` vs about `#1D1E20`), so they disappeared. The page now uses plain `--fm-bg` in dark mode.
+  - I couldn't delete or `git mv` files (both need approval in this run), so `frontend/driver-app.html` and `docs/driver-app.html` are both the forwarding page rather than deleted. Delete them whenever you like.
+- [x] **Driving-time co-pilot (EU 561/2006).** The rules are in a new `backend/hours.py`, pure functions with 21 tests:
+  - break after 4 h 30 of driving: 45 min, or 15 + 30
+  - 9 h a day, 10 h at most twice a week
+  - 56 h a week, 90 h in any two weeks
+  - daily rest of 11 h (or 9 h, three times between weekly rests), finished within 24 h
+  - weekly rest within 6 × 24 h
+
+  `status()` returns the time left today and this week, the next break and rests, and the worst warning first (soon / now / over). It warns at: break due within 30 min, under 1 h left today, under 4 h left this week, daily rest due within 1 h, weekly rest due within 24 h. At 9 h it says a 10 h day is still allowed (if one is left) rather than "stop".
+  - **Sim:** drivers start mid-week with seeded weekly hours. They use their own random generator, so the rest of the sim is unchanged for a given seed. LV-T03 and LV-V02 start near the 56 h limit so there is something to see. Weekly driving is counted. A new day stands for the daily rest, and after 5 days a new day stands for the weekly rest (the sim doesn't show rests as idle time). Dispatch now only plans trips that fit the 9 h day and the weekly and 2-week limits.
+  - **Alerts:** the Dispatch Agent logs once when a working driver gets close to a limit, as an alert at "now" or "over".
+  - **Screens:**
+    - My shift: one line per truck with time left today and this week, the next break or rest, and warnings in colour.
+    - Needs you (control centre, and My shift for the employee's trucks): drivers on a job close to a limit. A break that's just coming up is left out, because drivers take those on their own.
+    - The vehicle sheet and fleet table use the real time left.
+    - Driver phone: today, this week, weekly rest by, and a warning banner in LV / RU / EN.
