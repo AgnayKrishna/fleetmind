@@ -379,3 +379,15 @@ Newest at the bottom.
 5. **Sample orders:** should "End the tour" remove the sample orders, or should they stay until they're delivered (as now)?
 
 **Push:** see below.
+
+## 2026-11-29, DAY run
+
+**Tasks done:** none. Both Daytime tasks in NIGHTLY_TODO.md were already ticked [x] (sample fuel/charger labels, refuel savings in the dashboard), so there was nothing left to do.
+
+**Checks:** working tree clean, on `nightly`, `git merge main` was already up to date. No code changed, so no tests or graph update were needed.
+
+**Skipped:** nothing.
+
+**For the owner:** please add new Daytime tasks to NIGHTLY_TODO.md for the next DAY run.
+
+**Questions:** none new. The 5 questions from last night's report are still open.
