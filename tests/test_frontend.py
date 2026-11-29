@@ -64,8 +64,18 @@ def test_map_element_is_not_fighting_maplibre_css():
 
 def test_classic_and_driver_pages_still_served():
     assert 'id="attn"' in client.get("/classic.html").text
-    assert 'data-action="delivered"' in client.get("/driver.html").text
+    assert 'data-action="delivered"' in client.get("/driver-classic.html").text
     assert client.get("/config.js").status_code == 200
+    assert "location.replace('driver.html'" in client.get("/driver-app.html").text   # old link forwards
+
+
+def test_drivers_are_sent_to_the_new_driver_page():
+    """Both dashboards send a signed-in driver to driver.html, which is now the React phone page."""
+    html = client.get("/driver.html").text
+    assert '<div id="root">' in html and 'data-action="delivered"' not in html
+    _, js = bundle()
+    assert "driver.html" in js
+    assert 'location.replace("driver.html"' in client.get("/auth.js").text
 
 
 def test_control_centre_features_in_bundle():
@@ -131,7 +141,7 @@ def test_super_admin_overview_in_bundle_and_data():
 
 
 def test_new_driver_page_in_bundle():
-    html, js = bundle("/driver-app.html")
+    html, js = bundle("/driver.html")
     assert '<div id="root">' in html and 'name="viewport"' in html and 'src="./config.js"' in html
     assert "maplibre" not in html                                   # the phone page doesn't load the map library
     for needle in ("/api/driver/me", "/api/driver/action", "/api/driver/problem", "fmDriverQueue", "Hand over the load",

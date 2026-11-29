@@ -7,8 +7,8 @@ The owner and Claude plan this list each evening.
 
 Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and move on. Write a "What to test in the browser" checklist for each task in NIGHTLY_REPORT.md.
 
-- [ ] **Map and trucks missing on localhost.** Find the cause (check the tile proxy ALLOWED_ORIGINS check first, then the map style and the vehicle feed), fix it, add a test.
-- [ ] **New driver page.** Make the new app driver.html, keep the old one as driver-classic.html. Check the amber theme on a phone-sized screen.
+- [x] **Map and trucks missing on localhost.** Find the cause (check the tile proxy ALLOWED_ORIGINS check first, then the map style and the vehicle feed), fix it, add a test.
+- [x] **New driver page.** Make the new app driver.html, keep the old one as driver-classic.html. Check the amber theme on a phone-sized screen.
 - [ ] **Driving-time co-pilot.** Per driver: drive time left today and this week, next required break and rest under the EU rules (561/2006), with a warning before a driver runs out. Show it in "My shift", the control centre alerts and the driver app. Add tests for the rules.
 - [ ] **Profit-aware quotes.** A quote calculator using fuel, driver time, tolls and the company's margin, stored as company settings. Show a "this order loses money" warning on the orders board. Only the company admin sees prices. Add the permission tests.
 - [ ] **Learning from Undo.** When someone undoes an AI action, ask for a reason and store it as company memory. Make "Ask me first next time" a real setting that makes that action type need approval.

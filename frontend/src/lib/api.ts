@@ -1,5 +1,5 @@
 // Talks to the FastAPI backend. Same session token as the classic pages (docs/auth.js), so a
-// sign-in carries over to docs/driver.html. The backend checks every role again.
+// sign-in carries over to driver.html and docs/driver-classic.html. The backend checks every role again.
 import type { User } from './types'
 
 declare global {

@@ -283,9 +283,14 @@ export default function DriverApp() {
   )
 }
 
+// Page behind the cards: a touch darker than the white cards in light mode. In dark mode the 4 % ink mix
+// came out the same as the card colour (#1E1F22), so the cards vanished; plain --fm-bg keeps them visible.
+const PAGE = 'mx-auto flex min-h-full max-w-[480px] flex-col bg-[color-mix(in_srgb,var(--fm-ink)_4%,var(--fm-bg))] '
+  + 'dark:bg-[var(--fm-bg)] pt-[max(12px,env(safe-area-inset-top))] text-ink'
+
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto flex min-h-full max-w-[480px] flex-col bg-[color-mix(in_srgb,var(--fm-ink)_4%,var(--fm-bg))] pt-[max(12px,env(safe-area-inset-top))] text-ink">
+    <div className={PAGE}>
       {children}
       <Toaster position="top-center" />
     </div>
@@ -375,7 +380,7 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
   const ready = receiver.trim().length > 0 && signed
   const j = d.job!
   return (
-    <div className="mx-auto flex min-h-full max-w-[480px] flex-col bg-[color-mix(in_srgb,var(--fm-ink)_4%,var(--fm-bg))] pt-[max(12px,env(safe-area-inset-top))] text-ink">
+    <div className={PAGE}>
       <div className="flex items-center justify-between px-3">
         <button onClick={onBack} className="flex min-h-11 items-center gap-1 rounded-[12px] px-2 text-[15px] font-bold"><ChevronLeft className="size-5" />{t.back}</button>
         {langBtn}
