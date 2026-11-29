@@ -5,7 +5,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 
-from . import services
+from . import hours, services
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, VEHICLE_DIMENSIONS, VEHICLE_TYPES, loc, random_pickup)
 
@@ -56,6 +56,7 @@ class World:
         self.event_hook = None       # set by agents: random breakdowns go through it
         self.router = ThreadPoolExecutor(max_workers=2)
         self._build_fleet()
+        self._seed_week_hours(seed)
         for _ in range(22):
             self.new_job()
 
@@ -89,6 +90,39 @@ class World:
                     "use_mult": 1.0, "avoid_zones": set(), "fault": None, "trip_km": 0.0,
                     "hazmat": False, "route_source": None, "traffic_delay_min": 0.0,
                 } | VEHICLE_DIMENSIONS[vtype]
+
+    # Two drivers start the demo close to the 56 h weekly limit, so the co-pilot has something to warn about.
+    NEAR_WEEKLY_LIMIT = ("LV-T03", "LV-V02")
+
+    def _seed_week_hours(self, seed):
+        """The sim starts mid-week: each driver has already driven some days since their last weekly rest.
+        Uses its own random generator, so the rest of the simulation stays the same for a given seed."""
+        r = random.Random(seed * 7919 + 1)
+        for vid, v in self.vehicles.items():
+            days = r.randint(0, 4)
+            h = hours.load(v)
+            h.week_start = self.sim - days * 1440
+            h.day_start = self.sim                          # rested overnight, the driving day starts now
+            h.drive_week = days * r.uniform(6.0, 9.0) * 60
+            h.extended_days = r.choice((0, 0, 0, 1, 1, 2)) if days else 0
+            h.reduced_rests = r.randint(0, min(2, days))
+            if vid in self.NEAR_WEEKLY_LIMIT:
+                h.week_start, h.drive_week, h.extended_days = self.sim - 5 * 1440, 52.5 * 60, 2
+            h.drive_prev_week = min(r.uniform(28, 48) * 60, hours.FORTNIGHT_DRIVE - h.drive_week - 20 * 60)
+            hours.save(v, h)
+            v["h_alert"] = None
+
+    def hours_status(self, v):
+        """The driving-time co-pilot for this vehicle's driver (EU 561/2006, see backend/hours.py)."""
+        resting = v["status"] == "idle" and not v.get("job_id")
+        return hours.status(hours.load(v), self.sim, resting_since=v.get("last_drive") if resting else None)
+
+    def hours_view(self, v):
+        """hours_status plus clock strings, for the dashboard and the driver's phone."""
+        s = self.hours_status(v)
+        s["daily_rest"]["latest_start_str"] = clock_str(s["daily_rest"]["latest_start"])
+        s["weekly_rest"]["due_by_str"] = clock_str(s["weekly_rest"]["due_by"])
+        return s
 
     # ---------------- logging ----------------
     def add_log(self, agent, text, kind="info", model=None, extra=None):
@@ -307,7 +341,8 @@ class World:
             dead_km = services.haversine(v["lat"], v["lon"], P["lat"], P["lon"]) * 1.25
             trip_km = dead_km + job["est_km"]
             trip_min = trip_km / 62 * 60 + 40
-            if v["drive_today"] + trip_min > DAILY_DRIVE_MAX:
+            hours_left = hours.plan_left(hours.load(v))     # 9 h day, 56 h week, 90 h in two weeks
+            if trip_min > hours_left:
                 continue
             rng_km = self.range_km(v)
             needs_charge = rng_km < trip_km * 1.15
@@ -324,7 +359,7 @@ class World:
                         "deadhead_km": round(dead_km, 1), "trip_km": round(trip_km, 1),
                         "energy_cost_eur": round(cost, 2), "eta": clock_str(eta),
                         "on_time": eta <= job["window_end"], "capacity_kg": v["capacity"],
-                        "range_km": round(rng_km), "driver_hours_left": round((DAILY_DRIVE_MAX - v["drive_today"]) / 60, 1),
+                        "range_km": round(rng_km), "driver_hours_left": round(hours_left / 60, 1),
                         "health": v["health"], "bumps_job": bump, "score": round(score, 1)})
         out.sort(key=lambda c: c["score"])
         return out[:limit]
@@ -495,6 +530,7 @@ class World:
                 nxt = job.get("transfer_from") or job["pickup"]
             elif not nxt and job and st == "unloading":
                 nxt = job["dropoff"]
+            hrs = self.hours_view(v)
             what = {"to_pickup": "Pick up", "to_dropoff": "Deliver", "to_fuel": "Refuel / charge",
                     "to_depot": "Return to depot", "loading": "Loading at", "unloading": "Unloading at"}
             return {
@@ -502,8 +538,9 @@ class World:
                             "energy_pct": round(100 * v["energy"] / v["tank"]), "unit": v["unit"],
                             "range_km": round(self.range_km(v)), "health": v["health"], "fault": v["fault"],
                             "drive_today_h": round(v["drive_today"] / 60, 1),
-                            "hours_left_h": round(max(0, DAILY_DRIVE_MAX - v["drive_today"]) / 60, 1),
+                            "hours_left_h": round(hrs["drive_left_today_min"] / 60, 2),
                             "since_break_h": round(v["drive_since_break"] / 60, 1)},
+                "hours": hrs,
                 "job": None if not job else {
                     "id": job["id"], "cargo": job["cargo"], "weight": job["weight"], "priority": job["priority"],
                     "status": job["status"], "pickup": job["pickup"]["name"], "dropoff": job["dropoff"]["name"],
@@ -584,6 +621,7 @@ class World:
             self.sim += dt
             now = self.sim
             self._reset_driver_hours(now)
+            self._check_hours()
             for v in self.vehicles.values():
                 st = v["status"]
                 if st in TIMED and now >= v["phase_until"]:
@@ -610,15 +648,35 @@ class World:
             self.periodic_hook(self, now)
 
     def _reset_driver_hours(self, now):
-        """Drivers get fresh hours when a new sim day starts, or after an 11 h rest (no driving)."""
+        """Drivers get fresh hours when a new sim day starts, or after an 11 h rest (no driving).
+        Simplification: the sim doesn't show the night's rest or the 45 h weekly rest. A new day stands for
+        a daily rest, and a new day 5 or more days into a driver's week stands for their weekly rest."""
         day = int(now // 1440)
         new_day = day != self._last_day
         self._last_day = day
         for v in self.vehicles.values():
             rested = v["status"] not in MOVING and now - v.get("last_drive", now) >= DAILY_REST_MIN
             if new_day or (rested and (v["drive_today"] or v["drive_since_break"])):
+                h = hours.load(v)
+                if new_day and now - h.week_start >= 5 * 1440:
+                    hours.weekly_rest(h, now, hours.WEEKLY_REST)
+                else:
+                    hours.daily_rest(h, now, hours.DAILY_REST)
+                hours.save(v, h)
                 v["drive_today"] = 0.0
                 v["drive_since_break"] = 0
+
+    def _check_hours(self):
+        """Tell dispatch once when a working driver gets close to (or past) a driving-time limit."""
+        for v in self.vehicles.values():
+            working = v["status"] in MOVING or v["status"] == "routing" or bool(v.get("job_id"))
+            st = self.hours_status(v)
+            code = st["warning"]["code"] if st["level"] != "ok" and working else None
+            if code and code != v.get("h_alert"):
+                kind = "alert" if st["level"] in ("now", "over") else "info"
+                self.add_log("Dispatch Agent", f"Driving time: {v['id']} driver {v['driver']}. {st['warning']['text']}",
+                             kind, extra={"vehicle": v["id"], "hours_code": code})
+            v["h_alert"] = code
 
     def _routine_dispatch(self):
         pending = sorted((j for j in self.jobs.values() if j["status"] == "pending" and not j.get("hold")),
@@ -664,6 +722,7 @@ class World:
         v["trip_km"] += km
         v["drive_since_break"] += dt
         v["drive_today"] += dt
+        v["h_drive_week"] = v.get("h_drive_week", 0.0) + dt
         v["last_drive"] = self.sim
         if self.rng.random() < km * 0.004:
             v["health"] = max(0, v["health"] - 1)
@@ -832,6 +891,7 @@ class World:
                     "service_due_km": round(v["service_km"] - v["km_since_service"]),
                     "drive_today_h": round(v["drive_today"] / 60, 1),
                     "since_break_h": round(v["drive_since_break"] / 60, 1),
+                    "hours": self.hours_view(v),
                     "odometer": round(v["odometer"]), "route": remaining, "trip": self._trip_info(v),
                     "energy_stop": self._suggested_stop(v),
                     "fuel_stop": v["fuel_stop"]["station"]["name"] if v.get("fuel_stop") else None,

@@ -44,6 +44,27 @@ export interface EnergyStop {
   price_eur_kwh?: number
 }
 
+/** Driving-time co-pilot (EU 561/2006), from backend/hours.py. All times in minutes. */
+export interface HoursWarning { code: string; text: string; min: number }
+export interface DriverHours {
+  level: 'ok' | 'soon' | 'now' | 'over'
+  warning: HoursWarning | null
+  warnings: (HoursWarning & { level: 'soon' | 'now' | 'over' })[]
+  drive_today_min: number
+  drive_left_today_min: number
+  daily_limit_min: number
+  extended_today: boolean
+  extensions_left: number
+  drive_week_min: number
+  drive_left_week_min: number
+  fortnight_binds: boolean
+  next_break: { in_min: number; length_min: number }
+  stop_in_min: number
+  next_stop: 'break' | 'daily_rest' | 'weekly_rest'
+  daily_rest: { length_min: number; latest_start: number; latest_start_str: string; reduced_left: number }
+  weekly_rest: { due_by: number; due_by_str: string; length_min: number }
+}
+
 export interface Vehicle {
   id: string
   type: 'truck_diesel' | 'van_diesel' | 'truck_ev' | 'van_ev'
@@ -62,6 +83,7 @@ export interface Vehicle {
   service_due_km: number
   drive_today_h: number
   since_break_h: number
+  hours: DriverHours
   odometer: number
   route: [number, number][]
   trip: Trip | null

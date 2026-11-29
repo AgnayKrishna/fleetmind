@@ -1,5 +1,5 @@
 // Shared rules: the six vehicle statuses from DESIGN.md, agent names, roles, money formatting.
-import type { FleetState, Role, Vehicle } from './types'
+import type { DriverHours, FleetState, Role, Vehicle } from './types'
 
 export type StatusKey = 'route' | 'loading' | 'parked' | 'risk' | 'act' | 'nosignal'
 
@@ -78,6 +78,24 @@ export interface AttentionItem {
   vehicle?: string
 }
 
+const HOURS_TITLE: Record<string, string> = {
+  break: 'break due', day: 'daily driving limit', day_extend: '9 h of driving reached', week: 'weekly driving limit (56 h)',
+  fortnight: 'two-week driving limit (90 h)', rest: 'daily rest due', weekly_rest: 'weekly rest due',
+}
+
+/** Minutes as "2 h 05" or "40 min". */
+export function hmin(min: number) {
+  const m = Math.max(0, Math.round(min))
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}` : `${m} min`
+}
+
+/** "Next: 45 min break in 1 h 20" / "Next: daily rest in 40 min" for the co-pilot lines. */
+export function nextStopText(h: DriverHours) {
+  if (h.next_stop === 'break') return `${h.next_break.length_min} min break in ${hmin(h.next_break.in_min)}`
+  if (h.next_stop === 'daily_rest') return `daily rest (${hmin(h.daily_rest.length_min)}) in ${hmin(h.stop_in_min)}`
+  return `weekly rest in ${hmin(h.stop_in_min)} of driving`
+}
+
 /** "Needs you": only things a human should look at, each with one clear action. */
 export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
   const out: AttentionItem[] = []
@@ -104,6 +122,13 @@ export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
         action: st ? { label: ev ? `Charge now · ${st.minutes} min` : 'Refuel now', kind: 'energy', id: v.id }
           : { label: 'Show', kind: 'vehicle', id: v.id }, sample: !!st?.sample, vehicle: v.id })
     }
+    // driving-time co-pilot: drivers on a job close to (or past) an EU 561/2006 limit. A break that is just
+    // coming up isn't listed (drivers take those on their own); it shows in My shift and on the driver's phone.
+    const h = v.hours
+    if (h && h.warning && h.level !== 'ok' && (v.job_id || MOVING.includes(v.status)) && h.warning.code !== 'break_soon')
+      out.push({ key: 'h' + v.id, tone: h.level === 'soon' ? 'watch' : 'act',
+        title: `${v.id}: ${HOURS_TITLE[h.warning.code.replace(/_(soon|now|over)$/, '')] ?? 'driving time'}`,
+        detail: `${v.driver}. ${h.warning.text}`, action: { label: 'Show', kind: 'vehicle', id: v.id }, vehicle: v.id })
   }
   for (const j of s.jobs)
     if (j.status === 'pending' && j.window_end < s.sim)

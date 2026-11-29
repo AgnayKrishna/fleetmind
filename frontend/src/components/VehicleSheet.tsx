@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
-import { DOING, statusOf } from '@/lib/fleet'
+import { DOING, hmin, statusOf } from '@/lib/fleet'
 import type { Approval, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, Panel, SampleTag, StatusChip } from './fm'
@@ -45,8 +45,15 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
             </div>
             <div className={cn('mt-1 text-muted-ink', compact ? 'text-[13px]' : 'text-[14px]')}>
               {!compact && `${v.driver} · `}{v.label} · {DOING[v.status] ?? v.status}
-              {t ? ` · ${t.remaining_km} km to ${t.destination}` : ''} · {Math.max(0, 9 - v.drive_today_h).toFixed(1)} h driving left today
+              {t ? ` · ${t.remaining_km} km to ${t.destination}` : ''}
+              {v.hours ? ` · ${hmin(v.hours.drive_left_today_min)} driving left today, ${hmin(v.hours.drive_left_week_min)} this week`
+                : ` · ${Math.max(0, 9 - v.drive_today_h).toFixed(1)} h driving left today`}
             </div>
+            {v.hours && v.hours.level !== 'ok' && v.hours.warning && (
+              <div className={cn('mt-1 text-[13px] font-bold', v.hours.level === 'soon' ? 'text-watch-text' : 'text-act-text')}>
+                {v.hours.warning.text}
+              </div>
+            )}
             <div className={cn('mt-1 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-ink', compact ? 'hidden' : 'flex')}>
               <span>{v.unit === 'kWh' ? 'Battery' : 'Fuel'} <b className={cn('text-ink', v.energy_pct < 20 && 'text-act-text')}>{v.energy_pct}%</b> · {v.range_km} km</span>
               <span>Health <b className="text-ink">{v.health}%</b></span>

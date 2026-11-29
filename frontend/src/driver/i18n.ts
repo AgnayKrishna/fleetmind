@@ -18,6 +18,18 @@ const EN = {
   hazmat: 'Dangerous goods (ADR)', kmLeft: 'km left', late: 'min late', onTime: 'on time', fuel: 'Fuel', battery: 'Battery',
   notDriver: 'This page is for drivers. Open the dashboard instead.', openDashboard: 'Open the dashboard', signOut: 'Sign out',
   offline: 'No signal. Showing the last known job.', loading: 'Loading your day…', hoursUnit: 'h', minUnit: 'min',
+  // driving-time co-pilot (EU 561/2006); {t} is a time like "1 h 05"
+  thisWeek: 'This week', left: 'left', dailyRestIn: 'Daily rest in', weeklyRestIn: 'Weekly rest in',
+  weeklyRestBy: 'Weekly rest by', extendedDay: '10 h day',
+  hw: {
+    break_soon: 'Break due in {t} of driving', break_now: 'Stop for your break now', break_over: 'Over 4 h 30 without a break. Stop now.',
+    day_extend: '9 h reached. You may drive up to 10 h today, otherwise rest now.',
+    day_soon: 'Only {t} of driving left today', day_now: 'No driving left today. Daily rest now.', day_over: 'Over today’s driving limit. Stop now.',
+    week_soon: 'Only {t} of driving left this week', week_now: 'No driving left this week', week_over: 'Over the 56 h weekly limit. Stop now.',
+    fortnight_soon: 'Only {t} left in the 2-week limit (90 h)', fortnight_now: '2-week limit (90 h) reached', fortnight_over: 'Over the 2-week limit (90 h). Stop now.',
+    rest_soon: 'Start your daily rest within {t}', rest_over: 'Your daily rest is overdue',
+    weekly_rest_soon: 'Weekly rest due within {t}', weekly_rest_over: 'Your weekly rest is overdue',
+  } as Record<string, string>,
 }
 type Strings = typeof EN
 
@@ -37,6 +49,17 @@ const LV: Strings = {
   hazmat: 'Bīstamā krava (ADR)', kmLeft: 'km atlikuši', late: 'min kavējas', onTime: 'laikā', fuel: 'Degviela', battery: 'Akumulators',
   notDriver: 'Šī lapa ir vadītājiem. Atver vadības paneli.', openDashboard: 'Atvērt paneli', signOut: 'Iziet',
   offline: 'Nav signāla. Rāda pēdējo zināmo darbu.', loading: 'Ielādē tavu dienu…', hoursUnit: 'h', minUnit: 'min',
+  thisWeek: 'Šonedēļ', left: 'atlicis', dailyRestIn: 'Diennakts atpūta pēc', weeklyRestIn: 'Nedēļas atpūta pēc',
+  weeklyRestBy: 'Nedēļas atpūta līdz', extendedDay: '10 h diena',
+  hw: {
+    break_soon: 'Pārtraukums pēc {t} braukšanas', break_now: 'Apstājies pārtraukumam tagad', break_over: 'Vairāk nekā 4 h 30 bez pārtraukuma. Apstājies.',
+    day_extend: 'Sasniegtas 9 h. Šodien drīkst braukt līdz 10 h, citādi atpūta tagad.',
+    day_soon: 'Šodien atlicis tikai {t} braukšanas', day_now: 'Šodien braukšanas laiks beidzies. Diennakts atpūta.', day_over: 'Pārsniegts dienas braukšanas laiks. Apstājies.',
+    week_soon: 'Šonedēļ atlicis tikai {t} braukšanas', week_now: 'Šonedēļ braukšanas laiks beidzies', week_over: 'Pārsniegts 56 h nedēļas limits. Apstājies.',
+    fortnight_soon: 'Divu nedēļu limitā (90 h) atlicis tikai {t}', fortnight_now: 'Sasniegts divu nedēļu limits (90 h)', fortnight_over: 'Pārsniegts divu nedēļu limits (90 h). Apstājies.',
+    rest_soon: 'Sāc diennakts atpūtu {t} laikā', rest_over: 'Diennakts atpūta nokavēta',
+    weekly_rest_soon: 'Nedēļas atpūta jāsāk {t} laikā', weekly_rest_over: 'Nedēļas atpūta nokavēta',
+  },
 }
 
 const RU: Strings = {
@@ -55,6 +78,17 @@ const RU: Strings = {
   hazmat: 'Опасный груз (ADR)', kmLeft: 'км осталось', late: 'мин опоздание', onTime: 'вовремя', fuel: 'Топливо', battery: 'Батарея',
   notDriver: 'Эта страница для водителей. Откройте панель управления.', openDashboard: 'Открыть панель', signOut: 'Выйти',
   offline: 'Нет связи. Показан последний известный заказ.', loading: 'Загружаем ваш день…', hoursUnit: 'ч', minUnit: 'мин',
+  thisWeek: 'На этой неделе', left: 'осталось', dailyRestIn: 'Ежедневный отдых через', weeklyRestIn: 'Еженедельный отдых через',
+  weeklyRestBy: 'Еженедельный отдых до', extendedDay: 'день 10 ч',
+  hw: {
+    break_soon: 'Перерыв через {t} вождения', break_now: 'Остановитесь на перерыв сейчас', break_over: 'Больше 4 ч 30 без перерыва. Остановитесь.',
+    day_extend: 'Достигнуто 9 ч. Сегодня можно до 10 ч, иначе отдых сейчас.',
+    day_soon: 'Сегодня осталось всего {t} вождения', day_now: 'На сегодня вождение закончено. Ежедневный отдых.', day_over: 'Превышено дневное время вождения. Остановитесь.',
+    week_soon: 'На этой неделе осталось всего {t} вождения', week_now: 'На этой неделе вождение закончено', week_over: 'Превышен недельный лимит 56 ч. Остановитесь.',
+    fortnight_soon: 'В двухнедельном лимите (90 ч) осталось всего {t}', fortnight_now: 'Достигнут двухнедельный лимит (90 ч)', fortnight_over: 'Превышен двухнедельный лимит (90 ч). Остановитесь.',
+    rest_soon: 'Начните ежедневный отдых в течение {t}', rest_over: 'Ежедневный отдых просрочен',
+    weekly_rest_soon: 'Еженедельный отдых нужен в течение {t}', weekly_rest_over: 'Еженедельный отдых просрочен',
+  },
 }
 
 export const STRINGS: Record<Lang, Strings> = { en: EN, lv: LV, ru: RU }

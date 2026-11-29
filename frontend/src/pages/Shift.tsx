@@ -1,10 +1,25 @@
 // Dispatcher home, "My shift" (design/reference/dispatcher-shift.reference.html): their assigned trucks,
 // Needs you with approvals up to their limit (bigger ones go to the company admin), and driver messages.
 import { MessageSquare } from 'lucide-react'
-import { attention, DOING, eur, hhmm, statusOf, VEHICLE_COLOR, type AttentionItem } from '@/lib/fleet'
-import type { Approval, FleetState, LogEntry } from '@/lib/types'
+import { attention, DOING, eur, hhmm, hmin, nextStopText, statusOf, VEHICLE_COLOR, type AttentionItem } from '@/lib/fleet'
+import type { Approval, DriverHours, FleetState, LogEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel, SampleTag, StatusChip } from '@/components/fm'
+
+/** Driving-time co-pilot for one driver (EU 561/2006): left today, left this week, next stop. */
+function HoursLine({ h }: { h: DriverHours }) {
+  const tone = h.level === 'ok' ? 'text-muted-ink' : h.level === 'soon' ? 'font-bold text-watch-text' : 'font-bold text-act-text'
+  const full = `Driving time (EU 561/2006): ${hmin(h.drive_left_today_min)} left today of ${hmin(h.daily_limit_min)}, `
+    + `${hmin(h.drive_left_week_min)} left this week${h.fortnight_binds ? ' (two-week 90 h limit)' : ''}. Next: ${nextStopText(h)}.`
+    + `${h.extensions_left ? ` ${h.extensions_left} 10 h day${h.extensions_left > 1 ? 's' : ''} left this week.` : ''}`
+    + ` Weekly rest due by ${h.weekly_rest.due_by_str}.${h.warning ? ` ${h.warning.text}` : ''}`
+  return (
+    <span className={cn('basis-full truncate pl-8 text-[12px]', tone)} title={full}>
+      {h.warning && h.level !== 'ok' ? h.warning.text
+        : `${hmin(h.drive_left_today_min)} left today · ${hmin(h.drive_left_week_min)} this week · ${nextStopText(h)}`}
+    </span>
+  )
+}
 
 export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, onMessage }: {
   state: FleetState
@@ -40,13 +55,14 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
             return (
               <li key={v.id} className={cn('group flex items-center rounded-[10px] hover:bg-chip', st === 'act' && 'bg-[color-mix(in_srgb,var(--fm-act-tint)_55%,transparent)]')}>
                 <button onClick={() => onSelectVehicle(v.id)} title={`Show ${v.id} on the map`}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-amber">
+                  className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-[10px] px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-amber">
                   <span className="h-3 w-[22px] shrink-0 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.15)]" style={{ background: VEHICLE_COLOR[v.type] }} />
                   <span className="w-16 shrink-0 text-[14px] font-extrabold">{v.id}</span>
                   <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--fm-park-text)]">
                     {v.trip ? `${DOING[v.status] ?? v.status}, ${v.trip.destination}` : DOING[v.status] ?? v.status}
                   </span>
                   <StatusChip status={st} />
+                  {v.hours && <HoursLine h={v.hours} />}
                 </button>
                 <button onClick={() => onMessage(v.id)} aria-label={`Message ${v.driver} (${v.id})`} title={`Message ${v.driver}`}
                   className="mr-1 flex size-9 shrink-0 items-center justify-center rounded-[10px] text-muted-ink hover:bg-chip hover:text-ink focus-visible:outline-2 focus-visible:outline-amber">

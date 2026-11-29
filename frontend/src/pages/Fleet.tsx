@@ -57,7 +57,7 @@ export function fleetRows(s: FleetState, log: LogEntry[]): FleetRow[] {
       where: [DOING[v.status] ?? v.status, near].filter(Boolean).join(', '),
       next,
       load: t?.weight && LOADED.includes(v.status) ? Math.min(100, Math.round((t.weight / v.capacity) * 100)) : 0,
-      driveLeft: Math.max(0, MAX_DRIVE_H - v.drive_today_h),
+      driveLeft: v.hours ? v.hours.drive_left_today_min / 60 : Math.max(0, MAX_DRIVE_H - v.drive_today_h),
       note: notes.get(v.id) ?? '',
     }
   })

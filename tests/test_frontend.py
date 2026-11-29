@@ -150,6 +150,16 @@ def test_new_driver_page_in_bundle():
         assert needle in js, needle
 
 
+def test_driving_time_co_pilot_in_bundles():
+    _, js = bundle()
+    for needle in ("weekly driving limit (56 h)", "two-week driving limit (90 h)", "Driving time (EU 561/2006)",
+                   "9 h of driving reached", "left this week"):
+        assert needle in js, needle
+    _, djs = bundle("/driver.html")
+    for needle in ("Weekly rest by", "Nedēļas atpūta līdz", "Еженедельный отдых до", "day_extend", "weekly_rest_soon"):
+        assert needle in djs, needle
+
+
 def test_lite_mode_in_bundle():
     _, js = bundle()
     for needle in ("Lite mode", "fmLite", "(max-width: 1440px), (max-height: 800px)", "prefers-reduced-transparency",

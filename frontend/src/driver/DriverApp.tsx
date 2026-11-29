@@ -8,7 +8,7 @@ import { Camera, ChevronLeft, Navigation, WifiOff } from 'lucide-react'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
 import { api, ApiError, logout, me, onLoginRequired } from '@/lib/api'
-import type { User } from '@/lib/types'
+import type { DriverHours, User } from '@/lib/types'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
 import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
@@ -22,6 +22,14 @@ interface DriverView {
   allowed: { arrived: boolean; loaded: boolean; delivered: boolean; break: boolean }
   messages: { id: number; from: string; text: string; t: string }[]
   clock: string
+  hours?: DriverHours
+}
+
+/** " (+2 d)" when the weekly rest is due on a later sim day than now ("Day 3 14:00" vs "Day 1 06:20"). */
+function dayDiff(dueBy: number, clock: string) {
+  const today = Number(/^Day (\d+)/.exec(clock)?.[1] ?? 0)
+  const due = Math.floor(dueBy / 1440) + 1
+  return due > today ? ` (+${due - today} d)` : ''
 }
 
 interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break'; proof?: Proof; at: number }
@@ -165,8 +173,10 @@ export default function DriverApp() {
   }
 
   const date = new Date().toLocaleDateString(LOCALE[lang], { weekday: 'long', day: 'numeric', month: 'short' })
-  const left = Math.max(0, v.hours_left_h)
-  const breakIn = Math.max(0, BREAK_AFTER_H - v.since_break_h)
+  const h = d.hours            // EU 561/2006 co-pilot from the server (older servers don't send it)
+  const left = h ? h.drive_left_today_min / 60 : Math.max(0, v.hours_left_h)
+  const dayH = h ? h.daily_limit_min / 60 : DAY_H
+  const breakIn = h ? h.next_break.in_min / 60 : Math.max(0, BREAK_AFTER_H - v.since_break_h)
   const pending = (a: Pending['action']) => queue.some(q => q.action === a)
   const n = d.next_stop
   const j = d.job
@@ -183,16 +193,31 @@ export default function DriverApp() {
       <Header title={`${t.today}, ${v.id}`} sub={date} right={langBtn} />
       {offline && <OfflineNote t={t} queued={queue.length} />}
 
-      <section className="mx-4 flex flex-col gap-2 rounded-[14px] bg-[var(--fm-solid)] px-3.5 py-3">
+      <section aria-label="Driving time" className="mx-4 flex flex-col gap-2 rounded-[14px] bg-[var(--fm-solid)] px-3.5 py-3">
         <div className="flex justify-between gap-2 text-[14px]">
-          <b>{hm(left, t)} {t.drivingLeft}</b>
-          <span className={cn('text-muted-ink', breakIn < 0.5 && 'font-bold text-watch-text')}>
-            {v.status === 'break' ? t.onBreak : breakIn < 0.25 ? t.breakNow : `${t.breakDueIn} ${hm(breakIn, t)}`}
+          <b>{hm(left, t)} {t.drivingLeft}{h?.extended_today ? ` · ${t.extendedDay}` : ''}</b>
+          <span className={cn('text-right text-muted-ink', breakIn < 0.5 && 'font-bold text-watch-text')}>
+            {v.status === 'break' ? t.onBreak
+              : h && h.next_stop !== 'break' ? `${h.next_stop === 'daily_rest' ? t.dailyRestIn : t.weeklyRestIn} ${hm(h.stop_in_min / 60, t)}`
+              : breakIn < 0.25 ? t.breakNow : `${t.breakDueIn} ${hm(breakIn, t)}`}
           </span>
         </div>
         <div className="h-2 overflow-hidden rounded bg-chip" aria-hidden="true">
-          <div className="h-2" style={{ width: `${Math.min(100, (left / DAY_H) * 100)}%`, background: left < 1 ? 'var(--fm-watch)' : 'var(--fm-good)' }} />
+          <div className="h-2" style={{ width: `${Math.min(100, (left / dayH) * 100)}%`, background: left < 1 ? 'var(--fm-watch)' : 'var(--fm-good)' }} />
         </div>
+        {h && (
+          <div className="flex justify-between gap-2 text-[13px] text-muted-ink">
+            <span>{t.thisWeek}: <b className="text-ink">{hm(h.drive_left_week_min / 60, t)}</b> {t.left}</span>
+            <span className="text-right">{t.weeklyRestBy} {h.weekly_rest.due_by_str.replace(/^Day \d+ /, '')
+              }{dayDiff(h.weekly_rest.due_by, d.clock)}</span>
+          </div>
+        )}
+        {h && h.level !== 'ok' && h.warning && (
+          <p role="alert" className={cn('rounded-[10px] px-3 py-2 text-[14px] font-extrabold',
+            h.level === 'soon' ? 'bg-watch-tint text-watch-text' : 'bg-act-tint text-act-text')}>
+            {(t.hw[h.warning.code] ?? h.warning.text).replace('{t}', hm(h.warning.min / 60, t))}
+          </p>
+        )}
       </section>
 
       <article className="mx-4 mt-3 flex flex-col gap-2 rounded-[18px] bg-[var(--fm-solid)] p-4 shadow-[inset_0_0_0_2px_var(--fm-amber)]">
