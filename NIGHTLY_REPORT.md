@@ -507,4 +507,4 @@ Newest at the bottom.
 4. **Telegram:** should drivers also be able to send photos and report a problem from the bot? Should the daily summary time be a company setting rather than an environment variable?
 5. **Render:** shall I add `PUBLIC_DEMO=1` and the `FLEETMIND_PW_*` variables (as "set in the dashboard") to `render.yaml`? I didn't change deploy settings myself.
 
-**Push:** see below.
+**Push:** `git push origin nightly` worked (49e2afc..3939d68), and this line was pushed after it. `main` was not touched.
