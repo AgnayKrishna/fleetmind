@@ -2,6 +2,7 @@
 import json
 import mimetypes
 import os
+import secrets
 import threading
 import time
 from datetime import datetime, timezone
@@ -15,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, parse_order, quotes, report, services, setup_import, whatif
+from . import auth, llm, parse_order, quotes, report, services, setup_import, telegram_bot, whatif
 from .agents import AGENTS, AgentTeam
 from .db import Store, iso_week
 from .gtm import GtmAgent
@@ -87,7 +88,8 @@ DEMO_KEY = os.getenv("DEMO_KEY", "").strip()
 async def require_key(request: Request, call_next):
     # /api/gtm/open stays open: prospects arriving from an email link don't have the key.
     if (DEMO_KEY and request.method == "POST" and request.url.path.startswith("/api/")
-            and request.url.path != "/api/gtm/open" and not request.url.path.startswith("/api/auth/")):
+            and request.url.path not in ("/api/gtm/open", "/api/telegram/webhook")
+            and not request.url.path.startswith("/api/auth/")):
         given = request.headers.get("x-demo-key") or request.query_params.get("key")
         if given != DEMO_KEY:
             return JSONResponse({"ok": False, "error": "wrong or missing demo key"}, status_code=401)
@@ -609,6 +611,53 @@ def savings_csv(week: str | None = None):
         return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
     return Response(report.to_csv(r), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="fleetmind-savings-{r["week"]}.csv"'})
+
+
+# ---------- Telegram bot (skeleton, off by default: see backend/telegram_bot.py) ----------
+bot = None
+if telegram_bot.enabled():
+    bot = telegram_bot.Bot(world, store, telegram_bot.HttpTransport(os.environ["TELEGRAM_BOT_TOKEN"].strip()))
+    bot.start()
+
+
+class LinkCodeIn(BaseModel):
+    username: str
+
+
+@app.get("/api/telegram")
+def telegram_status():
+    """Is the bot on, and who is connected (usernames only)."""
+    linked = sorted(set(bot.links().values())) if bot else []
+    return {"ok": True, "enabled": bot is not None, "linked": linked}
+
+
+@app.post("/api/telegram/link-code")
+def telegram_link_code(body: LinkCodeIn):
+    """Company admin: a one-time code a driver (or the admin) sends the bot as /start CODE."""
+    if not bot:
+        return JSONResponse({"ok": False, "error": "the Telegram bot is off (TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN)"},
+                            status_code=409)
+    u = store.get_user(body.username[:64])
+    if not u or u["role"] not in ("driver", "logistics_admin"):
+        return JSONResponse({"ok": False, "error": "codes are for driver and company admin accounts"}, status_code=404)
+    return {"ok": True, "code": bot.make_code(u["username"]), "valid_min": telegram_bot.LINK_TTL_S // 60}
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(request: Request):
+    """Telegram -> FleetMind. 404 while the bot is off; the secret header must match when it is on."""
+    if not bot:
+        return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    given = request.headers.get("x-telegram-bot-api-secret-token", "")
+    if not secret or not secrets.compare_digest(given, secret):
+        return JSONResponse({"ok": False, "error": "wrong secret"}, status_code=403)
+    try:
+        update = await request.json()
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "not JSON"}, status_code=400)
+    bot.handle(update if isinstance(update, dict) else {})
+    return {"ok": True}
 
 
 @app.get("/api/memory")

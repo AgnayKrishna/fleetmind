@@ -14,7 +14,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **Multi-day trips.** Orders longer than one driving day (about 450 km and up) are planned over two days with an 11 h night rest, following the driving-time rules. Show it on the orders board and in what-if. Add tests.
 - [x] **Autonomy metrics.** Per action kind (assign, reroute, service trip, customer notice), count how many decisions the AI made on its own, how many needed approval, and how many were undone. Show the autonomy rate and the Undo rate in AI activity, per week. Add tests.
 - [x] **Savings report.** A weekly report for the company admin: fuel saved, late deliveries avoided, decisions handled automatically, and planning time saved, each with how it was worked out. Tag anything from the simulation as "Sample data". Export as CSV and a printable page.
-- [ ] **Telegram bot skeleton.** Driver commands (today's job, arrived, delivered) and a daily summary for the admin, tested with fake messages. No real token, off by default.
+- [x] **Telegram bot skeleton.** Driver commands (today's job, arrived, delivered) and a daily summary for the admin, tested with fake messages. No real token, off by default.
 
 ## Daytime (DAY mode, 1-2 tasks only)
 

@@ -101,6 +101,13 @@ Your subscription can't be used on a server, so the hosted copy runs in **rules 
 
 You can also point any copy of the page at a backend with `?api=https://...`.
 
+**Telegram bot (skeleton, off by default)**
+Drivers can use Telegram instead of the phone page (`/job`, `/arrived`, `/loaded`, `/delivered [receiver]`) and the company
+admin gets a daily summary (`/summary`, and automatically at `TELEGRAM_SUMMARY_AT`, default 18:00 UTC). It only runs with
+`TELEGRAM_ENABLED=1` and `TELEGRAM_BOT_TOKEN`; set `TELEGRAM_WEBHOOK_SECRET` and point the bot's webhook at
+`/api/telegram/webhook`. People connect with a one-time code from `POST /api/telegram/link-code` (company admin), sent as
+`/start 123456`. See `backend/telegram_bot.py`.
+
 **Before a public deploy (security)**
 - `PUBLIC_DEMO=1`: the login page shows no passwords (visitors use *View as guest*, which sees no money).
 - `FLEETMIND_PW_ADMIN`, `FLEETMIND_PW_EMPLOYEE`, `FLEETMIND_PW_DRIVER`, `FLEETMIND_PW_DRIVER2`, `FLEETMIND_PW_SUPER`: the demo

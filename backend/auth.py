@@ -85,6 +85,9 @@ PERMISSIONS = [
     ("POST", r"/api/vehicles/[^/]+/energy_stop", DISPATCH),   # employee: own trucks only
     ("POST", r"/api/chat", DISPATCH),          # answers include trip costs, which the superadmin doesn't get
     ("POST", r"/api/control", OPS),            # (guest is in no POST rule: read only)            # demo simulation speed, not a company decision
+    ("POST", r"/api/telegram/webhook", OPEN),   # Telegram can't log in: checked by the secret header instead
+    ("GET", r"/api/telegram", ADMIN),
+    ("POST", r"/api/telegram/link-code", ADMIN),
     ("GET", r"/api/driver/me", DRIVER),
     ("POST", r"/api/driver/action", DRIVER),
     ("POST", r"/api/driver/problem", DRIVER),
