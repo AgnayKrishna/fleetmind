@@ -213,3 +213,13 @@
 .maplibregl-ctrl-group { border-radius: 14px !important; overflow: hidden; }
 
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--fm-line) transparent; }
+
+/* Printing the savings report (Reports > Print): only the report, on white, without buttons. */
+@media print {
+  body * { visibility: hidden; }
+  .print-only, .print-only * { visibility: visible; }
+  .print-only { position: absolute; inset: 0 auto auto 0; width: 100%; background: #fff !important; color: #000 !important;
+    box-shadow: none !important; backdrop-filter: none !important; }
+  .print-only .no-print { display: none !important; }
+  .print-only details > summary { display: none; }
+}

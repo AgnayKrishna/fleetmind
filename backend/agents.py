@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import llm, services
 from .data import LOCATIONS, PRICES, loc
-from .sim import MOVING, clock_str
+from .sim import LOAD_MIN, MOVING, clock_str
 
 AGENTS = {
     "Orchestrator": "Coordinates all agents, applies the risk policy, talks to the fleet manager.",
@@ -306,6 +306,7 @@ class AgentTeam:
                         continue
                     x["avoid_zones"].add(zone["id"])
                     t = self._target_of(x)
+                    self._count_late_avoided(x, a)
                     w.request_route(x, t["lat"], t["lon"], x["status"], alternatives=True, pick=1)
                     moved.append(x["id"])
             text = f"Applied '{self._label(options, choice)}' for {len(affected)} vehicle(s)."
@@ -317,6 +318,22 @@ class AgentTeam:
         self._decide("traffic", f"Traffic incident near {place}", situation, "Route Agent", options, rule,
                      [("Fuel & Cost Agent", f"Detour adds {extra_km:.0f} km (about EUR {extra_cost} fuel); a late delivery costs EUR {PRICES['late_penalty_eur']}.")],
                      lambda c: "low", apply, kind="reroute")
+
+    def _count_late_avoided(self, x, a):
+        """Savings report: a reroute "avoided a late delivery" when the order would have missed its deadline
+        waiting in the jam (+delay_min_if_wait) but makes it with the detour (+extra km). Both are the Route
+        Agent's own estimates at the moment of rerouting, at the vehicle's current speed."""
+        w = self.w
+        job = w.jobs.get(x["job_id"]) if x.get("job_id") else None
+        if not job:
+            return
+        spd = max(25.0, x["base_speed"] * w.speed_factor(x))
+        rest = (LOAD_MIN + job["est_km"] / spd * 60 if x["status"] == "to_pickup" else 0) + LOAD_MIN
+        eta_wait = w.sim + a["remaining_km"] / spd * 60 + a["delay_min_if_wait"] + rest
+        eta_detour = w.sim + (a["remaining_km"] + a["extra_km_if_reroute"]) / spd * 60 + rest
+        if eta_detour <= job["window_end"] < eta_wait:
+            w.count_report("late_avoided", 1, {"job": job["id"], "vehicle": x["id"], "deadline": clock_str(job["window_end"]),
+                                               "eta_wait": clock_str(eta_wait), "eta_detour": clock_str(eta_detour)})
 
     def _weather(self, vehicle_id, source):
         w = self.w

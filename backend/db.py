@@ -139,6 +139,21 @@ class AutonomyEvent(Base):
     created_at: Mapped[str] = mapped_column(String(32))
 
 
+class ReportEvent(Base):
+    """A figure for the weekly savings report (backend/report.py): metric fuel_saved_eur | late_avoided,
+    its value and how it was worked out (detail). sample = it comes from the simulation."""
+    __tablename__ = "report_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run: Mapped[str] = mapped_column(String(32))
+    week: Mapped[str] = mapped_column(String(10), index=True)
+    metric: Mapped[str] = mapped_column(String(32))
+    value: Mapped[float] = mapped_column(Float)
+    detail: Mapped[dict] = mapped_column(JSON)
+    sample: Mapped[bool] = mapped_column(Boolean, default=True)
+    sim_time: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
 def iso_week(dt):
     y, w, _ = dt.isocalendar()
     return f"{y}-W{w:02d}"
@@ -173,6 +188,7 @@ class Store:
         self._seen_orders, self._seen_appr, self._final = {}, {}, set()
         self._last_log = 0
         self._last_aut = 0
+        self._last_rep = 0
         self._thread = None
         with Session(self.engine) as s, s.begin():
             # approvals left pending by the previous run can't be applied any more
@@ -327,7 +343,8 @@ class Store:
                     apprs.append((aid, clean, fp))
             logs = [dict(e) for e in world.log if e["id"] > self._last_log]
             auton = [dict(e) for e in getattr(world, "autonomy_events", ()) if e["id"] > self._last_aut]
-        if not (orders or apprs or logs or auton):
+            reps = [dict(e) for e in getattr(world, "report_events", ()) if e["id"] > self._last_rep]
+        if not (orders or apprs or logs or auton or reps):
             return 0
         now = _now()
         with self.wlock, Session(self.engine) as s, s.begin():
@@ -358,8 +375,14 @@ class Store:
             for e in auton:
                 s.add(AutonomyEvent(run=self.run, week=week, kind=e["kind"], outcome=e["outcome"], ref=e.get("ref"),
                                     sim_time=e.get("sim", ""), created_at=now))
+            for e in reps:
+                s.add(ReportEvent(run=self.run, week=week, metric=e["metric"], value=float(e["value"]),
+                                  detail=json.loads(_fingerprint(e.get("detail") or {})), sample=bool(e.get("sample", True)),
+                                  sim_time=e.get("sim", ""), created_at=now))
         if auton:
             self._last_aut = auton[-1]["id"]
+        if reps:
+            self._last_rep = reps[-1]["id"]
         for jid, j, fp in orders:
             self._seen_orders[jid] = fp
             if j["status"] == "delivered":
@@ -407,6 +430,13 @@ class Store:
             for week, kind, outcome, n in s.execute(q):
                 out[week].setdefault(kind, {"auto": 0, "approval": 0, "undone": 0})[outcome] = n
         return out
+
+    def report_events(self, week):
+        """[{metric, value, detail, sample, sim_time}] saved for one ISO week, oldest first."""
+        with Session(self.engine) as s:
+            rows = s.scalars(select(ReportEvent).where(ReportEvent.week == week).order_by(ReportEvent.id))
+            return [{"metric": r.metric, "value": r.value, "detail": r.detail, "sample": r.sample,
+                     "sim_time": r.sim_time} for r in rows]
 
     # ---------- history for the API ----------
     def history(self, what, limit=100, status=None):

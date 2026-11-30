@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, parse_order, quotes, services, setup_import, whatif
+from . import auth, llm, parse_order, quotes, report, services, setup_import, whatif
 from .agents import AGENTS, AgentTeam
 from .db import Store, iso_week
 from .gtm import GtmAgent
@@ -577,6 +577,38 @@ def autonomy(weeks: int = 6):
                     "week": "calendar week (Monday to Sunday, UTC) in which the decision was made",
                     "counted": "assigning orders, reroutes, service trips and customer notices; decisions in "
                                "what-if copies are not counted"}}
+
+
+# ---------- weekly savings report (company admin) ----------
+def savings_report(week=None):
+    store.sync(world)
+    weeks = autonomy_weeks(12)
+    w = next((x for x in weeks if x["week"] == week), None) if week else weeks[0]
+    if w is None:
+        return None, weeks
+    counts = store.autonomy_counts([w["week"]]).get(w["week"], {})
+    r = report.build(w, store.report_events(w["week"]), counts, world.ACTION_KINDS, company_settings()["company_name"],
+                     simulated=world.SIMULATED)
+    r["weeks"] = [{"week": x["week"], "label": x["label"]} for x in weeks]
+    return r, weeks
+
+
+@app.get("/api/report/savings")
+def savings(week: str | None = None):
+    """This week's (or ?week=2026-W48) savings, each figure with how it was worked out."""
+    r, _ = savings_report(week)
+    if r is None:
+        return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
+    return r
+
+
+@app.get("/api/report/savings.csv")
+def savings_csv(week: str | None = None):
+    r, _ = savings_report(week)
+    if r is None:
+        return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
+    return Response(report.to_csv(r), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="fleetmind-savings-{r["week"]}.csv"'})
 
 
 @app.get("/api/memory")

@@ -61,6 +61,7 @@ class World:
         # Autonomy metrics: per action kind, AI decisions made on its own ("auto"), sent for approval
         # ("approval") and automatic ones a person undid ("undone"). The database keeps them by week.
         self.autonomy_events = deque(maxlen=5000)
+        self.report_events = deque(maxlen=5000)   # savings report figures (count_report)
         self._ctx = threading.local()       # .approval = the approval being applied in this thread
         self.seq = {"job": max(100, job_seq), "log": 0, "appr": appr_seq, "zone": 0, "act": 0, "msg": 0, "aut": 0}
         self.next_job_at = self.sim + 20
@@ -381,6 +382,22 @@ class World:
             self.seq["aut"] = self.seq.get("aut", 0) + 1
             self.autonomy_events.append({"id": self.seq["aut"], "kind": kind, "outcome": outcome, "ref": ref,
                                          "sim": clock_str(self.sim)})
+
+    # Savings report (backend/report.py): figures the week's report adds up, saved by the database per week.
+    # sample=True: it comes from the simulation (made-up fleet, prices or stations), shown as "Sample data".
+    REPORT_METRICS = ("fuel_saved_eur", "late_avoided")
+    SIMULATED = True             # this World is a simulation, not a connected fleet
+
+    def count_report(self, metric, value, detail=None, sample=None):
+        if metric not in self.REPORT_METRICS:
+            return
+        with self.lock:
+            self.seq["rep"] = self.seq.get("rep", 0) + 1
+            if not hasattr(self, "report_events"):
+                self.report_events = deque(maxlen=5000)
+            self.report_events.append({"id": self.seq["rep"], "metric": metric, "value": value, "detail": detail or {},
+                                       "sample": self.SIMULATED if sample is None else (sample or self.SIMULATED),
+                                       "sim": clock_str(self.sim)})
 
     def applying_approval(self):
         ctx = getattr(self, "_ctx", None)
@@ -711,6 +728,10 @@ class World:
         detour_eur = info.get("detour_km", 0) * use * price
         self.kpi["fuel_cost"] -= price_saving
         self.kpi["fuel_savings"] += price_saving - detour_eur
+        self.count_report("fuel_saved_eur", round(price_saving - detour_eur, 2),
+                          {"vehicle": v["id"], "litres": round(litres), "price_eur_l": price,
+                           "average_eur_l": PRICES["diesel_eur_l"], "detour_eur": round(detour_eur, 2),
+                           "station": info.get("name")}, sample=bool(info.get("sample", True)))
 
     def can_add_energy_stop(self, v):
         return (v["energy"] / v["tank"] * 100 < LOW_ENERGY_PCT and not v.get("fuel_stop")

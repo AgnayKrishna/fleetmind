@@ -4,6 +4,7 @@ import { eur, personOf } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Panel } from '@/components/fm'
+import { SavingsReport } from '@/components/SavingsReport'
 
 type What = 'orders' | 'approvals' | 'decisions'
 type Row = Record<string, unknown>
@@ -35,6 +36,7 @@ export function ReportsPage({ state }: { state: FleetState }) {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {state.me.role === 'logistics_admin' && <SavingsReport />}
       <Panel className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-3 lg:grid-cols-5">
         {tiles.map(([b, t]) => (
           <div key={t} className="rounded-[16px] bg-chip p-3"><div className="num text-[22px]">{b}</div><div className="text-[13px] text-muted-ink">{t}</div></div>
