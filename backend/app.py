@@ -46,11 +46,28 @@ team = AgentTeam(world)
 world.ask_first_kinds = set(store.get_settings(auth.DEFAULT_SETTINGS)["ask_first"]) & set(world.ACTION_KINDS)
 world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
 gtm = GtmAgent(world, store)
-store.seed_users(auth.DEMO_USERS, auth.hash_password)
+
+
+def seed_demo_users(st, env=None):
+    """First start: create the demo accounts. A password set in the environment also replaces the saved
+    one, so changing FLEETMIND_PW_ADMIN and restarting changes the admin's password. Returns who changed."""
+    users, changed = auth.demo_users(env), []
+    st.seed_users(users, auth.hash_password)
+    for u in users:
+        if u["password_from_env"]:
+            row = st.get_user(u["username"])
+            if row and not auth.verify_password(u["password"], row["password_hash"]):
+                st.set_password(u["username"], auth.hash_password(u["password"]))
+                changed.append(u["username"])
+    return changed
+
+
+seed_demo_users(store)
 for _u in auth.DEMO_USERS:
     if _u["role"] == "employee":
         store.seed_trucks(_u["username"], sorted(world.vehicles)[:auth.EMPLOYEE_DEFAULT_TRUCKS])
 sessions = auth.Sessions()
+login_limiter = auth.LoginLimiter()
 threading.Thread(target=world.run_forever, daemon=True).start()
 store.start(world)
 world.add_log("Orchestrator", f"FleetMind online with {len(world.vehicles)} vehicles. Agent mode: "
@@ -119,10 +136,18 @@ class LoginIn(BaseModel):
 
 @app.get("/api/auth/demo-accounts")
 def demo_accounts():
-    """Shown on the login page. Demo only: these passwords are public."""
-    return {"accounts": [{k: u[k] for k in ("username", "password", "name", "role")} | {"vehicle_id": u.get("vehicle_id")}
-                         for u in auth.DEMO_USERS if u.get("public", True)],
-            "guest": True}
+    """Shown on the login page. A password is included only for a local default (not one set in the
+    environment) and only while PUBLIC_DEMO is off."""
+    hide = auth.public_demo()
+    accounts = []
+    for u in auth.demo_users():
+        if not u.get("public", True):
+            continue
+        a = {k: u[k] for k in ("username", "name", "role")} | {"vehicle_id": u.get("vehicle_id")}
+        if not hide and not u["password_from_env"]:
+            a["password"] = u["password"]
+        accounts.append(a)
+    return {"accounts": accounts, "guest": True, "passwords_shown": any("password" in a for a in accounts)}
 
 
 @app.post("/api/auth/guest")
@@ -137,8 +162,14 @@ def login_guest(request: Request):
 
 @app.post("/api/auth/login")
 def login(body: LoginIn, request: Request):
-    u = store.get_user(body.username[:64])
+    ip, name = client_ip(request), body.username[:64]
+    wait = login_limiter.retry_after(ip, name)
+    if wait:
+        return JSONResponse({"ok": False, "error": f"too many failed sign-ins: try again in {wait} s"},
+                            status_code=429, headers={"Retry-After": str(wait)})
+    u = store.get_user(name)
     if not u or not auth.verify_password(body.password[:200], u["password_hash"]):
+        login_limiter.failed(ip, name)
         return JSONResponse({"ok": False, "error": "wrong username or password"}, status_code=401)
     token = sessions.create(u)
     user = {k: u[k] for k in ("username", "name", "role", "vehicle_id")}

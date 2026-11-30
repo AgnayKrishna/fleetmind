@@ -9,7 +9,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 
 - [x] **Guest view hides money.** The guest view no longer shows prices, costs, quotes, margins or "loses money" warnings. Only the company admin sees money. Add permission tests.
 - [x] **End the tour cleans up.** "End the tour" removes the tour's sample orders.
-- [ ] **Security before any merge into main.** Demo passwords come from environment variables with the current values only as local defaults. Don't show passwords on the login page when a PUBLIC_DEMO setting is on. Add a login rate limit. Add a script that scans the repo and git history for secrets and reports without printing them. Add tests.
+- [x] **Security before any merge into main.** Demo passwords come from environment variables with the current values only as local defaults. Don't show passwords on the login page when a PUBLIC_DEMO setting is on. Add a login rate limit. Add a script that scans the repo and git history for secrets and reports without printing them. Add tests.
 - [ ] **Company setup from a file.** The company admin imports their own vehicles, drivers and depots from a CSV or Excel file, with a preview and error list before anything is saved. Add tests.
 - [ ] **Multi-day trips.** Orders longer than one driving day (about 450 km and up) are planned over two days with an 11 h night rest, following the driving-time rules. Show it on the orders board and in what-if. Add tests.
 - [ ] **Autonomy metrics.** Per action kind (assign, reroute, service trip, customer notice), count how many decisions the AI made on its own, how many needed approval, and how many were undone. Show the autonomy rate and the Undo rate in AI activity, per week. Add tests.

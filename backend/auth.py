@@ -24,6 +24,7 @@ Every /api route must be listed in PERMISSIONS; anything not listed is refused (
 """
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import threading
@@ -95,6 +96,9 @@ EMPLOYEE_DEFAULT_TRUCKS = 12      # seed: the demo employee looks after 12 of th
 _COMPILED = [(m, re.compile(p + r"/?"), roles) for m, p, roles in PERMISSIONS]
 
 # Demo accounts, seeded into the database on first start and shown on the login page.
+# Passwords come from environment variables (FLEETMIND_PW_ADMIN, FLEETMIND_PW_DRIVER2, ...; see
+# password_env()). The values below are only local defaults for a PC or the tests. A password set in the
+# environment is never shown on the login page, and with PUBLIC_DEMO=1 no password is shown at all.
 DEMO_USERS = [
     # public=False: the account works but is not listed on the public login page
     {"username": "super", "password": "fleetmind-super", "name": "Sam Superadmin", "role": "superadmin",
@@ -106,6 +110,80 @@ DEMO_USERS = [
     {"username": "driver2", "password": "fleetmind-driver", "name": "Driver of LV-V01", "role": "driver",
      "vehicle_id": "LV-V01"},
 ]
+
+
+
+def password_env(username):
+    """Environment variable that holds this demo account's password: admin -> FLEETMIND_PW_ADMIN."""
+    return "FLEETMIND_PW_" + re.sub(r"[^A-Z0-9]", "_", username.upper())
+
+
+def demo_password(u, env=None):
+    """(password, from_env). The environment wins; the value in DEMO_USERS is the local default."""
+    env = os.environ if env is None else env
+    given = (env.get(password_env(u["username"])) or "").strip()
+    return (given, True) if given else (u["password"], False)
+
+
+def demo_users(env=None):
+    """DEMO_USERS with the passwords from the environment; "password_from_env" marks the ones set there."""
+    out = []
+    for u in DEMO_USERS:
+        pw, from_env = demo_password(u, env)
+        out.append(u | {"password": pw, "password_from_env": from_env})
+    return out
+
+
+def public_demo(env=None):
+    """PUBLIC_DEMO=1 (true / yes / on): the site is public, so the login page shows no passwords."""
+    env = os.environ if env is None else env
+    return (env.get("PUBLIC_DEMO") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# ---------- login rate limit ----------
+LOGIN_FAILS_PER_WINDOW = int(os.getenv("LOGIN_FAILS_PER_WINDOW", "10"))   # failed sign-ins per IP / per username
+LOGIN_WINDOW_S = int(os.getenv("LOGIN_WINDOW_S", "300"))                  # ... in this many seconds
+
+
+class LoginLimiter:
+    """Counts failed sign-ins per client IP and per username in a sliding window. Once either is over the
+    limit, every sign-in from that IP or for that username is refused (even with the right password) until
+    the window has passed. Good sign-ins don't count, so a class signing in from one university IP is fine."""
+    def __init__(self, max_fails=LOGIN_FAILS_PER_WINDOW, window_s=LOGIN_WINDOW_S):
+        self.max_fails, self.window_s = max_fails, window_s
+        self._fails, self._lock = {}, threading.Lock()
+
+    def _recent(self, key, now):
+        hits = [t for t in self._fails.get(key, ()) if now - t < self.window_s]
+        if hits:
+            self._fails[key] = hits
+        else:
+            self._fails.pop(key, None)
+        return hits
+
+    def retry_after(self, ip, username, now=None):
+        """Seconds to wait before trying again; 0 = allowed now."""
+        now = time.time() if now is None else now
+        with self._lock:
+            wait = 0
+            for key in (("ip", ip), ("user", (username or "").strip().lower())):
+                hits = self._recent(key, now)
+                if len(hits) >= self.max_fails:
+                    wait = max(wait, int(hits[0] + self.window_s - now) + 1)
+            return wait
+
+    def failed(self, ip, username, now=None):
+        now = time.time() if now is None else now
+        with self._lock:
+            for key in (("ip", ip), ("user", (username or "").strip().lower())):
+                self._fails.setdefault(key, []).append(now)
+            if len(self._fails) > 10000:          # forget idle clients
+                self._fails = {k: v for k, v in self._fails.items() if v and now - v[-1] < self.window_s}
+
+    def reset(self):
+        with self._lock:
+            self._fails.clear()
+
 
 SESSION_TTL_S = 12 * 3600
 COOKIE = "fm_session"

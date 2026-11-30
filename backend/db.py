@@ -183,6 +183,12 @@ class Store:
             return None if u is None else {"username": u.username, "name": u.name, "role": u.role,
                                            "password_hash": u.password_hash, "vehicle_id": u.vehicle_id}
 
+    def set_password(self, username, password_hash):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            u = s.get(User, username)
+            if u is not None:
+                u.password_hash = password_hash
+
     def list_users(self):
         with Session(self.engine) as s:
             return [{"username": u.username, "name": u.name, "role": u.role, "vehicle_id": u.vehicle_id}

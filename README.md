@@ -101,6 +101,16 @@ Your subscription can't be used on a server, so the hosted copy runs in **rules 
 
 You can also point any copy of the page at a backend with `?api=https://...`.
 
+**Before a public deploy (security)**
+- `PUBLIC_DEMO=1`: the login page shows no passwords (visitors use *View as guest*, which sees no money).
+- `FLEETMIND_PW_ADMIN`, `FLEETMIND_PW_EMPLOYEE`, `FLEETMIND_PW_DRIVER`, `FLEETMIND_PW_DRIVER2`, `FLEETMIND_PW_SUPER`: the demo
+  passwords. The values in `backend/auth.py` are only local defaults and are public on GitHub. A password set here is never
+  shown on the login page and replaces the saved one on the next start.
+- Sign-in is limited: after 10 failed tries in 5 minutes from one IP or for one username, sign-in waits
+  (`LOGIN_FAILS_PER_WINDOW`, `LOGIN_WINDOW_S`).
+- `.venv/Scripts/python.exe scripts/scan_secrets.py` scans the files and the whole git history for keys, tokens and passwords.
+  It says where and what kind, never the value, and never opens `.env`.
+
 ## API
 
 | Method | Path | Purpose |

@@ -5,7 +5,8 @@ import { ROLE_LABEL } from '@/lib/fleet'
 import type { Role, User } from '@/lib/types'
 import { Btn, Logo, Panel } from './fm'
 
-interface DemoAccount { username: string; password: string; name: string; role: Role; vehicle_id: string | null }
+/** password is missing on the public demo (PUBLIC_DEMO) or when it is set on the server: tap fills the username only. */
+interface DemoAccount { username: string; password?: string; name: string; role: Role; vehicle_id: string | null }
 
 export function Login({ onSignedIn }: { onSignedIn: (u: User) => void }) {
   const [username, setUsername] = useState('')
@@ -60,11 +61,17 @@ export function Login({ onSignedIn }: { onSignedIn: (u: User) => void }) {
         {accounts && accounts.length > 0 && (
           <div className="mt-6">
             <h2 className="text-[15px] font-extrabold">Demo accounts</h2>
-            <p className="mb-2 text-[13px] text-muted-ink">Tap one to sign in. These demo passwords are public.</p>
+            <p className="mb-2 text-[13px] text-muted-ink">{accounts.some(a => a.password)
+              ? 'Tap one to sign in. These demo passwords are public.'
+              : 'Tap one to fill in the username, then type the password you were given.'}</p>
             <div className="grid grid-cols-2 gap-2">
               {accounts.map(a => (
                 <button key={a.username} type="button" disabled={busy}
-                  onClick={() => { setUsername(a.username); setPassword(a.password); run(() => login(a.username, a.password)) }}
+                  onClick={() => {
+                    setUsername(a.username)
+                    if (a.password) { const pw = a.password; setPassword(pw); run(() => login(a.username, pw)) }
+                    else { setPassword(''); (document.querySelector('input[type=password]') as HTMLInputElement | null)?.focus() }
+                  }}
                   className="flex min-h-11 flex-col items-start rounded-[14px] bg-chip px-3 py-2 text-left hover:bg-amber-tint focus-visible:outline-2 focus-visible:outline-amber">
                   <span className="text-[13px] font-bold">{ROLE_LABEL[a.role]}</span>
                   <span className="text-[12px] text-muted-ink">{a.name}{a.vehicle_id ? ` · ${a.vehicle_id}` : ''}</span>

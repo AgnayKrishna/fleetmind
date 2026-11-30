@@ -25,15 +25,17 @@ const FM = (() => {
     try {
       const r = await fetch(API + "/api/auth/demo-accounts");
       const { accounts } = await r.json();
-      box.innerHTML = accounts.map(a => `<button type="button" class="demo-acc" data-u="${escH(a.username)}" data-p="${escH(a.password)}">
-        <b>${escH(ROLE_LABEL[a.role] || a.role)}</b><span>${escH(a.username)} / ${escH(a.password)}</span>
+      // No password in the answer (PUBLIC_DEMO, or set on the server): a click fills the username only.
+      box.innerHTML = accounts.map(a => `<button type="button" class="demo-acc" data-u="${escH(a.username)}" data-p="${escH(a.password || "")}">
+        <b>${escH(ROLE_LABEL[a.role] || a.role)}</b><span>${escH(a.username)}${a.password ? " / " + escH(a.password) : ""}</span>
         <small>${escH(a.name)}${a.vehicle_id ? " · " + escH(a.vehicle_id) : ""}</small></button>`).join("");
       box.dataset.done = "1";
       box.addEventListener("click", e => {
         const b = e.target.closest(".demo-acc"); if (!b) return;
         document.getElementById("loginUser").value = b.dataset.u;
         document.getElementById("loginPass").value = b.dataset.p;
-        document.getElementById("loginForm").requestSubmit();
+        if (b.dataset.p) document.getElementById("loginForm").requestSubmit();
+        else document.getElementById("loginPass").focus();
       });
     } catch { box.innerHTML = `<p class="note">Can't reach the backend at ${escH(API || location.origin)}.</p>`; }
   }
