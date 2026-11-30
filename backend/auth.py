@@ -63,6 +63,9 @@ PERMISSIONS = [
     ("GET", r"/api/settings", OPS | {"guest"}),   # superadmin: read only, for support
     ("POST", r"/api/settings", ADMIN),
     ("GET", r"/api/users", OPS),
+    ("GET", r"/api/setup", ADMIN),                        # company setup from a file: what the file needs
+    ("POST", r"/api/setup/preview", ADMIN),               # reads and checks a file, saves nothing
+    ("POST", r"/api/setup/import", ADMIN),                # saves a file with no errors
     ("POST", r"/api/users/[^/]+/trucks", ADMIN),
     ("POST", r"/api/event", ADMIN),
     ("POST", r"/api/approvals/[^/]+", DISPATCH),          # employee: up to the approval limit

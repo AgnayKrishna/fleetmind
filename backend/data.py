@@ -31,6 +31,9 @@ LOCATIONS = {
 }
 
 DEPOTS = ["RIGA_DEPOT", "FREEPORT", "JELGAVA"]
+# The demo's own places. Random sample orders only use these, so depots a company imports (added to
+# LOCATIONS and DEPOTS by backend/setup_import.py) don't change the simulation's random orders.
+SAMPLE_PLACES = tuple(LOCATIONS)
 
 # Busy origins get picked more often for freight pickups.
 PICKUP_WEIGHTS = {"FREEPORT": 5, "RIX_CARGO": 3, "RIGA_DEPOT": 3, "SALASPILS": 3,
@@ -146,6 +149,6 @@ def loc(key):
 
 
 def random_pickup(rng: random.Random):
-    keys = list(LOCATIONS)
+    keys = list(SAMPLE_PLACES)
     weights = [PICKUP_WEIGHTS.get(k, 1) for k in keys]
     return rng.choices(keys, weights)[0]

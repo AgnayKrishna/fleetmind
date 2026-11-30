@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, parse_order, quotes, services, whatif
+from . import auth, llm, parse_order, quotes, services, setup_import, whatif
 from .agents import AGENTS, AgentTeam
 from .db import Store
 from .gtm import GtmAgent
@@ -455,6 +455,82 @@ def demo_sample_remove(request: Request):
     ids = world.remove_sample_orders(by=request.state.user["name"])
     store.delete_orders(ids)
     return {"ok": True, "removed": ids}
+
+
+# ---------- company setup from a file (vehicles, drivers, depots) ----------
+SETUP_KEYS = {k: f"setup_{k}" for k in setup_import.KINDS}
+SETUP_ID = {"depots": "key", "vehicles": "id", "drivers": "name"}
+
+
+class SetupFileIn(BaseModel):
+    kind: str                  # depots | vehicles | drivers
+    filename: str = ""
+    content_b64: str           # the file, base64 (the dashboard reads it in the browser)
+
+
+def saved_setup():
+    return store.get_settings({v: [] for v in SETUP_KEYS.values()})
+
+
+def apply_saved_setup():
+    """After a restart: put the company's imported depots, vehicles and drivers back (in that order)."""
+    saved = saved_setup()
+    for kind in setup_import.KINDS:
+        if saved[SETUP_KEYS[kind]]:
+            setup_import.apply(world, kind, saved[SETUP_KEYS[kind]])
+
+
+apply_saved_setup()
+
+
+def _check_upload(f: SetupFileIn):
+    if f.kind not in setup_import.KINDS:
+        return None, JSONResponse({"ok": False, "error": "kind must be depots, vehicles or drivers"}, status_code=422)
+    try:
+        table = setup_import.read_table(f.filename[:200], setup_import.decode_upload(f.content_b64))
+    except ValueError as e:
+        return None, JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    return setup_import.check(f.kind, table, setup_import.known_now(world)), None
+
+
+@app.get("/api/setup")
+def setup_info():
+    """What a company setup file needs (columns per kind) and how many rows are saved."""
+    saved = saved_setup()
+    return {"ok": True, "kinds": {k: {"columns": list(setup_import.COLUMNS[k]), "required": list(setup_import.REQUIRED[k]),
+                                      "saved": len(saved[SETUP_KEYS[k]])} for k in setup_import.KINDS},
+            "vehicle_types": list(setup_import.VEHICLE_TYPES), "max_rows": setup_import.MAX_ROWS}
+
+
+@app.post("/api/setup/preview")
+def setup_preview(f: SetupFileIn):
+    """Read and check the file. Saves nothing: the admin sees the rows and every error first."""
+    result, bad = _check_upload(f)
+    if bad:
+        return bad
+    return {"ok": True, "kind": f.kind, "summary": setup_import.summary_of(f.kind, result), **result}
+
+
+@app.post("/api/setup/import")
+def setup_save(f: SetupFileIn, request: Request):
+    """Save a checked file. A file with any error saves nothing (fix it and try again)."""
+    result, bad = _check_upload(f)
+    if bad:
+        return bad
+    if result["errors"]:
+        return JSONResponse({"ok": False, "error": f"{len(result['errors'])} error(s) in the file: nothing was saved",
+                             "errors": result["errors"]}, status_code=422)
+    if not result["rows"]:
+        return JSONResponse({"ok": False, "error": "no rows to save"}, status_code=422)
+    rows = [{k: v for k, v in r.items() if k != "_row"} for r in result["rows"]]
+    key, idf = SETUP_KEYS[f.kind], SETUP_ID[f.kind]
+    merged = {r[idf]: r for r in saved_setup()[key]} | {r[idf]: r for r in rows}     # same id = updated
+    who = request.state.user["name"]
+    changed = setup_import.apply(world, f.kind, rows)
+    store.set_setting(key, list(merged.values()), by=who)
+    world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
+                  f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
+    return {"ok": True, "kind": f.kind, "saved": len(rows), **changed}
 
 
 @app.get("/api/memory")

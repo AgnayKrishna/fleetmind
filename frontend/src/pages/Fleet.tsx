@@ -1,7 +1,8 @@
 // Fleet table (design/reference/fleet-table.reference.html): one row per vehicle, status filter pills
 // with counts, "/" to search, sortable columns, Export CSV. Rows are virtualised so 100+ vehicles stay fast.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Download, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, FileUp, Search } from 'lucide-react'
+import { SetupImportDialog } from '@/components/SetupImport'
 import { DOING, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, statusOf, type StatusKey } from '@/lib/fleet'
 import type { FleetState, LogEntry, Place, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -97,6 +98,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
   const search = useRef<HTMLInputElement>(null)
   const body = useRef<HTMLDivElement>(null)
   const [scroll, setScroll] = useState({ top: 0, h: 600 })
+  const [setupOpen, setSetupOpen] = useState(false)
 
   const all = useMemo(() => fleetRows(state, log), [state, log])
   const counts = useMemo(() => {
@@ -171,7 +173,14 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
         <Btn tone="outline" onClick={exportCsv} className="h-[42px] min-h-0 rounded-[12px] bg-[var(--fm-solid)]">
           <Download className="size-4" />Export CSV
         </Btn>
+        {state.me.role === 'logistics_admin' && (
+          <Btn tone="outline" onClick={() => setSetupOpen(true)} className="h-[42px] min-h-0 rounded-[12px] bg-[var(--fm-solid)]"
+            title="Company setup: import your vehicles, drivers and depots from a CSV or Excel file">
+            <FileUp className="size-4" />Import from file
+          </Btn>
+        )}
       </div>
+      {state.me.role === 'logistics_admin' && <SetupImportDialog open={setupOpen} onClose={() => setSetupOpen(false)} />}
 
       <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-2">
         {pills.map(k => {

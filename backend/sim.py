@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import hours, services
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
-                   PRICES, SAMPLE_ENERGY_DATA, VEHICLE_DIMENSIONS, VEHICLE_TYPES, loc, random_pickup)
+                   PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, loc, random_pickup)
 
 MOVING = ("to_pickup", "to_dropoff", "to_depot", "to_fuel")
 TIMED = ("loading", "unloading", "break", "refuel", "service", "broken")
@@ -70,30 +70,54 @@ class World:
         self.rng.shuffle(names)
         n = 0
         prefix = {"truck_diesel": "T", "van_diesel": "V", "truck_ev": "ET", "van_ev": "EV"}
+        depots = DEPOTS[:3]          # the sample fleet's depots (imported depots don't move the sample fleet)
         for vtype, count in FLEET_MIX:
-            spec = VEHICLE_TYPES[vtype]
             for i in range(count):
                 n += 1
-                depot = DEPOTS[n % len(DEPOTS)]
-                d = loc(depot)
                 vid = f"LV-{prefix[vtype]}{i + 1:02d}"
-                self.vehicles[vid] = {
-                    "id": vid, "type": vtype, "label": spec["label"], "energy_type": spec["energy"],
-                    "driver": names[(n - 1) % len(names)], "home": depot,
-                    "lat": d["lat"] + self.rng.uniform(-0.004, 0.004),
-                    "lon": d["lon"] + self.rng.uniform(-0.004, 0.004),
-                    "status": "idle", "job_id": None, "route": [], "cum": [], "route_km": 0.0,
-                    "pos_km": 0.0, "base_speed": spec["speed"], "route_token": 0, "after_route": None,
-                    "phase_until": 0.0, "resume": None, "capacity": spec["capacity"],
-                    "tank": spec["tank"], "unit": spec["unit"],
-                    "energy": spec["tank"] * self.rng.uniform(0.45, 1.0),
-                    "odometer": self.rng.randint(20000, 420000),
-                    "km_since_service": self.rng.randint(2000, int(spec["service_km"] * 0.97)),
-                    "service_km": spec["service_km"], "health": self.rng.randint(55, 100),
-                    "drive_since_break": self.rng.randint(0, 60), "drive_today": 0.0, "last_drive": self.sim,
-                    "use_mult": 1.0, "avoid_zones": set(), "fault": None, "trip_km": 0.0,
-                    "hazmat": False, "route_source": None, "traffic_delay_min": 0.0,
-                } | VEHICLE_DIMENSIONS[vtype]
+                self.vehicles[vid] = self._vehicle(vid, vtype, depots[n % len(depots)], names[(n - 1) % len(names)],
+                                                   self.rng)
+
+    def _vehicle(self, vid, vtype, depot, driver, rng):
+        spec = VEHICLE_TYPES[vtype]
+        d = loc(depot)
+        return {
+            "id": vid, "type": vtype, "label": spec["label"], "energy_type": spec["energy"],
+            "driver": driver, "home": depot,
+            "lat": d["lat"] + rng.uniform(-0.004, 0.004),
+            "lon": d["lon"] + rng.uniform(-0.004, 0.004),
+            "status": "idle", "job_id": None, "route": [], "cum": [], "route_km": 0.0,
+            "pos_km": 0.0, "base_speed": spec["speed"], "route_token": 0, "after_route": None,
+            "phase_until": 0.0, "resume": None, "capacity": spec["capacity"],
+            "tank": spec["tank"], "unit": spec["unit"],
+            "energy": spec["tank"] * rng.uniform(0.45, 1.0),
+            "odometer": rng.randint(20000, 420000),
+            "km_since_service": rng.randint(2000, int(spec["service_km"] * 0.97)),
+            "service_km": spec["service_km"], "health": rng.randint(55, 100),
+            "drive_since_break": rng.randint(0, 60), "drive_today": 0.0, "last_drive": self.sim,
+            "use_mult": 1.0, "avoid_zones": set(), "fault": None, "trip_km": 0.0,
+            "hazmat": False, "route_source": None, "traffic_delay_min": 0.0,
+        } | VEHICLE_DIMENSIONS[vtype]
+
+    def add_vehicle(self, vid, vtype, depot, driver=None, odometer=None, dims=None):
+        """A company's own vehicle (company setup import): parked at its home depot, full tank, rested driver."""
+        rng = random.Random(f"{vid}:{vtype}")          # its own generator: the rest of the sim is not shifted
+        with self.lock:
+            v = self._vehicle(vid, vtype, depot, driver or "Driver not set", rng)
+            v["energy"] = v["tank"] * (1.0 if v["energy_type"] == "diesel" else EV_CHARGE_TO)
+            v["drive_since_break"], v["health"] = 0, 100
+            v["km_since_service"] = 0
+            if odometer is not None:
+                v["odometer"] = odometer
+            if dims:
+                v.update(dims)
+            h = hours.load(v)
+            h.week_start = h.day_start = self.sim
+            h.drive_week = h.drive_prev_week = 0
+            hours.save(v, h)
+            v["h_alert"] = None
+            self.vehicles[vid] = v
+        return v
 
     # Two drivers start the demo close to the 56 h weekly limit, so the co-pilot has something to warn about.
     NEAR_WEEKLY_LIMIT = ("LV-T03", "LV-V02")
@@ -141,7 +165,7 @@ class World:
             self.seq["job"] += 1
             jid = f"J{self.seq['job']}"
             p = pickup or random_pickup(self.rng)
-            d = dropoff or self.rng.choice([k for k in LOCATIONS if k != p])
+            d = dropoff or self.rng.choice([k for k in SAMPLE_PLACES if k != p])
             if weight is None:
                 weight = (self.rng.randint(300, 1400) if self.rng.random() < 0.35
                           else self.rng.randint(4000, 15500))
