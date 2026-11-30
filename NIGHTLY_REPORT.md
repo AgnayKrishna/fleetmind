@@ -393,3 +393,118 @@ Newest at the bottom.
 **Questions:** none new. The 5 questions from last night's report are still open.
 
 **Push:** failed. `git push origin nightly` needed approval that this unattended run could not give. The report commits are only local on `nightly`, so please push them.
+
+## 2026-11-30 · NIGHT
+
+**Setup:** the working tree was clean, I was on `nightly`, and `git merge main` said "Already up to date".
+
+**Done: all 8 Tonight tasks, one commit each**
+- [x] **Guest view hides money.**
+  - The guest view no longer gets prices, costs, quotes, margins, savings, revenue or "loses money" warnings. Only the company admin sees money (`ADMIN_VIEW` is now the admin only).
+  - The filtering is on the server, not just hidden in the UI. Every JSON answer to a guest goes through `auth.hide_money`: money fields become `null` (the UI already hides a figure that is null), and amounts written in text, like "about EUR 42" in the log or on approval cards, show as "EUR ··". This also covers any endpoint added later.
+  - The Quote calculator (`GET /api/quote`) is now for the company admin only. The tour's money step tells guests that the money is for the admin.
+  - Tests: `money_left()` walks every answer a guest can read (state, orders board, actions, memory, settings, what-if, history) and fails on any money it finds. A second test checks that the admin still sees all of it.
+- [x] **End the tour cleans up.**
+  - End the tour (the button, or Shift+Esc) calls the new `POST /api/demo/sample/remove` (company admin only). The sample orders leave the board, the live fleet and the saved history.
+  - A vehicle on a sample order stops and waits. If it is on a break, refuel or repair, it finishes that first, then waits.
+  - Pending approvals about the sample orders are dropped.
+  - Delivered sample orders come off today's totals (deliveries, revenue, late penalties). The fuel they used stays counted, because it really was driven.
+- [x] **Security before any merge into main.**
+  - **Passwords:** each demo password now comes from an environment variable: `FLEETMIND_PW_ADMIN`, `FLEETMIND_PW_EMPLOYEE`, `FLEETMIND_PW_DRIVER`, `FLEETMIND_PW_DRIVER2` and `FLEETMIND_PW_SUPER`. The current values are only local defaults. A password set in the environment is never shown on the login page, and it replaces the saved password on the next start.
+  - **PUBLIC_DEMO=1:** the login page lists the demo accounts without passwords. Tapping one fills in the username only. Both the React page and the classic page handle this.
+  - **Login rate limit:** after 10 failed sign-ins in 5 minutes from one IP, or for one username, sign-in returns 429 with Retry-After, even with the right password. Successful sign-ins don't count. You can change the limits with `LOGIN_FAILS_PER_WINDOW` and `LOGIN_WINDOW_S`.
+  - **Secret scanner:** `scripts/scan_secrets.py` scans every tracked file and every file version in the git history. It reports where something looks like a secret and what kind it is, plus a short fingerprint, but never the value. It never opens `.env` files; if one is tracked or was ever committed, it reports only that. **Result tonight: "No secrets found"** (1,939 tracked files, about 2,100 file versions in the history). A test runs it on this repo every time.
+  - The README has a new "Before a public deploy" section.
+- [x] **Company setup from a file.**
+  - Fleet → "Import from file" (company admin only). You pick Depots, Vehicles or Drivers and choose a CSV file (comma, semicolon or tab separated) or an Excel `.xlsx` file. Excel files are read with the Python standard library, so no new package was needed.
+  - **Preview:** the server reads and checks the file and saves nothing. The dialog shows the rows, every error with its row and column, and warnings, such as latitude and longitude that look swapped or a vehicle that already exists and will be updated. A file with any error can't be saved.
+  - **Columns** match common names in English and Latvian (plate, depot, capacity kg, …). Decimal commas work.
+  - **What gets saved:**
+    - Depots become places you can pick in orders.
+    - New vehicles start at their home depot with a full tank and a rested driver.
+    - A vehicle with the same id is updated. If it is on a job, it keeps its type and depot until it is free.
+    - Each driver's name goes onto their vehicle, with phone and licence.
+  - Saved rows are applied again after a restart. Imported depots don't change the sample simulation's random orders.
+- [x] **Multi-day trips.**
+  - One driving day is 9 h. At a long-haul average of 50 km/h that is 450 km, so orders of 450 km and more are "2-day trips", with a deadline that allows for the night rest.
+  - `hours.plan_trip` plans the trip for each candidate driver's actual hours: a 45 min break after 4 h 30 of driving, at most 9 h of driving a day (no 10 h extension is planned in), an 11 h rest that starts within 13 h of the start of the driving day, and the 56 h / 90 h limits.
+  - Dispatch refuses a driver if the trip would need more than one night's rest, or if there isn't enough weekly driving time left.
+  - In the sim, the truck really stops for the 11 h rest: at the planned point, or earlier if the driver's daily hours run out first. For these trucks the "new day counts as rest" shortcut is switched off.
+  - **Orders board:** a "2-day trip" badge, plus "night rest 11 h from Day 1 19:40, about 120 km after …; arrives Day 2 …". **What-if:** the plan, and when the rest started in that run. The vehicle status shows "Night rest (11 h)".
+- [x] **Autonomy metrics.**
+  - For each action kind (assign, reroute, service trip, customer notice) the app counts three things: decisions the AI made on its own, decisions that needed approval, and automatic decisions a person undid.
+  - An action applied after a person approved it is marked "approved" and is not counted as automatic. Decisions inside what-if copies are not counted.
+  - The counts are saved by calendar week (ISO week, UTC). `GET /api/autonomy` returns them, together with how each rate is defined.
+  - **AI activity:** a line with this week's Autonomy rate and Undo rate. It opens into a table per kind with a week picker. Each decision in the details panel says "Decided on its own" or "Approved by a person".
+- [x] **Savings report.**
+  - Reports → Savings report (company admin only). It shows four figures, each with what it is based on and how it was worked out:
+    - **Fuel saved:** litres × (Latvian average price − the station's price), minus the fuel used for the detour.
+    - **Late deliveries avoided:** reroutes where, by the Route Agent's estimate at the time, the order would have been late waiting in the jam but was on time with the detour.
+    - **Decisions handled automatically:** from the autonomy counts.
+    - **Planning time saved:** each automatic decision × the minutes a dispatcher would spend on it by hand. I picked the minutes as estimates (assign 4, reroute 6, service 5, customer notice 3), and the report says they are estimates.
+  - Everything from the simulation is tagged "Sample data".
+  - You can pick any of the last 12 weeks. **Export CSV** gives `/api/report/savings.csv`, which opens in Excel (UTF-8). **Print** prints only the report.
+- [x] **Telegram bot skeleton.**
+  - `backend/telegram_bot.py`.
+  - **Driver commands:** `/job`, `/arrived`, `/loaded`, `/delivered [receiver]`. They go through the same `driver_action` as the phone page, so the same rules apply. I added `/loaded`, because a trip can't move from pickup to delivery without it.
+  - **Company admin:** `/summary`, plus a daily summary at `TELEGRAM_SUMMARY_AT` (default 18:00 UTC). It covers operations only; no money is sent to Telegram.
+  - **Connecting:** the admin gets a one-time code from `POST /api/telegram/link-code`, and the person sends `/start CODE` to the bot. No passwords go over Telegram.
+  - **Webhook:** `POST /api/telegram/webhook` checks Telegram's secret header, and answers 404 while the bot is off.
+  - **Off by default:** the bot runs only with `TELEGRAM_ENABLED=1` and `TELEGRAM_BOT_TOKEN`. There is no real token anywhere. The tests use fake messages and a fake transport, and nothing was sent.
+
+**Tests:** `AGENT_MODE=rules .venv/Scripts/python.exe -m pytest tests -q` → **259 passed** (178 at the end of last night, so 81 new). The full suite passed twice in a row after the last fix. `npm --prefix frontend run build` passes. `lint` shows warnings only, all of them in code that was already there. I ran the tests and the build before every commit. No paid API, Telegram or other outside service was called.
+
+**Changes to existing tests (please look)**
+- `test_quotes`: the guest now gets 403 from the Quote calculator. This is task 1.
+- `test_whatif`: "an order too long for one driving day is not taken" is now "… becomes a two-day trip". This is task 5.
+- `test_energy_stop` and `test_roles` (undo): these needed an idle truck in the shared, live test world. Two-day orders now keep trucks busy longer, so they sometimes found none. A small helper (`tests/helpers.py`) now frees one truck for them. The app itself is unchanged by this.
+
+**Not done / limits**
+- **Graphify was not updated:** `graphify.exe update .` needs approval in this run (I tried from Bash and from PowerShell), so `graphify-out/` is from the start of the night. Please run it once.
+- **Rate limit:** the client IP comes from `X-Forwarded-For` (Render puts the real IP first). Someone who fakes that header can dodge the per-IP limit, but the per-username limit still holds.
+- **Passwords:** until you set `FLEETMIND_PW_*` on Render, the hidden passwords are still the public defaults in `auth.py`. Hiding them with PUBLIC_DEMO doesn't make them secret.
+- **Company setup** adds and updates; it never removes the 30 sample vehicles. See question 1.
+- **Two-day trips:** the plan uses 50 km/h. The simulated trucks drive faster, so they usually arrive earlier than planned, but still with the night rest. Two-driver crews aren't modelled.
+- **Savings report:** "late deliveries avoided" only counts reroutes (not weather notices, which move the deadline instead of avoiding lateness). Weeks are real calendar weeks, so a demo shows only "This week".
+- **Telegram:** this is a skeleton. Link codes are kept in memory (a restart forgets codes not yet used; connected chats are saved). The bot sends no photos or signatures. The daily summary is sent at most once a day per running server.
+
+**What to test in the browser** (sign in at `/`)
+1. **Guest view hides money:**
+   - Sign in with "View as guest". Check the top bar, Orders, Reports, AI activity, approval cards and the log. There should be no € amounts, no Quote button and no "loses money" cards. Amounts in log text show as "EUR ··".
+   - Then sign in as `admin` and check that all the money is back.
+2. **End the tour:**
+   - As `admin`, open `/?tour=1`. The three "Sample data" orders appear on Orders.
+   - Press X (or End the tour on the last step). A toast says they were removed, and they are gone from Orders and from Reports → History → Orders.
+   - A truck that had one should now say "Free".
+3. **Security:**
+   - Run with `PUBLIC_DEMO=1`. The login page lists accounts without passwords, and tapping one fills in only the username.
+   - Set `FLEETMIND_PW_ADMIN=<something>` and restart. The old admin password stops working and the new one works.
+   - Type a wrong password 10 times. The 11th try says "too many failed sign-ins: try again in … s".
+   - Run `.venv/Scripts/python.exe scripts/scan_secrets.py`.
+4. **Company setup:**
+   - As `admin`, Fleet → Import from file. Import Depots first, then Vehicles, then Drivers.
+   - Try a file with mistakes (an unknown depot, a bad plate). The error list names the row and column, and Save stays disabled.
+   - A good file saves, and the new vehicles appear in the Fleet table and on the map. Try an `.xlsx` saved from real Excel, and a CSV with semicolons from Latvian Excel.
+5. **Two-day trips:**
+   - Orders → New order, Port of Liepāja → Rēzekne, 8,000 kg. The card shows "2-day trip" and the night-rest plan. The deadline shows "Day 2 …".
+   - Press "Check the impact first" to see the plan in what-if.
+   - Speed the sim up and watch the truck's status change to "Night rest (11 h)" and then continue.
+6. **Autonomy:** AI activity → the "This week … Autonomy rate … Undo rate" line. Open it and check the per-kind table. Undo something, and within about 20 s the Undo rate goes up. With "Ask me first" on for assignments, "Needed approval" goes up.
+7. **Savings report:**
+   - As `admin`, Reports. Check the four figures, the "How it was worked out" texts and the Sample data tags.
+   - Export CSV and open it in Excel; check that "ā" and "€" show correctly.
+   - Press Print: only the report should print, without buttons.
+   - As `employee` or guest, there is no Savings report.
+8. **Telegram (optional, needs your own test bot):**
+   - Create a bot with @BotFather. Set `TELEGRAM_ENABLED=1`, `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` in `.env`.
+   - Point the webhook at `https://<host>/api/telegram/webhook` with that secret.
+   - Get a code with `POST /api/telegram/link-code {"username":"driver"}`, then send `/start CODE`, `/job`, `/arrived`, and so on.
+
+**Questions**
+1. **Company setup:** should importing your own vehicles remove (or hide) the 30 sample vehicles? Or should there be a "replace the sample fleet" option?
+2. **Two-day trips:** is 50 km/h the right planning speed for Latvian long-haul (it sets the 450 km line)? And should a two-driver crew option come next?
+3. **Planning time saved:** are 4 / 6 / 5 / 3 minutes per assignment / reroute / service trip / customer notice realistic for your dispatchers? Tell me better numbers if you have them.
+4. **Telegram:** should drivers also be able to send photos and report a problem from the bot? Should the daily summary time be a company setting rather than an environment variable?
+5. **Render:** shall I add `PUBLIC_DEMO=1` and the `FLEETMIND_PW_*` variables (as "set in the dashboard") to `render.yaml`? I didn't change deploy settings myself.
+
+**Push:** see below.

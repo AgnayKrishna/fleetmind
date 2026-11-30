@@ -24,6 +24,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **Count refuel savings.** Include savings from choosing cheaper stations in the dashboard's fuel-cost and savings figures, not only in the log.
 
 ## Done
+- 2026-11-30 night: guest view hides money, end the tour cleans up, security (env passwords, PUBLIC_DEMO, login limit, secret scan), company setup from a file, multi-day trips, autonomy metrics, savings report, Telegram bot skeleton.
 - 2026-11-29 night: map fix, new driver page, driving-time co-pilot, profit-aware quotes, learning from Undo, what-if simulator, orders from pasted text, demo tour.
 - 2026-11-27 night: driver hours reset fix, SQLite database, Claude API mode, TomTom/HERE/OSRM truck routing with traffic, logins and 4 roles, driver phone page.
 - 2026-11-26 day: Refuel now / Charge now button, Needs your attention bar, agent log filter polish.
