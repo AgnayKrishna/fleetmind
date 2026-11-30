@@ -22,6 +22,7 @@ from .data import PRICES
 from .sim import World, clock_str
 
 HORIZON_MIN = 16 * 60          # look up to 16 h ahead
+MULTI_DAY_HORIZON_MIN = 40 * 60   # an added two-day order: up to 40 h (two driving days and the night rest)
 STEP_MIN = 2.0
 DEFAULT_REPAIR_MIN = 150       # typical roadside repair in the sim's fault list, plus waiting for the mechanic
 DEFAULT_REPAIR_EUR = 400       # typical repair (the sim's faults cost 120-600) ...
@@ -156,9 +157,13 @@ def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=Non
         new = scen_w.new_job(urgent=bool(urgent), pickup=pickup, dropoff=dropoff, weight=int(weight))
         scenario |= {"order": new["id"], "pickup": new["pickup"]["name"], "dropoff": new["dropoff"]["name"],
                      "weight": new["weight"], "urgent": bool(urgent), "deadline": clock_str(new["window_end"])[-5:],
-                     "est_km": round(new["est_km"], 1),
+                     "est_km": round(new["est_km"], 1), "multi_day": bool(new.get("multi_day")),
                      "text": f"{'Urgent order' if urgent else 'Order'} {new['weight']:,} kg {new['pickup']['name']} -> "
                              f"{new['dropoff']['name']} is added now"}
+        if new.get("multi_day"):         # two driving days with an 11 h night rest: look further ahead
+            scenario["deadline"] = clock_str(new["window_end"])
+            scenario["text"] += f" (about {round(new['est_km'])} km: a two-day trip with a night rest)"
+            horizon = max(horizon, MULTI_DAY_HORIZON_MIN)
         scen_tracked = tracked + [new["id"]]
     advance(base_w, tracked, start, horizon)
     advance(scen_w, scen_tracked, start, horizon)
@@ -192,5 +197,11 @@ def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=Non
                    "changed. Compare the two runs rather than reading the times as exact."}
     if kind == "order":
         n = scen["jobs"].get(scenario["order"])
-        out["new_order"] = None if not n else n | {"at": clock_str(n["at"])[-5:] if n["at"] is not None else None}
+        two_day = scenario["multi_day"]
+        when = (lambda m: clock_str(m)) if two_day else (lambda m: clock_str(m)[-5:])
+        out["new_order"] = None if not n else n | {"at": when(n["at"]) if n["at"] is not None else None}
+        if n and two_day:
+            j = scen_w.jobs[scenario["order"]]
+            out["new_order"] |= {"multi_day": True, "plan": j.get("plan"), "deadline": clock_str(j["window_end"]),
+                                 "night_rest_at": clock_str(j["night_rest_at"]) if j.get("night_rest_at") is not None else None}
     return out

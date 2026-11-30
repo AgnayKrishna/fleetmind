@@ -1,7 +1,7 @@
 // Dispatcher home, "My shift" (design/reference/dispatcher-shift.reference.html): their assigned trucks,
 // Needs you with approvals up to their limit (bigger ones go to the company admin), and driver messages.
 import { MessageSquare } from 'lucide-react'
-import { attention, DOING, eur, hhmm, hmin, nextStopText, statusOf, VEHICLE_COLOR, type AttentionItem } from '@/lib/fleet'
+import { attention, doing, eur, hhmm, hmin, nextStopText, statusOf, VEHICLE_COLOR, type AttentionItem } from '@/lib/fleet'
 import type { Approval, DriverHours, FleetState, LogEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel, SampleTag, StatusChip } from '@/components/fm'
@@ -59,7 +59,7 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
                   <span className="h-3 w-[22px] shrink-0 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.15)]" style={{ background: VEHICLE_COLOR[v.type] }} />
                   <span className="w-16 shrink-0 text-[14px] font-extrabold">{v.id}</span>
                   <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--fm-park-text)]">
-                    {v.trip ? `${DOING[v.status] ?? v.status}, ${v.trip.destination}` : DOING[v.status] ?? v.status}
+                    {v.trip ? `${doing(v)}, ${v.trip.destination}` : doing(v)}
                   </span>
                   <StatusChip status={st} />
                   {v.hours && <HoursLine h={v.hours} />}

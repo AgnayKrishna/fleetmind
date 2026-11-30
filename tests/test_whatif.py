@@ -99,10 +99,12 @@ def test_both_copies_cover_the_same_hours():
     assert r["cost_delta"]["energy_eur"] > 0                # so its fuel shows up as extra cost
 
 
-def test_order_too_long_for_one_driving_day_is_not_taken():
+def test_order_too_long_for_one_driving_day_becomes_a_two_day_trip():
+    """~500 km + empty drive used to be refused; now it is planned over two days with a night rest."""
     w = make_world()
-    r = whatif.what_if(w, "order", pickup="LIEPAJA", dropoff="REZEKNE", weight=15000)   # ~500 km + empty drive
-    assert not r["new_order"]["delivered"] and r["new_order"]["vehicle"] is None
+    r = whatif.what_if(w, "order", pickup="LIEPAJA", dropoff="REZEKNE", weight=15000)
+    n = r["new_order"]
+    assert n["delivered"] and n["vehicle"] and n["multi_day"] and n["night_rest_at"]
 
 
 def test_bad_requests():

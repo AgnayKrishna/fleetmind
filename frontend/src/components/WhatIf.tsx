@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { eur } from '@/lib/fleet'
-import type { FleetState } from '@/lib/types'
+import type { FleetState, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn } from './fm'
 
@@ -25,7 +25,7 @@ interface WhatIfResult {
   late_before: number
   late_after: number
   cost_delta: { energy_eur: number; repairs_eur: number; penalties_eur: number; total_eur: number } | null
-  new_order?: JobRow | null
+  new_order?: (JobRow & { multi_day?: boolean; plan?: TripPlan | null; night_rest_at?: string | null }) | null
   revenue_eur?: number
   profit_eur?: number
   note: string
@@ -125,6 +125,13 @@ export function WhatIfDialog({ start, state, onClose }: { start: WhatIfStart; st
                 The new order {res.new_order.delivered
                   ? `is delivered by ${res.new_order.vehicle} at ${res.new_order.at}${res.new_order.late ? `, ${res.new_order.late_min} min late` : `, on time (by ${res.new_order.deadline})`}`
                   : `isn’t delivered within ${res.horizon_h} h${res.new_order.vehicle ? '' : ': no vehicle could take it'}`}.
+              </p>
+            )}
+            {res.new_order?.multi_day && (
+              <p className="rounded-[12px] bg-load-tint p-3 text-[14px] text-load-text">
+                <b>2-day trip.</b> More than one 9 h driving day, so the driver takes an 11 h night rest (EU 561/2006)
+                {res.new_order.plan?.rest_start_str ? `: planned from ${res.new_order.plan.rest_start_str}${res.new_order.plan.rest_where ? `, ${res.new_order.plan.rest_where}` : ''}` : ''}
+                {res.new_order.night_rest_at ? `; in this run the rest started at ${res.new_order.night_rest_at}` : ''}.
               </p>
             )}
             <div className="grid grid-cols-3 gap-2 text-center">

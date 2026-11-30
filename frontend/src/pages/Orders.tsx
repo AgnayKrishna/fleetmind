@@ -2,17 +2,24 @@
 // New cards show the rules engine's suggestion with a one-click amber Assign. Problem cards get a
 // 2px red border and the proposed fix. Prices only reach the company admin (the server strips them).
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Calculator, ClipboardPaste } from 'lucide-react'
+import { AlertTriangle, Calculator, ClipboardPaste, Moon } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { eur } from '@/lib/fleet'
-import type { Approval, FleetState, Job } from '@/lib/types'
+import type { Approval, FleetState, Job, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, SampleTag } from '@/components/fm'
 
 export interface NewOrder { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string; deadline?: string; customer?: string }
 
-export interface Suggestion { vehicle: string; type: string; driver: string; deadhead_km: number; eta: string; on_time: boolean; energy_cost_eur?: number }
+export interface Suggestion { vehicle: string; type: string; driver: string; deadhead_km: number; eta: string; on_time: boolean; energy_cost_eur?: number; plan?: TripPlan | null }
+
+/** "2-day trip: night rest 11 h from Day 1 19:40, about 120 km after Port of Liepaja; arrives Day 2 10:05". */
+function planText(p: TripPlan) {
+  const rest = p.rest_start_str ? `night rest ${Math.round((p.rest_min ?? 660) / 60)} h from ${p.rest_start_str}${p.rest_where ? `, ${p.rest_where}` : ''}; ` : ''
+  return `2-day trip: ${rest}arrives ${p.arrive_str}`
+}
+const planTitle = (p: TripPlan) => `${p.drive_h} h of driving at ${p.kmh} km/h, ${p.breaks} break${p.breaks === 1 ? '' : 's'}. ${p.rule}.`
 export interface DeliveredJob extends Job { delivered_str: string | null }
 export interface CostBreakdown {
   vehicle_type: string; vehicle_label: string; km: number; empty_km: number; driver_hours: number
@@ -196,6 +203,7 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
   }
 
   const metaCls = { amber: 'text-amber-text', watch: 'text-watch-text', act: 'text-act-text', plain: 'text-[var(--fm-park-text)]' }
+  const plan = j.multi_day ? (j.status === 'pending' ? suggestion?.plan : j.plan) ?? null : null
 
   return (
     <article className={cn('flex flex-col gap-1.5 rounded-[12px] bg-[var(--fm-solid)] p-3 transition-[transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:shadow-[0_2px_4px_rgba(24,25,28,.06),0_10px_24px_rgba(24,25,28,.10)] motion-reduce:transition-none motion-reduce:hover:translate-y-0',
@@ -207,9 +215,11 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
       <div className="text-[15px] leading-snug font-extrabold">{placeName(j.pickup.name)} → {placeName(j.dropoff.name)}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg{j.customer ? ` · ${j.customer}` : ''}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{when}</div>
-      {(j.priority === 'urgent' || j.hazmat || j.sample) && (
+      {(j.priority === 'urgent' || j.hazmat || j.sample || j.multi_day) && (
         <div className="flex flex-wrap gap-1.5">
           {j.sample && <SampleTag />}
+          {j.multi_day && <Badge tone="load" title={`About ${Math.round(j.est_km)} km: more than one 9 h driving day, so it is planned over two days with an 11 h night rest (EU 561/2006).`}>
+            <Moon className="mr-1 size-3" />2-day trip</Badge>}
           {j.priority === 'urgent' && <Badge tone="act">Urgent</Badge>}
           {j.hazmat && <Badge tone="watch" title="ADR dangerous goods: needs a trained driver"><AlertTriangle className="mr-1 size-3" />Dangerous goods</Badge>}
         </div>
@@ -223,6 +233,11 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
         </div>
       )}
       {meta && <div className={cn('text-[13px] font-bold', metaCls[meta.tone])}>{meta.text}</div>}
+      {plan && col !== 'delivered' && (
+        <div title={planTitle(plan)} className="rounded-[8px] bg-load-tint px-2 py-1 text-[13px] font-bold text-load-text">
+          {v?.night_rest && v.job_id === j.id ? `${v.id} is on its 11 h night rest; arrives about ${trip?.eta ?? plan.arrive_str}` : planText(plan)}
+        </div>
+      )}
       <div className="mt-0.5 flex gap-2">
         {action && (
           <Btn size="sm" tone={action.primary ? 'primary' : 'secondary'} className="min-h-[38px] flex-1" disabled={busy} onClick={action.run}>

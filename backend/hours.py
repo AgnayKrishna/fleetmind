@@ -228,6 +228,84 @@ def status(h: DriverHours, now, resting_since=None):
     }
 
 
+# ---------------- planning a trip over more than one day ----------------
+DUTY_WINDOW = DAY_WINDOW - DAILY_REST     # 13 h: a regular daily rest must start this long after the day began
+
+
+def plan_trip(h: DriverHours, now, legs, max_rests=1):
+    """Plan legs [("drive", minutes) or ("work", minutes) (loading, unloading)] from `now` for this driver,
+    within the rules: a 45 min break after 4 h 30 of driving, at most 9 h of driving a day (no extension is
+    planned in), a regular 11 h daily rest that starts within 13 h of the day's start, and the 56 h / 90 h
+    weekly limits. The driver's current hours are the starting point; `h` itself is not changed.
+
+    Returns {"ok", "reason", "end", "rests", "breaks", "drive_min", "segments": [{"kind", "start", "min"}]}.
+    kind is drive, work, break or rest. ok=False when the trip needs more than max_rests daily rests, or the
+    weekly driving left (week_left) is too short: then the driver needs a weekly rest first."""
+    t = float(now)
+    since_break, today, day_start = h.drive_since_break, h.drive_today, h.day_start
+    split = h.split_break_done
+    week = week_left(h)
+    segs, rests, breaks, driven = [], 0, 0, 0.0
+
+    def add(kind, minutes):
+        nonlocal t
+        if segs and segs[-1]["kind"] == kind and kind in ("drive", "work"):
+            segs[-1]["min"] += minutes
+        else:
+            segs.append({"kind": kind, "start": t, "min": minutes})
+        t += minutes
+
+    def rest():
+        nonlocal today, since_break, day_start, rests, split
+        add("rest", DAILY_REST)
+        today = since_break = 0.0
+        split = False
+        day_start = t
+        rests += 1
+
+    def fail(reason):
+        return {"ok": False, "reason": reason, "end": t, "rests": rests, "breaks": breaks, "drive_min": round(driven),
+                "segments": _rounded(segs)}
+
+    for kind, minutes in legs:
+        left = float(minutes)
+        if kind == "work":
+            if t + left > day_start + DUTY_WINDOW:      # loading would run past the day: rest first
+                if rests >= max_rests:
+                    return fail("needs more than one night's rest")
+                rest()
+            add("work", left)
+            continue
+        while left > 1e-6:
+            if week - driven <= 1e-6:
+                return fail("not enough weekly driving time left (56 h / 90 h): a weekly rest comes first")
+            step = min(left, DAILY_DRIVE - today, BREAK_AFTER - since_break, day_start + DUTY_WINDOW - t,
+                       week - driven)
+            if step > 1e-6:
+                add("drive", step)
+                left -= step
+                today += step
+                since_break += step
+                driven += step
+            if left <= 1e-6:
+                break
+            if today >= DAILY_DRIVE - 1e-6 or t >= day_start + DUTY_WINDOW - 1e-6:
+                if rests >= max_rests:
+                    return fail("needs more than one night's rest")
+                rest()
+            elif since_break >= BREAK_AFTER - 1e-6:
+                length = BREAK_SPLIT_SECOND if split else BREAK_FULL
+                add("break", length)
+                since_break, split = 0.0, False
+                breaks += 1
+    return {"ok": True, "reason": None, "end": t, "rests": rests, "breaks": breaks, "drive_min": round(driven),
+            "segments": _rounded(segs)}
+
+
+def _rounded(segs):
+    return [{"kind": s["kind"], "start": round(s["start"], 1), "min": round(s["min"])} for s in segs]
+
+
 def fmt(minutes):
     m = max(0, round(minutes))
     return f"{m // 60} h {m % 60:02d}" if m >= 60 else f"{m} min"

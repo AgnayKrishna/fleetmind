@@ -699,7 +699,7 @@ def orders_board(request: Request):
                 c = world.dispatch_candidates(j, limit=1)
                 if c:
                     suggestions[j["id"]] = {k: c[0][k] for k in ("vehicle", "type", "driver", "deadhead_km", "eta",
-                                                                 "on_time", "energy_cost_eur")}
+                                                                 "on_time", "energy_cost_eur", "plan")}
         delivered = [j | {"delivered_str": clock_str(j["delivered_at"])[-5:] if j.get("delivered_at") else None}
                      for j in world.jobs.values() if j["status"] == "delivered"][-30:]
         # price vs cost per order: the company admin only (prices and the company's costs)

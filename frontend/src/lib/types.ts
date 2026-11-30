@@ -24,6 +24,8 @@ export interface Trip {
   pickup?: string
   dropoff?: string
   customer_notified?: boolean
+  multi_day?: boolean
+  night_rest?: 'ahead' | 'now' | 'done' | null
 }
 
 export interface EnergyStop {
@@ -95,6 +97,7 @@ export interface Vehicle {
   dims: { height_m: number; width_m: number; length_m: number; weight_kg: number; axles: number }
   speed_factor: number | null
   mine: boolean
+  night_rest?: boolean          // on its 11 h night rest during a two-day order (status is "break")
 }
 
 export interface Job {
@@ -119,6 +122,22 @@ export interface Job {
   price_eur?: number
   created_by?: string
   proof?: { receiver: string | null; signed: boolean; photos: number; damaged: boolean; note: string | null }
+  multi_day?: boolean           // about 450 km or more: two driving days with an 11 h night rest
+  plan?: TripPlan | null        // the two-day plan made when a vehicle was assigned
+}
+
+/** A two-day order planned within EU 561/2006 (backend hours.plan_trip, World.plan_for). */
+export interface TripPlan {
+  days: number
+  breaks: number
+  drive_h: number
+  arrive_str: string
+  kmh: number
+  rule: string
+  rest_start_str?: string
+  rest_end_str?: string
+  rest_min?: number
+  rest_where?: string
 }
 
 export interface ApprovalOption { id: string; label: string; detail?: string; cost_eur?: number }

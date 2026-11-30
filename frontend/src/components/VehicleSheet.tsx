@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
-import { DOING, hmin, statusOf } from '@/lib/fleet'
+import { doing, hmin, statusOf } from '@/lib/fleet'
 import type { Approval, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, Panel, SampleTag, StatusChip } from './fm'
@@ -45,7 +45,7 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
               {t?.priority === 'urgent' && <Badge tone="act">Urgent</Badge>}
             </div>
             <div className={cn('mt-1 text-muted-ink', compact ? 'text-[13px]' : 'text-[14px]')}>
-              {!compact && `${v.driver} · `}{v.label} · {DOING[v.status] ?? v.status}
+              {!compact && `${v.driver} · `}{v.label} · {doing(v)}
               {t ? ` · ${t.remaining_km} km to ${t.destination}` : ''}
               {v.hours ? ` · ${hmin(v.hours.drive_left_today_min)} driving left today, ${hmin(v.hours.drive_left_week_min)} this week`
                 : ` · ${Math.max(0, 9 - v.drive_today_h).toFixed(1)} h driving left today`}

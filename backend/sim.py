@@ -21,6 +21,12 @@ LOW_ENERGY_PCT = 20        # dashboard offers "Refuel now" / "Charge now" below 
 NEAR_ROUTE_KM = 15         # a station this close to the remaining route counts as "on the way"
 DIESEL_FILL_MIN = 20
 EV_CHARGE_TO = 0.9
+# Multi-day trips: one driving day is 9 h; at a long-haul average of 50 km/h (roads, towns, traffic) that is
+# 450 km. Longer orders are planned over two days with a regular 11 h night rest (hours.plan_trip).
+LONG_HAUL_KMH = 50
+MULTI_DAY_KM = 450
+MULTI_DAY_EMPTY_KM = 60    # a two-day order's deadline allows for a typical empty drive to the pickup
+LOAD_MIN = 20              # loading or unloading
 
 
 def clock_str(sim_min):
@@ -183,7 +189,44 @@ class World:
                 "exclude": [],       # vehicles an undo took this job away from
             }
             self.jobs[jid]["hazmat"] = self.jobs[jid]["cargo"] in HAZMAT_CARGO
+            if km >= MULTI_DAY_KM:      # two driving days: the deadline allows for the night rest
+                job = self.jobs[jid]
+                job["multi_day"] = True
+                fresh = hours.DriverHours(day_start=self.sim, week_start=self.sim)
+                plan = hours.plan_trip(fresh, self.sim, self.trip_legs(MULTI_DAY_EMPTY_KM, km), max_rests=2)
+                job["window_end"] = plan["end"] + slack
             return self.jobs[jid]
+
+    # ---------------- multi-day trips ----------------
+    @staticmethod
+    def trip_legs(dead_km, km):
+        """The legs hours.plan_trip plans: empty drive to the pickup, loading, the loaded drive, unloading."""
+        return [("drive", dead_km / LONG_HAUL_KMH * 60), ("work", LOAD_MIN), ("drive", km / LONG_HAUL_KMH * 60),
+                ("work", LOAD_MIN)]
+
+    def plan_for(self, v, job, dead_km=None):
+        """Two-day plan for this vehicle's driver doing this order, from now, or None if it doesn't fit the rules
+        (more than one night's rest, or not enough weekly driving time left)."""
+        P = job.get("transfer_from") or job["pickup"]
+        if dead_km is None:
+            dead_km = services.haversine(v["lat"], v["lon"], P["lat"], P["lon"]) * 1.25
+        p = hours.plan_trip(hours.load(v), self.sim, self.trip_legs(dead_km, job["est_km"]), max_rests=1)
+        if not p["ok"]:
+            return None
+        rest = next((s for s in p["segments"] if s["kind"] == "rest"), None)
+        drive_before = sum(s["min"] for s in p["segments"] if s["kind"] == "drive" and (not rest or s["start"] < rest["start"]))
+        km_before = drive_before * LONG_HAUL_KMH / 60
+        out = {"days": p["rests"] + 1, "breaks": p["breaks"], "drive_h": round(p["drive_min"] / 60, 1),
+               "arrive": round(p["end"], 1), "arrive_str": clock_str(p["end"]),
+               "kmh": LONG_HAUL_KMH, "rule": "EU 561/2006: 45 min break after 4 h 30, 9 h driving a day, 11 h night rest"}
+        if rest:
+            loaded = km_before > dead_km
+            out |= {"rest_start": rest["start"], "rest_start_str": clock_str(rest["start"]),
+                    "rest_end_str": clock_str(rest["start"] + rest["min"]), "rest_min": rest["min"],
+                    "rest_after_drive_min": round(drive_before),
+                    "rest_where": (f"about {round(km_before - dead_km)} km after {P['name']}" if loaded
+                                   else f"about {round(km_before)} km on the way to {P['name']}")}
+        return out
 
     # Demo tour: made-up orders, tagged "sample" everywhere they show. One is priced below its cost so the
     # orders board has a "this order loses money" card to point at.
@@ -474,13 +517,18 @@ class World:
             trip_km = dead_km + job["est_km"]
             trip_min = trip_km / 62 * 60 + 40
             hours_left = hours.plan_left(hours.load(v))     # 9 h day, 56 h week, 90 h in two weeks
-            if trip_min > hours_left:
+            plan = None
+            if job.get("multi_day"):     # two days with a night rest, planned within the driving-time rules
+                plan = self.plan_for(v, job, dead_km)
+                if not plan:
+                    continue
+            elif trip_min > hours_left:
                 continue
             rng_km = self.range_km(v)
             needs_charge = rng_km < trip_km * 1.15
             if needs_charge and v["energy_type"] == "electric":
                 continue  # EVs must make the trip on current charge
-            eta = self.sim + dead_km / 62 * 60 + 20 + job["est_km"] / 62 * 60 + 20
+            eta = plan["arrive"] if plan else self.sim + dead_km / 62 * 60 + 20 + job["est_km"] / 62 * 60 + 20
             use = VEHICLE_TYPES[v["type"]]["use_per_km"]
             price = PRICES["diesel_eur_l"] if v["energy_type"] == "diesel" else PRICES["electricity_eur_kwh"]
             cost = trip_km * use * price
@@ -492,7 +540,7 @@ class World:
                         "energy_cost_eur": round(cost, 2), "eta": clock_str(eta),
                         "on_time": eta <= job["window_end"], "capacity_kg": v["capacity"],
                         "range_km": round(rng_km), "driver_hours_left": round(hours_left / 60, 1),
-                        "health": v["health"], "bumps_job": bump, "score": round(score, 1)})
+                        "health": v["health"], "bumps_job": bump, "score": round(score, 1), "plan": plan})
         out.sort(key=lambda c: c["score"])
         return out[:limit]
 
@@ -514,7 +562,30 @@ class World:
         # empty drive to the pickup, for the order's cost (quotes / "this order loses money")
         job["empty_km"] = round(services.haversine(v["lat"], v["lon"], target["lat"], target["lon"]) * 1.25, 1)
         job["vehicle_type"] = v["type"]
+        v["job_drive"], v["night_rest_done"] = 0.0, False
+        if job.get("multi_day"):
+            job["plan"] = self.plan_for(v, job, job["empty_km"])
         self.request_route(v, target["lat"], target["lon"], "to_pickup")
+
+    def _night_rest_due(self, v):
+        """A vehicle on a two-day order stops for its 11 h night rest at the planned point, or earlier if the
+        driver's daily driving (9 h) or 13 h duty window runs out first. Only one night rest per order."""
+        job = self.jobs.get(v["job_id"]) if v.get("job_id") else None
+        if not job or not job.get("multi_day") or v.get("night_rest_done"):
+            return False
+        plan = job.get("plan") or {}
+        h = hours.load(v)
+        planned = plan.get("rest_after_drive_min")
+        return ((planned is not None and v.get("job_drive", 0) >= planned)
+                or hours.plan_left(h) <= 0 or self.sim >= h.day_start + hours.DUTY_WINDOW)
+
+    def _start_night_rest(self, v):
+        v["resume"], v["status"] = v["status"], "break"
+        v["phase_until"] = self.sim + hours.DAILY_REST
+        v["night_rest"], v["night_rest_done"] = True, True
+        self.jobs[v["job_id"]]["night_rest_at"] = self.sim
+        self.add_log("Dispatch Agent", f"{v['id']} driver {v['driver']}: 11 h night rest started on the two-day "
+                     f"order {v['job_id']} (EU 561/2006), back on the road at {clock_str(v['phase_until'])}.", "decision")
 
     def target_of(self, v, st=None):
         """Where a vehicle is heading for status st (default: its current one). None = nowhere."""
@@ -792,9 +863,14 @@ class World:
         self._last_day = day
         for v in self.vehicles.values():
             rested = v["status"] not in MOVING and now - v.get("last_drive", now) >= DAILY_REST_MIN
-            if new_day or (rested and (v["drive_today"] or v["drive_since_break"])):
+            job = self.jobs.get(v["job_id"]) if v.get("job_id") else None
+            if new_day and job and job.get("multi_day") and not v.get("night_rest_done"):
+                new_day_here = False     # a two-day order takes its real 11 h night rest (_start_night_rest)
+            else:
+                new_day_here = new_day
+            if new_day_here or (rested and (v["drive_today"] or v["drive_since_break"])):
                 h = hours.load(v)
-                if new_day and now - h.week_start >= 5 * 1440:
+                if new_day_here and now - h.week_start >= 5 * 1440:
                     hours.weekly_rest(h, now, hours.WEEKLY_REST)
                 else:
                     hours.daily_rest(h, now, hours.DAILY_REST)
@@ -899,11 +975,17 @@ class World:
         v["drive_today"] += dt
         v["h_drive_week"] = v.get("h_drive_week", 0.0) + dt
         v["last_drive"] = self.sim
+        if v.get("job_id"):
+            v["job_drive"] = v.get("job_drive", 0.0) + dt
         if self.rng.random() < km * 0.004:
             v["health"] = max(0, v["health"] - 1)
         # arrival
         if v["pos_km"] >= v["route_km"] - 0.01:
             self._arrive(v)
+            return
+        # two-day order: the 11 h night rest (EU 561/2006)
+        if v["status"] in ("to_pickup", "to_dropoff") and self._night_rest_due(v):
+            self._start_night_rest(v)
             return
         # driver break (EU 561/2006)
         if v["drive_since_break"] >= BREAK_AFTER_MIN:
@@ -984,6 +1066,14 @@ class World:
                 self.request_route(v, target["lat"], target["lon"], resume)
             else:
                 v["status"] = "idle"
+        elif st == "break" and v.pop("night_rest", False):
+            h = hours.load(v)
+            hours.daily_rest(h, self.sim, hours.DAILY_REST)
+            hours.save(v, h)
+            self.add_log("Dispatch Agent", f"{v['id']} driver {v['driver']}: night rest over, fresh driving day; "
+                         f"continuing {v['job_id'] or 'the trip'}.")
+            v["status"] = v["resume"] or "idle"
+            v["resume"] = None
         elif st in ("break", "refuel"):
             if st == "refuel":
                 v["energy"] = v["tank"] * (1.0 if v["energy_type"] == "diesel" else EV_CHARGE_TO)
@@ -1040,8 +1130,14 @@ class World:
             else:
                 remaining = km_to(target)
             eta = t + remaining / spd * 60 + (0 if st == "unloading" else 20)
+        two_day = bool(job.get("multi_day"))
+        if two_day and not v.get("night_rest_done"):
+            eta += hours.DAILY_REST                # the night rest is still ahead
+        when = (lambda m: clock_str(m)) if two_day else (lambda m: clock_str(m)[-5:])
         return {"destination": target["name"], "remaining_km": round(remaining),
-                "eta": clock_str(eta)[-5:], "deadline": clock_str(job["window_end"])[-5:],
+                "eta": when(eta), "deadline": when(job["window_end"]), "multi_day": two_day,
+                "night_rest": "now" if v.get("night_rest") else ("done" if v.get("night_rest_done") else
+                                                                  ("ahead" if two_day else None)),
                 "on_time": eta <= job["window_end"], "late_min": max(0, round(eta - job["window_end"])),
                 "cargo": job["cargo"], "weight": job["weight"], "priority": job["priority"],
                 "pickup": job["pickup"]["name"], "dropoff": job["dropoff"]["name"],
@@ -1074,7 +1170,8 @@ class World:
                     "route_source": v["route_source"] if remaining else None,
                     "traffic_delay_min": v["traffic_delay_min"] if remaining else 0,
                     "dims": {k2: v[k2] for k2 in ("height_m", "width_m", "length_m", "weight_kg", "axles")},
-                    "speed_factor": round(self.speed_factor(v), 2) if v["status"] in MOVING else None})
+                    "speed_factor": round(self.speed_factor(v), 2) if v["status"] in MOVING else None,
+                    "night_rest": bool(v.get("night_rest"))})
             k = dict(self.kpi)
             k["on_time_pct"] = round(100 * (k["delivered"] - k["late"]) / k["delivered"]) if k["delivered"] else 100
             k["total_cost"] = round(k["fuel_cost"] + k["energy_cost"] + k["penalties"] + k["repairs"], 2)
@@ -1089,7 +1186,8 @@ class World:
             return {
                 "clock": clock_str(self.sim), "sim": self.sim, "speed": self.speed, "paused": self.paused,
                 "vehicles": vs,
-                "jobs": [j | {"window_end_str": clock_str(j["window_end"])[-5:]}
+                "jobs": [j | {"window_end_str": clock_str(j["window_end"]) if j.get("multi_day")
+                              else clock_str(j["window_end"])[-5:]}
                          for j in self.jobs.values() if j["status"] != "delivered"],
                 "kpi": k, "status_counts": status_counts,
                 "weather": self.weather, "storm": self.storm,

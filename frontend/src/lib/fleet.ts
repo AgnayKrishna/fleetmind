@@ -31,6 +31,9 @@ export const DOING: Record<string, string> = {
   routing: 'Planning route', loading: 'Loading', unloading: 'Unloading', idle: 'Free', break: 'Driver break',
   refuel: 'Refuelling or charging', broken: 'Broken down', service: 'In service',
 }
+/** DOING for one vehicle: a break during a two-day order is the 11 h night rest. */
+export const doing = (v: { status: string; night_rest?: boolean }) =>
+  v.night_rest ? 'Night rest (11 h)' : DOING[v.status] ?? v.status
 
 export const VEHICLE_COLOR: Record<Vehicle['type'], string> = {
   truck_diesel: 'var(--fm-v-diesel)', van_diesel: 'var(--fm-v-van)',

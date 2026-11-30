@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, FileUp, Search } from 'lucide-react'
 import { SetupImportDialog } from '@/components/SetupImport'
-import { DOING, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, statusOf, type StatusKey } from '@/lib/fleet'
+import { doing, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, statusOf, type StatusKey } from '@/lib/fleet'
 import type { FleetState, LogEntry, Place, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel, StatusChip } from '@/components/fm'
@@ -51,11 +51,11 @@ export function fleetRows(s: FleetState, log: LogEntry[]): FleetRow[] {
   return s.vehicles.map(v => {
     const t = v.trip
     const near = nearest(placeList, v)
-    const next = !t ? (v.status === 'idle' ? 'Free now' : DOING[v.status] ?? v.status)
+    const next = !t ? (v.status === 'idle' ? 'Free now' : doing(v))
       : `${t.destination}, ${t.eta}${t.on_time === false && t.late_min ? ` (+${t.late_min})` : ''}`
     return {
       v, status: statusOf(v),
-      where: [DOING[v.status] ?? v.status, near].filter(Boolean).join(', '),
+      where: [doing(v), near].filter(Boolean).join(', '),
       next,
       load: t?.weight && LOADED.includes(v.status) ? Math.min(100, Math.round((t.weight / v.capacity) * 100)) : 0,
       driveLeft: v.hours ? v.hours.drive_left_today_min / 60 : Math.max(0, MAX_DRIVE_H - v.drive_today_h),
