@@ -189,6 +189,44 @@ class World:
         self.add_log("Orchestrator", f"Demo tour: added sample orders {', '.join(ids)} [Sample data].")
         return ids, True
 
+    def remove_sample_orders(self, by=None):
+        """End of the demo tour: take the sample orders out again, wherever they are. A vehicle on one stops
+        and waits (a break, refuel or repair finishes first, then it waits instead of carrying on). Pending
+        approvals about them are dropped. Delivered ones are taken off today's totals too (deliveries,
+        revenue, late penalties); the fuel already used stays counted, it really was driven."""
+        with self.lock:
+            ids = [jid for jid, j in self.jobs.items() if j.get("sample")]
+            if not ids:
+                return []
+            gone = set(ids)
+            for v in self.vehicles.values():
+                if v.get("job_id") not in gone:
+                    continue
+                v["job_id"] = None
+                if v["status"] in ("routing", "to_pickup", "to_dropoff", "loading", "unloading"):
+                    v["status"], v["after_route"] = "idle", None
+                    v["route"], v["cum"], v["route_km"], v["pos_km"] = [], [], 0.0, 0.0
+                    v["route_token"] += 1          # a route still being calculated is ignored
+                if v.get("resume") in ("to_pickup", "to_dropoff"):
+                    v["resume"] = None             # after the break: wait instead of driving to the job
+                if v.get("fuel_stop") and v["fuel_stop"].get("resume") in ("to_pickup", "to_dropoff"):
+                    v["fuel_stop"]["resume"] = None   # after refuelling: wait instead of driving to the job
+            for jid in ids:
+                j = self.jobs.pop(jid)
+                if j["status"] == "delivered":
+                    self.kpi["delivered"] -= 1
+                    self.kpi["revenue"] -= j.get("price_eur", 0)
+                    if j.get("late"):
+                        self.kpi["late"] -= 1
+                        self.kpi["penalties"] -= PRICES["late_penalty_eur"]
+            mention = re.compile(r"\b(?:" + "|".join(map(re.escape, ids)) + r")\b")
+            for aid, a in list(self.approvals.items()):
+                if a["state"] == "pending" and mention.search(f"{a.get('title', '')} {a.get('summary', '')}"):
+                    del self.approvals[aid]
+        self.add_log("Orchestrator", f"Demo tour ended{f' by {by}' if by else ''}: removed sample orders "
+                     f"{', '.join(ids)} [Sample data].")
+        return ids
+
     def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None,
                      deadline=None, customer=None):
         """A dispatcher or admin types in a new order. It goes into the queue like any other.

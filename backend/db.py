@@ -338,6 +338,19 @@ class Store:
             self._last_log = logs[-1]["id"]
         return len(orders) + len(apprs) + len(logs)
 
+    def delete_orders(self, ids):
+        """Forget orders completely (the demo tour's sample orders when the tour ends). Call after they are
+        gone from the world; holding the sync lock means a sync that already read them can't write them back."""
+        ids = list(ids)
+        if not ids:
+            return
+        with self.slock, self.wlock, Session(self.engine) as s, s.begin():
+            for row in s.scalars(select(Order).where(Order.id.in_(ids))):
+                s.delete(row)
+            for jid in ids:
+                self._seen_orders.pop(jid, None)
+                self._final.discard(jid)
+
     def start(self, world, every_s=2.0):
         def loop():
             while True:

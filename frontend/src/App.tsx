@@ -130,6 +130,18 @@ export default function App() {
     setPasteText(null)
     setTourOn(true)
   }, [role])
+  // End the tour: close it and take the sample orders out again (company admin; others never added any).
+  const endTour = useCallback(async () => {
+    setTourOn(false)
+    setPasteText(null)
+    setWhatIf(null)
+    if (role === 'logistics_admin') {
+      try {
+        const r = await api<{ removed: string[] }>('/api/demo/sample/remove', {})
+        if (r.removed.length) toast.success(`Tour ended: sample orders ${r.removed.join(', ')} removed`)
+      } catch { toast.error('Tour ended, but the sample orders could not be removed. They are still tagged Sample.') }
+    }
+  }, [role])
   useEffect(() => {
     if (tourAsked.current && user && feed.state) { tourAsked.current = false; startTour() }
   }, [user, feed.state, startTour])
@@ -303,7 +315,7 @@ export default function App() {
 
       <ApprovalDialog approval={approval} onClose={() => setApprovalId(null)} onDecide={decide} />
       {whatIf && s && <WhatIfDialog start={whatIf} state={s} onClose={() => setWhatIf(null)} />}
-      {tourOn && s && <Tour onEnd={() => { setTourOn(false); setPasteText(null); setWhatIf(null) }}
+      {tourOn && s && <Tour onEnd={endTour}
         ctx={{ state: s, canWrite, setPage, selectVehicle,
           openWhatIf: st => setWhatIf(st),
           // clear first, so going Back to this step opens the dialog again

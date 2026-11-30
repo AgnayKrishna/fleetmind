@@ -418,6 +418,14 @@ def demo_sample(request: Request):
     return {"ok": True, "orders": ids, "added": added}
 
 
+@app.post("/api/demo/sample/remove")
+def demo_sample_remove(request: Request):
+    """End the tour: the sample orders leave the board, the vehicles and the saved history."""
+    ids = world.remove_sample_orders(by=request.state.user["name"])
+    store.delete_orders(ids)
+    return {"ok": True, "removed": ids}
+
+
 @app.get("/api/memory")
 def company_memory():
     """What people said when they undid AI actions, newest first, and which kinds need approval."""
