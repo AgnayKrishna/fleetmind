@@ -70,9 +70,9 @@ const STEPS: Step[] = [
   {
     title: 'Orders, and which ones lose money',
     body: c => {
-      const seesPrices = ['logistics_admin', 'guest'].includes(c.state.me.role)
+      const seesPrices = c.state.me.role === 'logistics_admin'
       const sample = c.state.jobs.some(j => j.sample && j.status !== 'delivered')
-      if (!seesPrices) return 'Prices and margins are for the company admin only; dispatchers see the orders, not the money. The admin view marks orders that lose money.'
+      if (!seesPrices) return 'Prices and margins are for the company admin only; dispatchers and guests see the orders, not the money. The admin view checks each order’s price against its cost and marks the ones that lose money.'
       return 'The company admin sees each order’s price against its cost: fuel, driver time and tolls. '
         + (sample ? 'The Baltic Wood order (sample) is priced below its cost, so it is marked “This order loses money”. '
           : 'Orders priced below their cost are marked “This order loses money”. ')

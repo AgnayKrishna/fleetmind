@@ -86,7 +86,7 @@ def test_setting_limits():
 
 
 # ---------------- who sees prices ----------------
-@pytest.mark.parametrize("user,code", [("admin", 200), ("guest", 200), ("employee", 403), ("super", 403), ("driver", 403)])
+@pytest.mark.parametrize("user,code", [("admin", 200), ("guest", 403), ("employee", 403), ("super", 403), ("driver", 403)])
 def test_only_the_company_admin_view_gets_quotes(user, code):
     r = client_for(user).get(Q)
     assert r.status_code == code

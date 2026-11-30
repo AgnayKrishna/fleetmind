@@ -16,7 +16,8 @@ Roles (design/reference/roles.reference.html is the source of truth):
                    their own assigned trucks, sees trip costs and savings. Never sees customer prices,
                    revenue, profit, billing, settings or GTM.
   driver           only the phone view of their own vehicle (/api/driver/...)
-  guest            public "View as guest": the company admin's view, read only, no write rule at all
+  guest            public "View as guest": the company admin's screens, read only, no write rule at all,
+                   and no money: no prices, costs, quotes, margins or "loses money" warnings (hide_money)
 
 Rules that depend on the data (approval limit, own trucks) are checked in the endpoint itself.
 Every /api route must be listed in PERMISSIONS; anything not listed is refused (deny by default).
@@ -37,7 +38,8 @@ ADMIN = {"logistics_admin"}
 OPS = {"superadmin", "logistics_admin"}          # admin + FleetMind support (read / platform things)
 DISPATCH = {"logistics_admin", "employee"}       # people who run the company's day
 STAFF = {"superadmin", "logistics_admin", "employee", "guest"}       # can look at the company dashboard
-ADMIN_VIEW = {"logistics_admin", "guest"}        # see prices, revenue and profit
+ADMIN_VIEW = {"logistics_admin"}                 # see prices, revenue and profit
+NO_MONEY = {"guest"}          # sees no money at all: every response is filtered by hide_money()
 GUEST_USER = {"username": "guest", "name": "Guest (read only)", "role": "guest", "vehicle_id": None}
 SUPER = {"superadmin"}
 DRIVER = {"driver"}
@@ -68,7 +70,7 @@ PERMISSIONS = [
     ("GET", r"/api/whatif", STAFF),                       # runs on a copy, changes nothing (costs stripped for super)
     ("POST", r"/api/demo/sample", ADMIN),                 # demo tour: adds orders tagged "sample"
     ("GET", r"/api/orders/board", STAFF),       # prices stripped for everyone but the company admin
-    ("GET", r"/api/quote", ADMIN_VIEW),         # quote calculator: prices and the company's costs
+    ("GET", r"/api/quote", ADMIN),              # quote calculator: prices and the company's costs
     ("POST", r"/api/orders/parse", DISPATCH),   # reads a pasted message into a draft; creates nothing
     ("POST", r"/api/orders", DISPATCH),
     ("POST", r"/api/orders/[^/]+/assign", DISPATCH),
@@ -124,6 +126,39 @@ def verify_password(pw, stored):
         return hmac.compare_digest(dk.hex(), digest)
     except (ValueError, AttributeError):
         return False
+
+
+# ---------- the guest view hides money ----------
+# Field names that hold money: prices, costs, quotes, margins, savings, revenue, profit, rates.
+_MONEY_NAMES = {"cost", "price", "prices", "revenue", "profit", "fuel_cost", "energy_cost", "repairs", "penalties",
+                "total_cost", "cost_per_km", "fuel_savings", "cost_delta", "economics", "target_margin_pct",
+                "margin_pct", "saving", "savings", "rates", "loses_money"}
+_MONEY_SUFFIX = ("_eur", "_eur_l", "_eur_kwh", "_eur_h", "_eur_km")
+# "EUR 12.50", "€300", "EUR -4", "EUR 1.62/L", "300 EUR", "EUR {x} saved"
+_NUM = r"\d+(?:[.,\s]\d{3})*(?:[.,]\d+)?"
+_MONEY_TEXT = re.compile(rf"(?:EUR|€)\s?-?{_NUM}(?:\s?/\s?(?:L|kWh|km|h))?|{_NUM}\s?(?:EUR|€)")
+HIDDEN = "EUR ··"
+
+
+def is_money_key(k):
+    k = str(k).lower()
+    return k in _MONEY_NAMES or k.endswith(_MONEY_SUFFIX) or k.startswith("pricing_") or "margin" in k
+
+
+def mask_money_text(s):
+    return _MONEY_TEXT.sub(HIDDEN, s)
+
+
+def hide_money(obj):
+    """Copy of obj without money: money fields become None (the UI hides a figure that is null) and amounts
+    written in text ("about EUR 42") are masked. Used for every JSON answer to the guest view."""
+    if isinstance(obj, dict):
+        return {k: None if is_money_key(k) else hide_money(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [hide_money(v) for v in obj]
+    if isinstance(obj, str):
+        return mask_money_text(obj)
+    return obj
 
 
 def rule_for(method, path):

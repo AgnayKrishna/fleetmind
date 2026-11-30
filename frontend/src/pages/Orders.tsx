@@ -312,7 +312,7 @@ const RATE_FIELDS: { key: string; label: string; step: number }[] = [
   { key: 'pricing_margin_pct', label: 'Target margin, %', step: 1 },
 ]
 
-/** Quote calculator plus the company's pricing settings (company admin; the guest view can look only). */
+/** Quote calculator plus the company's pricing settings (company admin only; the guest view sees no money). */
 function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
   open: boolean
   places: { key: string; name: string }[]

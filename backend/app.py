@@ -1,4 +1,5 @@
 """FleetMind API. Run: uvicorn backend.app:app --port 8000"""
+import json
 import mimetypes
 import os
 import threading
@@ -92,7 +93,23 @@ async def require_role(request: Request, call_next):
         return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
     if user["role"] not in roles:
         return JSONResponse({"ok": False, "error": f"your role ({user['role']}) can't do this"}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if user["role"] in auth.NO_MONEY:
+        response = await _without_money(response)
+    return response
+
+
+async def _without_money(response):
+    """Guest view: every JSON answer goes through auth.hide_money, so a new endpoint can't leak money."""
+    if not response.headers.get("content-type", "").startswith("application/json"):
+        return response
+    body = b"".join([chunk async for chunk in response.body_iterator])
+    try:
+        data = auth.hide_money(json.loads(body))
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "unreadable answer"}, status_code=500)
+    headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
+    return JSONResponse(data, status_code=response.status_code, headers=headers)
 
 
 class LoginIn(BaseModel):
@@ -310,7 +327,7 @@ def state(request: Request, since: int = 0):
         s["jobs"] = [{k: v for k, v in j.items() if k not in auth.PRICE_FIELDS} for j in s["jobs"]]
         for k in auth.REVENUE_KPIS:
             s["kpi"].pop(k, None)
-    if role == "superadmin":               # support view: no trip costs or savings either
+    if role == "superadmin" or role in auth.NO_MONEY:    # support and guest view: no trip costs or savings
         for k in auth.COST_KPIS:
             s["kpi"][k] = None
         s["history"] = [{k: v for k, v in h.items() if k != "cost"} for h in s["history"]]
@@ -383,7 +400,7 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
     if not r["ok"]:
         return JSONResponse(r, status_code=422)
     role = request.state.user["role"]
-    if role == "superadmin":                 # support view: no trip costs
+    if role == "superadmin" or role in auth.NO_MONEY:     # support and guest view: no trip costs
         r["cost_delta"] = None
     if kind == "order" and role in auth.ADMIN_VIEW:      # what the customer would pay (the quote)
         rates = pricing_rates()
@@ -579,7 +596,7 @@ def orders_board(request: Request):
                          for j in shown if j.get("price_eur") is not None}
     if user["role"] not in auth.ADMIN_VIEW:
         delivered = [{k: v for k, v in j.items() if k not in auth.PRICE_FIELDS} for j in delivered]
-    if user["role"] == "superadmin":         # no trip costs in the support view
+    if user["role"] == "superadmin" or user["role"] in auth.NO_MONEY:   # no trip costs in the support / guest view
         for s in suggestions.values():
             s.pop("energy_cost_eur", None)
     places = [{"key": k, "name": v[0]} for k, v in LOCATIONS.items()]

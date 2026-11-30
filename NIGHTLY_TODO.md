@@ -7,7 +7,7 @@ The owner and Claude plan this list each evening.
 
 Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and move on. Write a "What to test in the browser" checklist for each task in NIGHTLY_REPORT.md.
 
-- [ ] **Guest view hides money.** The guest view no longer shows prices, costs, quotes, margins or "loses money" warnings. Only the company admin sees money. Add permission tests.
+- [x] **Guest view hides money.** The guest view no longer shows prices, costs, quotes, margins or "loses money" warnings. Only the company admin sees money. Add permission tests.
 - [ ] **End the tour cleans up.** "End the tour" removes the tour's sample orders.
 - [ ] **Security before any merge into main.** Demo passwords come from environment variables with the current values only as local defaults. Don't show passwords on the login page when a PUBLIC_DEMO setting is on. Add a login rate limit. Add a script that scans the repo and git history for secrets and reports without printing them. Add tests.
 - [ ] **Company setup from a file.** The company admin imports their own vehicles, drivers and depots from a CSV or Excel file, with a preview and error list before anything is saved. Add tests.
