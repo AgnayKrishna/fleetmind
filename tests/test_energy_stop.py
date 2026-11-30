@@ -18,6 +18,7 @@ services.get_routes = lambda a, b, alternatives=False, **kw: [services._straight
 from backend.app import app, world as app_world  # noqa: E402
 from backend.data import PRICES  # noqa: E402
 from backend.sim import World  # noqa: E402
+from tests.helpers import free_vehicle  # noqa: E402
 
 
 class SyncRouter:
@@ -133,7 +134,7 @@ def test_energy_stop_endpoint():
     client = TestClient(app)
     assert client.post("/api/auth/login", json={"username": "admin", "password": "fleetmind-admin"}).status_code == 200
     with app_world.lock:
-        v = next(x for x in app_world.vehicles.values() if x["energy_type"] == "diesel" and x["status"] == "idle")
+        v = free_vehicle(app_world, "diesel")
         v["energy"] = v["tank"] * 0.15
     s = client.get("/api/state").json()
     assert next(x for x in s["vehicles"] if x["id"] == v["id"])["energy_stop"]

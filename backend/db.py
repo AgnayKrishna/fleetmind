@@ -125,6 +125,25 @@ class Memory(Base):
     created_at: Mapped[str] = mapped_column(String(32))
 
 
+class AutonomyEvent(Base):
+    """One AI decision for the autonomy metrics: kind (World.ACTION_KINDS) and outcome auto | approval | undone.
+    week is the ISO week (real calendar, UTC) it happened in, e.g. 2026-W49."""
+    __tablename__ = "autonomy_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    run: Mapped[str] = mapped_column(String(32))
+    week: Mapped[str] = mapped_column(String(10), index=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    outcome: Mapped[str] = mapped_column(String(16))
+    ref: Mapped[str | None] = mapped_column(String(16), nullable=True)      # action X.. or approval A.. id
+    sim_time: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
+def iso_week(dt):
+    y, w, _ = dt.isocalendar()
+    return f"{y}-W{w:02d}"
+
+
 class TruckAssignment(Base):
     """Which vehicles a dispatcher (employee) looks after."""
     __tablename__ = "truck_assignments"
@@ -153,6 +172,7 @@ class Store:
         self.slock = threading.Lock()    # one sync at a time (background thread + API)
         self._seen_orders, self._seen_appr, self._final = {}, {}, set()
         self._last_log = 0
+        self._last_aut = 0
         self._thread = None
         with Session(self.engine) as s, s.begin():
             # approvals left pending by the previous run can't be applied any more
@@ -306,7 +326,8 @@ class Store:
                 if self._seen_appr.get(aid) != fp:
                     apprs.append((aid, clean, fp))
             logs = [dict(e) for e in world.log if e["id"] > self._last_log]
-        if not (orders or apprs or logs):
+            auton = [dict(e) for e in getattr(world, "autonomy_events", ()) if e["id"] > self._last_aut]
+        if not (orders or apprs or logs or auton):
             return 0
         now = _now()
         with self.wlock, Session(self.engine) as s, s.begin():
@@ -333,6 +354,12 @@ class Store:
                 if e["kind"] in DECISION_KINDS:
                     s.add(Decision(run=self.run, log_id=e["id"], sim_time=e["t"], agent=e["agent"], kind=e["kind"],
                                    text=e["text"], model=e.get("model"), created_at=now))
+            week = iso_week(datetime.now(timezone.utc))
+            for e in auton:
+                s.add(AutonomyEvent(run=self.run, week=week, kind=e["kind"], outcome=e["outcome"], ref=e.get("ref"),
+                                    sim_time=e.get("sim", ""), created_at=now))
+        if auton:
+            self._last_aut = auton[-1]["id"]
         for jid, j, fp in orders:
             self._seen_orders[jid] = fp
             if j["status"] == "delivered":
@@ -368,6 +395,18 @@ class Store:
                     time.sleep(10)
         self._thread = threading.Thread(target=loop, daemon=True)
         self._thread.start()
+
+    # ---------- autonomy metrics ----------
+    def autonomy_counts(self, weeks):
+        """{week: {kind: {"auto", "approval", "undone"}}} for the given ISO weeks."""
+        out = {w: {} for w in weeks}
+        with Session(self.engine) as s:
+            q = (select(AutonomyEvent.week, AutonomyEvent.kind, AutonomyEvent.outcome, func.count())
+                 .where(AutonomyEvent.week.in_(list(weeks)))
+                 .group_by(AutonomyEvent.week, AutonomyEvent.kind, AutonomyEvent.outcome))
+            for week, kind, outcome, n in s.execute(q):
+                out[week].setdefault(kind, {"auto": 0, "approval": 0, "undone": 0})[outcome] = n
+        return out
 
     # ---------- history for the API ----------
     def history(self, what, limit=100, status=None):

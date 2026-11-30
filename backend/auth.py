@@ -71,6 +71,7 @@ PERMISSIONS = [
     ("POST", r"/api/approvals/[^/]+", DISPATCH),          # employee: up to the approval limit
     ("POST", r"/api/actions/[^/]+/undo", DISPATCH),       # employee: own trucks only; Ask me first: admin only
     ("GET", r"/api/memory", STAFF),                       # reasons for undos, and which kinds need approval
+    ("GET", r"/api/autonomy", STAFF),                     # autonomy and Undo rates per week (no money in it)
     ("GET", r"/api/whatif", STAFF),                       # runs on a copy, changes nothing (costs stripped for super)
     ("POST", r"/api/demo/sample", ADMIN),                 # demo tour: adds orders tagged "sample"
     ("POST", r"/api/demo/sample/remove", ADMIN),          # end of the tour: takes them out again

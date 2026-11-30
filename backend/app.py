@@ -4,6 +4,7 @@ import mimetypes
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,7 +17,7 @@ from pydantic import BaseModel
 
 from . import auth, llm, parse_order, quotes, services, setup_import, whatif
 from .agents import AGENTS, AgentTeam
-from .db import Store
+from .db import Store, iso_week
 from .gtm import GtmAgent
 from .data import LOCATIONS
 from .sim import World, clock_str
@@ -531,6 +532,51 @@ def setup_save(f: SetupFileIn, request: Request):
     world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
                   f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
     return {"ok": True, "kind": f.kind, "saved": len(rows), **changed}
+
+
+# ---------- autonomy metrics (AI activity) ----------
+def _rates(c):
+    auto, appr, undone = c.get("auto", 0), c.get("approval", 0), c.get("undone", 0)
+    decided = auto + appr
+    return {"auto": auto, "approval": appr, "undone": undone, "decisions": decided,
+            "autonomy_pct": round(100 * auto / decided, 1) if decided else None,
+            "undo_pct": round(100 * undone / auto, 1) if auto else None}
+
+
+def autonomy_weeks(n, today=None):
+    """The last n ISO weeks, newest first, with each one's Monday-Sunday label."""
+    from datetime import timedelta
+    today = today or datetime.now(timezone.utc).date()
+    monday = today - timedelta(days=today.weekday())
+    out = []
+    for i in range(n):
+        start = monday - timedelta(weeks=i)
+        end = start + timedelta(days=6)
+        out.append({"week": iso_week(start), "from": start.isoformat(), "to": end.isoformat(),
+                    "label": f"{start.day} {start:%b} – {end.day} {end:%b}"})
+    return out
+
+
+@app.get("/api/autonomy")
+def autonomy(weeks: int = 6):
+    """Per week and per action kind: AI decisions made on its own, sent for approval, and undone.
+    Autonomy rate = on its own / (on its own + needed approval). Undo rate = undone / on its own."""
+    store.sync(world)
+    ws = autonomy_weeks(max(1, min(int(weeks), 26)))
+    counts = store.autonomy_counts([w["week"] for w in ws])
+    out = []
+    for w in ws:
+        per = counts.get(w["week"], {})
+        kinds = {k: _rates(per.get(k, {})) for k in world.ACTION_KINDS}
+        total = {o: sum(c[o] for c in kinds.values()) for o in ("auto", "approval", "undone")}
+        out.append(w | {"kinds": kinds, "total": _rates(total)})
+    return {"ok": True, "weeks": out, "kinds": world.ACTION_KINDS,
+            "how": {"autonomy_rate": "decisions the AI team made on its own ÷ all its decisions (on its own + sent "
+                                     "to a person for approval)",
+                    "undo_rate": "decisions made on its own that a person undid ÷ decisions made on its own",
+                    "week": "calendar week (Monday to Sunday, UTC) in which the decision was made",
+                    "counted": "assigning orders, reroutes, service trips and customer notices; decisions in "
+                               "what-if copies are not counted"}}
 
 
 @app.get("/api/memory")

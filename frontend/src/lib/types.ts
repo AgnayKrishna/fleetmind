@@ -173,6 +173,8 @@ export interface AiAction {
   t: string
   vehicles: string[]
   job: string | null
+  decided?: 'auto' | 'approved'       // made on its own, or applied after a person approved it
+  approval?: string | null
   state: 'done' | 'undone'
   reversible: boolean
   can_undo: boolean

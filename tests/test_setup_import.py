@@ -41,6 +41,9 @@ def clean():
     data.DEPOTS[:] = depots
     with world.lock:
         for vid in set(world.vehicles) - vehicles:
+            for j in world.jobs.values():          # the live dispatcher may have given it an order meanwhile
+                if j.get("vehicle") == vid and j["status"] != "delivered":
+                    j["status"], j["vehicle"] = "pending", None
             del world.vehicles[vid]
         for vid, name in drivers.items():
             world.vehicles[vid]["driver"] = name

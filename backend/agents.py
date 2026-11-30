@@ -77,7 +77,7 @@ class AgentTeam:
         w.add_log("Fleet manager", f"{'Approved' if approved else 'Rejected'} by {who}: {a['title']} -> {label}",
                   "approval")
         if option_id:
-            a["apply"](option_id)
+            w.apply_approved(appr_id, a["apply"], option_id)     # actions it records count as approved
         return {"ok": True, "decided_by": who}
 
     # ================= pipeline =================
@@ -164,7 +164,9 @@ class AgentTeam:
                 w.approvals[aid] = {"id": aid, "event": event, "title": title, "summary": summary,
                                     "options": options, "recommended": choice, "state": "pending",
                                     "created": clock_str(w.sim), "notes": notes, "apply": apply,
-                                    "fallback": fallback, "cost_eur": cost, "ask_first": kind if asked else None}
+                                    "fallback": fallback, "cost_eur": cost, "ask_first": kind if asked else None,
+                                    "kind": kind}
+            w.count_autonomy(kind, "approval", aid)
             w.add_log("Orchestrator", f"{'Ask me first' if asked else 'High risk'}, needs manager approval ({aid}): {summary}", "approval",
                       model=model_label("orchestrator") if llm.enabled() else "rules engine")
 

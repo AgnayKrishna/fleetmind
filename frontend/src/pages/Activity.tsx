@@ -11,6 +11,7 @@ import { personOf, TEAM, hhmm } from '@/lib/fleet'
 import type { AiAction, FleetState, LogEntry, MemoryItem } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, Panel } from '@/components/fm'
+import { AutonomyPanel } from '@/components/Autonomy'
 
 /** One-tap reasons per kind of action; "Other" is typed. */
 const QUICK_REASONS: Record<string, string[]> = {
@@ -114,6 +115,7 @@ export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
               })}
             </div>
           )}
+          <AutonomyPanel />
         </div>
         <ol className="scroll-thin min-h-0 flex-1 overflow-y-auto">
           {actions.length === 0 && (
@@ -164,6 +166,7 @@ export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
             </div>
             <div className="flex flex-wrap gap-1.5">
               {sel.state === 'undone' ? <Badge>Undone</Badge> : <Badge tone="good">Applied</Badge>}
+              {sel.decided === 'approved' ? <Badge tone="amber">Approved by a person</Badge> : <Badge tone="neutral">Decided on its own</Badge>}
               {sel.reversible ? <Badge tone="neutral">Can be undone</Badge> : <Badge tone="neutral">Can’t be undone</Badge>}
               {sel.job && <Badge tone="neutral">Order {sel.job}</Badge>}
             </div>

@@ -58,7 +58,11 @@ class World:
         self.messages = deque(maxlen=300)   # dispatcher -> driver messages
         self.ask_first_kinds = set()        # company setting ask_first, kept in sync by the app
         self.memory = []                    # company memory (reasons people gave for undoing), newest last
-        self.seq = {"job": max(100, job_seq), "log": 0, "appr": appr_seq, "zone": 0, "act": 0, "msg": 0}
+        # Autonomy metrics: per action kind, AI decisions made on its own ("auto"), sent for approval
+        # ("approval") and automatic ones a person undid ("undone"). The database keeps them by week.
+        self.autonomy_events = deque(maxlen=5000)
+        self._ctx = threading.local()       # .approval = the approval being applied in this thread
+        self.seq = {"job": max(100, job_seq), "log": 0, "appr": appr_seq, "zone": 0, "act": 0, "msg": 0, "aut": 0}
         self.next_job_at = self.sim + 20
         self.next_history = self.sim
         self.projection = False      # True on a what-if copy (backend/whatif.py): no new random orders
@@ -350,16 +354,47 @@ class World:
 
     def record_action(self, agent, text, vehicles, undo=None, job=None, kind=None):
         """undo: function(world) -> text saying what happens instead, or None if it is too late.
-        No undo = can't be reversed (e.g. a customer message already sent). kind: one of ACTION_KINDS."""
+        No undo = can't be reversed (e.g. a customer message already sent). kind: one of ACTION_KINDS.
+        "decided" is "approved" when this runs while a person's approval is being applied, else "auto"."""
+        approval = self.applying_approval()
         with self.lock:
             self.seq["act"] += 1
             aid = f"X{self.seq['act']}"
             self.actions[aid] = {"id": aid, "agent": agent, "text": text, "t": clock_str(self.sim),
                                  "vehicles": list(vehicles), "job": job, "state": "done", "kind": kind,
-                                 "reversible": undo is not None, "undo": undo}
+                                 "reversible": undo is not None, "undo": undo,
+                                 "decided": "approved" if approval else "auto", "approval": approval}
             if len(self.actions) > 300:
                 self.actions.pop(next(iter(self.actions)))
+            if not approval:
+                self.count_autonomy(kind, "auto", aid)
             return aid
+
+    # ---------------- autonomy metrics ----------------
+    AUTONOMY_OUTCOMES = ("auto", "approval", "undone")
+
+    def count_autonomy(self, kind, outcome, ref):
+        """One AI decision of an ACTION_KINDS kind: made on its own, sent for approval, or (automatic) undone."""
+        if kind not in self.ACTION_KINDS or outcome not in self.AUTONOMY_OUTCOMES:
+            return
+        with self.lock:
+            self.seq["aut"] = self.seq.get("aut", 0) + 1
+            self.autonomy_events.append({"id": self.seq["aut"], "kind": kind, "outcome": outcome, "ref": ref,
+                                         "sim": clock_str(self.sim)})
+
+    def applying_approval(self):
+        ctx = getattr(self, "_ctx", None)
+        return getattr(ctx, "approval", None) if ctx is not None else None
+
+    def apply_approved(self, approval_id, fn, *args):
+        """Run an approval's apply in this thread, so the actions it records count as approved, not automatic."""
+        if getattr(self, "_ctx", None) is None:
+            self._ctx = threading.local()
+        self._ctx.approval = approval_id
+        try:
+            return fn(*args)
+        finally:
+            self._ctx.approval = None
 
     def ask_first(self, kind):
         """True when the company wants this kind of AI action as an approval, not done automatically."""
@@ -373,7 +408,8 @@ class World:
             self.approvals[aid] = {"id": aid, "event": f"ask_first_{kind}", "title": title, "summary": summary,
                                    "options": options, "recommended": recommended, "state": "pending",
                                    "created": clock_str(self.sim), "notes": {}, "apply": apply,
-                                   "fallback": fallback, "cost_eur": cost, "ask_first": kind}
+                                   "fallback": fallback, "cost_eur": cost, "ask_first": kind, "kind": kind}
+        self.count_autonomy(kind, "approval", aid)
         self.add_log(agent, f"Ask me first is on for {self.ACTION_KINDS[kind].lower()}: waiting for approval "
                      f"({aid}). {summary}", "approval")
         return aid
@@ -390,6 +426,8 @@ class World:
                 return {"ok": False, "error": "too late to undo: the vehicle has moved on"}
             a["state"], a["undone_by"], a["instead"], a["undone_at"] = "undone", by, instead, clock_str(self.sim)
             a["undo_reason"] = reason
+            if a.get("decided", "auto") == "auto":     # Undo rate: automatic decisions people took back
+                self.count_autonomy(a.get("kind"), "undone", aid)
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} undid {aid} ({a['agent']}: {a['text']}). {instead}"
                      + (f" Reason: {reason}" if reason else ""), "approval")
         return {"ok": True, "id": aid, "instead": instead, "kind": a.get("kind"), "text": a["text"], "agent": a["agent"]}

@@ -16,6 +16,7 @@ services.get_routes = lambda a, b, alternatives=False, **kw: [services._straight
 
 from backend.app import app, store, world as app_world  # noqa: E402
 from backend.sim import World  # noqa: E402
+from tests.helpers import free_vehicle  # noqa: E402
 
 PW = {u["username"]: u["password"] for u in auth.DEMO_USERS}
 
@@ -225,6 +226,8 @@ def test_undo_really_reverts_an_automatic_assignment():
         held = [j for j in app_world.jobs.values() if j["id"] != jid and j["status"] == "pending" and not j.get("hold")]
         for j in held:                               # only our order gets dispatched
             j["hold"] = True
+        if not app_world.dispatch_candidates(app_world.jobs[jid], limit=1):
+            free_vehicle(app_world)                  # the shared world's trucks may all be busy by now
         app_world._routine_dispatch()
         for j in held:
             j["hold"] = False
