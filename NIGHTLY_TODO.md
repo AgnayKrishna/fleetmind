@@ -7,14 +7,17 @@ The owner and Claude plan this list each evening.
 
 Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and move on. Write a "What to test in the browser" checklist for each task in NIGHTLY_REPORT.md.
 
-- [x] **Guest view hides money.** The guest view no longer shows prices, costs, quotes, margins or "loses money" warnings. Only the company admin sees money. Add permission tests.
-- [x] **End the tour cleans up.** "End the tour" removes the tour's sample orders.
-- [x] **Security before any merge into main.** Demo passwords come from environment variables with the current values only as local defaults. Don't show passwords on the login page when a PUBLIC_DEMO setting is on. Add a login rate limit. Add a script that scans the repo and git history for secrets and reports without printing them. Add tests.
-- [x] **Company setup from a file.** The company admin imports their own vehicles, drivers and depots from a CSV or Excel file, with a preview and error list before anything is saved. Add tests.
-- [x] **Multi-day trips.** Orders longer than one driving day (about 450 km and up) are planned over two days with an 11 h night rest, following the driving-time rules. Show it on the orders board and in what-if. Add tests.
-- [x] **Autonomy metrics.** Per action kind (assign, reroute, service trip, customer notice), count how many decisions the AI made on its own, how many needed approval, and how many were undone. Show the autonomy rate and the Undo rate in AI activity, per week. Add tests.
-- [x] **Savings report.** A weekly report for the company admin: fuel saved, late deliveries avoided, decisions handled automatically, and planning time saved, each with how it was worked out. Tag anything from the simulation as "Sample data". Export as CSV and a printable page.
-- [x] **Telegram bot skeleton.** Driver commands (today's job, arrived, delivered) and a daily summary for the admin, tested with fake messages. No real token, off by default.
+- [ ] **Savings report bug.** As admin it shows "Couldn't load the savings report: not allowed". Fix the permission, add a test, and add a list of past weeks' reports with a CSV download for each.
+- [ ] **Trucks follow the roads.** Use OSRM's free road geometry (no key) for the simulated trucks' movement, cached, with straight lines only as a fallback if OSRM fails. Add a test with a stored route.
+- [ ] **Breakdowns in Needs you.** A simulated breakdown, or a what-if with late deliveries, shows as a problem card with the affected deliveries and a suggested fix.
+- [ ] **Replace the sample fleet.** An option in Import from file to replace the 30 sample vehicles. Add PUBLIC_DEMO=1 and the FLEETMIND_PW_* variables to render.yaml, marked "set in the dashboard".
+- [ ] **Company settings page (admin only).** Company name, address, registration and VAT number, pricing rates, Ask-me-first toggles, Telegram on/off and daily summary time, and the list of users and roles. Add permission tests.
+- [ ] **Invoices (admin only).** From a delivered order, a printable and downloadable invoice with the company details from settings, Latvian VAT at 21%, and numbering per company. Never sent automatically. Add tests.
+- [ ] **Redo in AI activity.** After an Undo, Redo puts the action back if still possible, otherwise explains why not. Add tests.
+- [ ] **Delivery photos.** The driver page uploads the actual photos, stored on the server disk with a size limit and image-type check, and the admin and dispatcher can view them on the order. Note in the report that Render's disk is wiped on redeploy.
+- [ ] **LV / RU / EN everywhere.** A language switch for the whole app, remembered per user, covering every screen. Mark the LV and RU text for a native-speaker check.
+- [ ] **Phone, tablet and accessibility.** Check every admin, employee and driver screen at 390 px and 768 px in the headless browser, fix anything cut off or overlapping, and check dark-mode contrast, keyboard focus and screen-reader labels.
+- [ ] **Final frontend walkthrough.** Go through every screen as admin, employee, guest and driver in the headless browser, fix small problems, and list anything bigger in the report as "frontend not finished".
 
 ## Daytime (DAY mode, 1-2 tasks only)
 

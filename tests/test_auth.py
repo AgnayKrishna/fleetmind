@@ -160,13 +160,13 @@ def test_driver_buttons_follow_the_job():
 
 
 def test_pages_have_login_and_driver_layout():
-    c = client_for()
-    html = c.get("/classic.html").text
-    assert 'id="login"' in html and 'src="auth.js"' in html and "admin-only" in html and "write-only" in html
-    d = c.get("/driver-classic.html").text       # the old driver page, kept as a fallback
-    for needle in ('data-action="arrived"', 'data-action="loaded"', 'data-action="delivered"', 'id="dReport"',
-                   'name="viewport"'):
-        assert needle in d
+    from tests.test_frontend import bundle
+    _, js = bundle()
+    assert "View as guest" in js and "/api/auth/login" in js
+    html, d = bundle("/driver.html")
+    assert 'name="viewport"' in html
+    for needle in ("arrived", "loaded", "delivered", "/api/driver/action", "/api/driver/problem"):
+        assert needle in d, needle
 
 
 def test_driver_api_and_report_a_problem():

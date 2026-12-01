@@ -80,7 +80,6 @@ def test_login_page_handles_missing_passwords():
     from tests.test_frontend import bundle
     _, js = bundle()
     assert "type the password you were given" in js
-    assert 'a.password ? " / "' in (ROOT / "docs" / "auth.js").read_text(encoding="utf-8")
 
 
 # ---------------- login rate limit ----------------

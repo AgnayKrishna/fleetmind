@@ -1,4 +1,4 @@
-"""Checks the /api/state fields the "Needs your attention" bar in docs/app.js reads.
+"""Checks the /api/state fields the "Needs your attention" bar in the React dashboard reads.
 Run: AGENT_MODE=rules python -m pytest tests  (or python tests/test_attention.py)"""
 import os
 import sys
@@ -41,8 +41,9 @@ def test_breakdown_shows_up_as_approval_or_broken_vehicle():
 
 
 def test_dashboard_has_attention_bar():
-    html = client.get("/classic.html").text        # the old dashboard, kept while the React one settles in
-    assert 'id="attn"' in html and 'id="attnList"' in html
+    from tests.test_frontend import bundle
+    _, js = bundle()
+    assert "Needs you" in js and "/energy_stop" in js
 
 
 if __name__ == "__main__":

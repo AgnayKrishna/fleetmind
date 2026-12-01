@@ -64,7 +64,7 @@ Settings (environment variables): `AGENT_MODE` = `auto` / `claude` / `rules`, `O
 - `superadmin` can do everything, including the GTM tab
 - `logistics_admin` runs fleet operations: events, approvals, refuel stops, sim controls, chat and history
 - `employee` gets a read-only dashboard plus chat
-- `driver` (`driver` → LV-T01, `driver2` → LV-V01) gets the phone page `driver.html`: driving time left, the current job with Navigate and the one step that fits (**Arrived / Loaded / Hand over**), delivery proof (photos, receiver, signature, damage note), **Report a problem** (starts the breakdown pipeline), **Start break**, LV / RU / EN, and it works offline. The old page is still at `driver-classic.html`
+- `driver` (`driver` → LV-T01, `driver2` → LV-V01) gets the phone page `driver.html`: driving time left, the current job with Navigate and the one step that fits (**Arrived / Loaded / Hand over**), delivery proof (photos, receiver, signature, damage note), **Report a problem** (starts the breakdown pipeline), **Start break**, LV / RU / EN, and it works offline.
 
 The approval log and database record who approved each decision.
 

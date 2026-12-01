@@ -183,5 +183,6 @@ def test_demo_key_still_locks_writes(monkeypatch):
 
 
 def test_login_page_has_guest_button():
-    html = TestClient(app).get("/classic.html").text
-    assert 'id="guestBtn"' in html and "View as guest" in html
+    from tests.test_frontend import bundle
+    _, js = bundle()
+    assert "View as guest" in js and "/api/auth/guest" in js

@@ -17,9 +17,8 @@ npx shadcn@latest add <names> --cwd frontend --yes
 
 `build` writes into `../docs`: `docs/index.html`, `docs/driver.html` (the driver phone page) and
 `docs/assets/` (committed, because FastAPI and GitHub Pages serve `docs/`). Rebuild and commit `docs/`
-after every frontend change. The build never touches `docs/driver-classic.html` (the old driver page),
-`docs/classic.html` (the old dashboard, both kept as fallbacks), `config.js`,
-`auth.js` or `vendor/`. `tests/test_frontend.py` checks the built files, so build before running tests.
+after every frontend change. The build never touches `docs/config.js`, `docs/leads.json` or the
+other files outside `docs/assets/`. `tests/test_frontend.py` checks the built files, so build before running tests.
 
 ## What is installed
 

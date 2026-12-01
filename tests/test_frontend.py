@@ -62,20 +62,20 @@ def test_map_element_is_not_fighting_maplibre_css():
     assert re.search(r"\.fm-veh\s*\{\s*position:\s*absolute", css)   # markers must not sit in normal flow
 
 
-def test_classic_and_driver_pages_still_served():
-    assert 'id="attn"' in client.get("/classic.html").text
-    assert 'data-action="delivered"' in client.get("/driver-classic.html").text
+def test_old_pages_are_gone():
+    """The classic dashboard and driver pages were removed; only the React pages and config.js are served."""
+    for page in ("/classic.html", "/driver-classic.html", "/driver-app.html", "/app.js", "/auth.js",
+                 "/style.css", "/driver.js", "/driver.css"):
+        assert client.get(page).status_code == 404, page
     assert client.get("/config.js").status_code == 200
-    assert "location.replace('driver.html'" in client.get("/driver-app.html").text   # old link forwards
 
 
 def test_drivers_are_sent_to_the_new_driver_page():
-    """Both dashboards send a signed-in driver to driver.html, which is now the React phone page."""
+    """The dashboard sends a signed-in driver to driver.html, the React phone page."""
     html = client.get("/driver.html").text
     assert '<div id="root">' in html and 'data-action="delivered"' not in html
     _, js = bundle()
     assert "driver.html" in js
-    assert 'location.replace("driver.html"' in client.get("/auth.js").text
 
 
 def test_control_centre_features_in_bundle():
