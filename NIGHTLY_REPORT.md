@@ -508,3 +508,15 @@ Newest at the bottom.
 5. **Render:** shall I add `PUBLIC_DEMO=1` and the `FLEETMIND_PW_*` variables (as "set in the dashboard") to `render.yaml`? I didn't change deploy settings myself.
 
 **Push:** `git push origin nightly` worked (49e2afc..3939d68), and this line was pushed after it. `main` was not touched.
+
+## 2026-12-01, NIGHT mode
+
+**Start checks:** the working tree was clean and I was on `nightly`. `git merge main` said "Already up to date".
+
+**Tasks done:** none. There were no open tasks. Every Tonight task in NIGHTLY_TODO.md is ticked `[x]` (finished on the night of 2026-11-30), and so are both Daytime tasks.
+
+**Skipped:** nothing. I did not run Graphify because I changed no code.
+
+**What to check:** nothing new. The browser checklist and the 5 questions from the 2026-11-30 report are still open.
+
+**Next:** add tasks for tomorrow night to NIGHTLY_TODO.md under "Tonight".
