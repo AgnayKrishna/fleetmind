@@ -12,4 +12,22 @@ os.environ.setdefault("LOGIN_FAILS_PER_WINDOW", "1000")   # tests sign in a lot;
 os.environ.pop("PUBLIC_DEMO", None)
 for _k in [k for k in os.environ if k.startswith("FLEETMIND_PW_")]:
     os.environ.pop(_k)            # tests use the local default demo passwords
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{Path(tempfile.mkdtemp(prefix='fleetmind-test-')) / 'test.db'}")
+# Always a throwaway database and GTM state file, even if the shell sets DATABASE_URL or GTM_STATE.
+# Each test run gets its own temporary folder, so backend/fleetmind.db and backend/gtm_state.json
+# (the saved local state, and a running local server's files) can never affect the tests.
+_TMP = Path(tempfile.mkdtemp(prefix="fleetmind-test-"))
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
+os.environ["GTM_STATE"] = str(_TMP / "gtm_state.json")
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _never_the_real_database():
+    """Fail loudly if the app's store opened anything but the throwaway database."""
+    from backend import db
+    from backend.app import store
+    path = Path(store.engine.url.database).resolve()
+    assert path.parent == _TMP.resolve(), path
+    assert path != Path(db.DEFAULT_URL.removeprefix("sqlite:///")).resolve(), path
+    yield

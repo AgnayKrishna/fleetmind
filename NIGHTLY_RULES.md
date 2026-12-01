@@ -17,6 +17,7 @@ You are working on FleetMind with nobody watching. Follow these rules exactly.
 - One task at a time. After each task: run the tests, then commit on `nightly` with a clear message, then tick the task `[x]` in NIGHTLY_TODO.md.
 - Test with Python (FastAPI TestClient or short scripts). Do not start long-running servers and never run share.bat or run.bat.
 - Use AGENT_MODE=rules for tests so tests never call Claude.
+- If `test_undo_really_reverts_an_automatic_assignment` or `test_service_trips_ask_first` fails, run it once more on its own before treating it as a real failure, and note it in the report.
 - If the same error happens 3 times, stop that task, mark it `[!]` with the reason, and move on.
 - If a task is unclear, skip it, mark it `[?]` and write your question in the report.
 - At the start of a task, read graphify-out/GRAPH_REPORT.md. After finishing, run a code-only graph update. Run Graphify from Bash only, exactly as `/c/Users/Admin/AppData/Roaming/Python/Python312/Scripts/graphify.exe update .`, never through PowerShell. If it fails, note it in the report and carry on.
