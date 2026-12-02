@@ -662,3 +662,5 @@ Newest at the bottom.
    - Should the dashboard's language be saved per user in the database, or kept in the browser like the driver page?
    - Should company data (place names, cargo) stay exactly as typed?
 7. **Earlier questions (2026-11-30):** tonight's work answers Q1 (replace the sample fleet), Q5 (`render.yaml`) and the second half of Q4 (summary time is now a company setting). Q2, Q3 and the first half of Q4 are still open.
+
+**Push:** `git push origin nightly` worked (8dda13c..a8760d4), and this line was pushed after it. `main` was not touched.
