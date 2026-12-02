@@ -5,6 +5,7 @@ import { attention, doing, eur, hhmm, hmin, nextStopText, statusOf, VEHICLE_COLO
 import type { Approval, DriverHours, FleetState, LogEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel, SampleTag, StatusChip } from '@/components/fm'
+import { ProblemDetails } from '@/components/NeedsYou'
 
 /** Driving-time co-pilot for one driver (EU 561/2006): left today, left this week, next stop. */
 function HoursLine({ h }: { h: DriverHours }) {
@@ -36,7 +37,9 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
   const admin = state.me.admin_name
   const about = (text: string) => [...mine].some(id => text.includes(id))
   const approvals = state.approvals.filter(a => about(`${a.title} ${a.summary}`) || a.can_decide)
-  const others = attention(state, true).filter(it => it.action?.kind !== 'approval' && (!it.vehicle || mine.has(it.vehicle)))
+  // breakdown problem cards stay even when their fix is an approval: they list the affected deliveries
+  const others = attention(state, true).filter(it => (it.action?.kind !== 'approval' || it.deliveries)
+    && (!it.vehicle || mine.has(it.vehicle)))
   const msgs = log.filter(e => e.agent === 'Fleet manager' && /messaged the driver of|reported a problem on/.test(e.text) && about(e.text))
     .slice(-30).reverse()
 
@@ -112,6 +115,7 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
               <div className="min-w-0 flex-1">
                 <div className="text-[15px] font-extrabold">{it.title}</div>
                 <p className="mt-0.5 text-[14px] text-[var(--fm-park-text)]">{it.detail}</p>
+                <ProblemDetails it={it} />
                 {it.sample && <div className="mt-1"><SampleTag /></div>}
               </div>
               {it.action && <Btn tone="outline" className="self-center bg-[var(--fm-solid)]" onClick={() => onAttention(it)}>{it.action.label}</Btn>}

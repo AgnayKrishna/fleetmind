@@ -1,5 +1,5 @@
 // Shared rules: the six vehicle statuses from DESIGN.md, agent names, roles, money formatting.
-import type { DriverHours, FleetState, Role, Vehicle } from './types'
+import type { AffectedDelivery, DriverHours, FleetState, Role, Vehicle } from './types'
 
 export type StatusKey = 'route' | 'loading' | 'parked' | 'risk' | 'act' | 'nosignal'
 
@@ -76,9 +76,22 @@ export interface AttentionItem {
   tone: 'act' | 'watch' | 'amber'
   title: string
   detail: string
-  action?: { label: string; kind: 'approval' | 'energy' | 'vehicle' | 'job'; id: string }
+  action?: { label: string; kind: 'approval' | 'energy' | 'vehicle' | 'job' | 'assign' | 'dismiss'; id: string; vehicle?: string }
   sample?: boolean
   vehicle?: string
+  /** problem cards (breakdown, what-if): the deliveries it hits and a suggested fix */
+  deliveries?: AffectedDelivery[]
+  fix?: string
+  whatIf?: boolean
+}
+
+/** One line per affected delivery on a problem card. */
+export function deliveryLine(d: AffectedDelivery) {
+  const place = (n: string) => n.replace(/\s*\(.*\)$/, '')
+  const state = d.late_min ? `${d.late_min} min late`
+    : d.late_if_wait ? `late if it waits (${d.late_min_if_wait} min)`
+    : d.cargo_on_board ? 'load on board' : d.waiting_for_vehicle ? 'needs a vehicle' : 'on time'
+  return `${d.id} ${place(d.pickup)} → ${place(d.dropoff)}, due ${d.deadline}: ${state}`
 }
 
 const HOURS_TITLE: Record<string, string> = {
@@ -102,12 +115,28 @@ export function nextStopText(h: DriverHours) {
 /** "Needs you": only things a human should look at, each with one clear action. */
 export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
   const out: AttentionItem[] = []
+  // breakdowns: one problem card with the affected deliveries and a suggested fix (its approval folds into it)
+  const problems = s.problems ?? []
+  const folded = new Set(problems.filter(p => p.fix?.action === 'approval').map(p => p.fix!.id))
+  for (const p of problems) {
+    const f = p.fix
+    const appr = f?.action === 'approval' ? s.approvals.find(a => a.id === f.id) : undefined
+    const action: AttentionItem['action'] =
+      f?.action === 'approval' && f.id ? { label: appr?.can_decide ? 'Review' : 'View', kind: 'approval', id: f.id }
+      : f?.action === 'assign' && f.id && canWrite ? { label: f.label ?? 'Send', kind: 'assign', id: f.id, vehicle: f.vehicle }
+      : { label: 'Show', kind: 'vehicle', id: p.vehicle }
+    out.push({ key: p.key, tone: 'act', title: p.title,
+      detail: `${p.fault ?? 'Fault'}. Repair ready about ${p.ready_at}.`,
+      deliveries: p.deliveries, fix: f?.text, action, vehicle: p.vehicle })
+  }
   for (const a of s.approvals)
-    out.push({ key: 'a' + a.id, tone: 'act', title: a.title, detail: a.summary,
-      action: { label: a.can_decide ? 'Review' : 'View', kind: 'approval', id: a.id } })
+    if (!folded.has(a.id))
+      out.push({ key: 'a' + a.id, tone: 'act', title: a.title, detail: a.summary,
+        action: { label: a.can_decide ? 'Review' : 'View', kind: 'approval', id: a.id } })
   const inApproval = (id: string) => s.approvals.some(a => `${a.title} ${a.summary}`.includes(id))
+  const hasProblem = (id: string) => problems.some(p => p.vehicle === id)
   for (const v of s.vehicles) {
-    if (v.status === 'broken' && !inApproval(v.id))
+    if (v.status === 'broken' && !inApproval(v.id) && !hasProblem(v.id))
       out.push({ key: 'b' + v.id, tone: 'act', title: `${v.id} broke down`, detail: v.fault ?? 'Waiting for repair.',
         action: { label: 'Show', kind: 'vehicle', id: v.id }, vehicle: v.id })
     const t = v.trip

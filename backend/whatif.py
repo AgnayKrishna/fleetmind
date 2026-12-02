@@ -128,6 +128,50 @@ def _break_down(w, vid, repair_min, repair_eur):
     return None, None
 
 
+def suggest_fix(world, kind, scenario, late_rows, late_after, repair_min, start, horizon, tracked, scen_jobs):
+    """A suggested fix for a what-if that makes deliveries late. For a breakdown with the load on board, a
+    replacement vehicle takes the load over at the breakdown site; that is run on a third copy, so the answer
+    says how many deliveries would still be late with the fix."""
+    if kind == "breakdown":
+        jid = scenario.get("job")
+        if jid and scen_jobs.get(jid, {}).get("late") is False and not late_rows:
+            return {"text": f"Nothing to do: {jid} is still delivered on time.", "verified": True,
+                    "late_after_fix": late_after}
+        fix_w = clone(world)
+        _break_down(fix_w, scenario["vehicle"], repair_min, DEFAULT_REPAIR_EUR)
+        vid = scenario["vehicle"]
+        job = fix_w.jobs.get(jid) if jid else None
+        if job and job["status"] in ("loading", "in_transit"):      # load on board: hand it over at the site
+            v = fix_w.vehicles[vid]
+            job["transfer_from"] = {"key": "BREAKDOWN", "name": f"breakdown site of {vid}", "lat": v["lat"], "lon": v["lon"]}
+            job["status"], job["vehicle"] = "pending", None
+            job.setdefault("exclude", []).append(vid)
+            v["job_id"] = None
+            cands = fix_w.dispatch_candidates(job, origin=job["transfer_from"], limit=5)
+            best = next((c for c in cands if c["on_time"]), cands[0] if cands else None)
+            if best:
+                fix_w.assign(best["vehicle"], jid)
+                advance(fix_w, tracked, start, horizon)
+                res = results(fix_w, tracked, _cost(fix_w))
+                after = sum(o["late"] for o in res["jobs"].values())
+                return {"text": f"Send {best['vehicle']} to take over {jid}'s load at the breakdown site "
+                                f"({best['deadhead_km']} km away).", "vehicle": best["vehicle"], "job": jid,
+                        "verified": True, "late_after_fix": after,
+                        "result": f"With this fix: {after} late instead of {late_after}."}
+            return {"text": f"No free vehicle could take over {jid}'s load. Tell the customer about the delay early.",
+                    "verified": False}
+        if late_rows:
+            r = late_rows[0]
+            return {"text": f"{r['id']} is late even with another vehicle. Tell the customer about the delay early, "
+                            f"or free a vehicle by moving a less urgent order.", "verified": False}
+        return None
+    if late_rows:
+        n = len(late_rows)
+        return {"text": f"Taking this order now makes {n} other deliver{'y' if n == 1 else 'ies'} later. Offer the "
+                        "customer a later pickup or deadline, or take it on a less busy day.", "verified": False}
+    return None
+
+
 def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=None, dropoff=None, weight=None,
             urgent=False, horizon=HORIZON_MIN):
     """kind 'breakdown' (vehicle, repair_min) or 'order' (pickup, dropoff, weight, urgent).
@@ -199,11 +243,17 @@ def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=Non
            "cost_delta": delta | {"total_eur": round(sum(delta.values()), 2)},
            "note": "Simulated on a copy of the fleet with straight-line routes and no new orders; nothing real was "
                    "changed. Compare the two runs rather than reading the times as exact."}
+    if newly_late or later or (kind == "breakdown" and scenario.get("job")):
+        out["fix"] = suggest_fix(world, kind, scenario, newly_late + later, out["late_after"], repair_min, start,
+                                 horizon, tracked, scen["jobs"])
     if kind == "order":
         n = scen["jobs"].get(scenario["order"])
         two_day = scenario["multi_day"]
         when = (lambda m: clock_str(m)) if two_day else (lambda m: clock_str(m)[-5:])
         out["new_order"] = None if not n else n | {"at": when(n["at"]) if n["at"] is not None else None}
+        if n and n["late"] and "fix" not in out:
+            out["fix"] = {"text": f"The new order would be {n['late_min']} min late. Agree a later deadline with the "
+                                  "customer before accepting it.", "verified": False}
         if n and two_day:
             j = scen_w.jobs[scenario["order"]]
             out["new_order"] |= {"multi_day": True, "plan": j.get("plan"), "deadline": clock_str(j["window_end"]),

@@ -3,8 +3,8 @@
 import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { eur } from '@/lib/fleet'
-import type { FleetState, TripPlan } from '@/lib/types'
+import { eur, type AttentionItem } from '@/lib/fleet'
+import type { FleetState, ProblemFix, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn } from './fm'
 
@@ -28,12 +28,28 @@ interface WhatIfResult {
   new_order?: (JobRow & { multi_day?: boolean; plan?: TripPlan | null; night_rest_at?: string | null }) | null
   revenue_eur?: number
   profit_eur?: number
+  fix?: ProblemFix & { late_after_fix?: number }
   note: string
+}
+
+/** The "Needs you" card for a what-if that makes deliveries late (null when nothing gets late). */
+function problemCard(res: WhatIfResult): AttentionItem | null {
+  const rows = [...res.newly_late, ...res.later]
+  if (!rows.length && !res.new_order?.late) return null
+  const deliveries = [...(res.new_order?.late ? [res.new_order] : []), ...rows]
+    .map(r => ({ id: r.id, pickup: r.pickup, dropoff: r.dropoff, deadline: r.deadline, late_min: r.late_min }))
+  return { key: 'whatif', tone: 'watch', whatIf: true, title: `What-if: ${deliveries.length} late`,
+    detail: `${res.scenario.text}.`, deliveries,
+    fix: res.fix ? `${res.fix.text}${res.fix.result ? ` ${res.fix.result}` : ''}` : undefined,
+    action: { label: 'Dismiss', kind: 'dismiss', id: 'whatif' } }
 }
 
 const place = (n: string) => n.replace(/\s*\(.*\)$/, '')
 
-export function WhatIfDialog({ start, state, onClose }: { start: WhatIfStart; state: FleetState; onClose: () => void }) {
+export function WhatIfDialog({ start, state, onClose, onProblem }: {
+  start: WhatIfStart; state: FleetState; onClose: () => void
+  onProblem?: (card: AttentionItem | null) => void     // shown in "Needs you" until dismissed or the next what-if
+}) {
   const [kind, setKind] = useState<'breakdown' | 'order'>(start.kind)
   const [vehicle, setVehicle] = useState(start.kind === 'breakdown' ? start.vehicle ?? '' : '')
   const [repair, setRepair] = useState('150')
@@ -61,7 +77,9 @@ export function WhatIfDialog({ start, state, onClose }: { start: WhatIfStart; st
       const p = new URLSearchParams(kind === 'breakdown'
         ? { kind, vehicle, repair_min: String(Math.round(Number(repair))) }
         : { kind, pickup: o.pickup, dropoff: o.dropoff, weight: String(Math.round(w)), urgent: String(o.urgent) })
-      setRes(await api<WhatIfResult>(`/api/whatif?${p}`))
+      const r = await api<WhatIfResult>(`/api/whatif?${p}`)
+      setRes(r)
+      onProblem?.(problemCard(r))
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setRes(null) }
     finally { setBusy(false) }
   }
@@ -163,6 +181,12 @@ export function WhatIfDialog({ start, state, onClose }: { start: WhatIfStart; st
                 ))}
               </ul>
             ) : <p className="rounded-[12px] bg-good-tint p-3 text-[14px] font-bold text-good-text">No other delivery gets late. The rest of the plan absorbs it.</p>}
+            {res.fix && (
+              <p className="rounded-[12px] bg-load-tint p-3 text-[14px] text-load-text">
+                <b>Suggested fix:</b> {res.fix.text}{res.fix.result ? ` ${res.fix.result}` : ''}
+                {problemCard(res) && <span className="mt-1 block text-[13px]">Also shown in Needs you until you dismiss it.</span>}
+              </p>
+            )}
             <p className="text-[12px] text-muted-ink">{res.note} Looked {res.horizon_h} h ahead.</p>
           </section>
         )}

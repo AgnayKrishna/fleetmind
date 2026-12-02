@@ -219,6 +219,22 @@ export interface AgentStatus {
   usage?: { input_tokens: number; output_tokens: number; cost_usd: number }
 }
 
+/** A delivery hit by a problem (a breakdown, or a what-if that makes it late). */
+export interface AffectedDelivery {
+  id: string; pickup: string; dropoff: string; deadline: string
+  cargo_on_board?: boolean; waiting_for_vehicle?: boolean; late_if_wait?: boolean; late_min_if_wait?: number
+  late_min?: number
+}
+export interface ProblemFix {
+  text: string; action?: 'approval' | 'assign' | null; id?: string; vehicle?: string; label?: string
+  verified?: boolean; result?: string
+}
+/** "Needs you" problem card from /api/state: one per broken-down vehicle. */
+export interface Problem {
+  key: string; kind: 'breakdown'; vehicle: string; title: string; fault: string | null; ready_at: string
+  deliveries: AffectedDelivery[]; fix: ProblemFix | null
+}
+
 export interface FleetState {
   clock: string
   sim: number
@@ -232,6 +248,7 @@ export interface FleetState {
   storm: { label: string; until: number } | null
   zones: { id: string; lat: number; lon: number; radius_km: number; label: string }[]
   approvals: Approval[]
+  problems?: Problem[]
   log: LogEntry[]
   history: { t: string; cost?: number; delivered: number; late: number }[]
   prices: Record<string, number | string>

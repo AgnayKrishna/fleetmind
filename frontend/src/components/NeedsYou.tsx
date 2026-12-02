@@ -1,22 +1,41 @@
 import { useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { attention, type AttentionItem } from '@/lib/fleet'
+import { attention, deliveryLine, type AttentionItem } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Panel, SampleTag } from './fm'
 
 const DOT = { act: 'var(--fm-act)', watch: 'var(--fm-watch)', amber: 'var(--fm-amber)' }
 
+/** A problem card's affected deliveries (first 3, then "and N more") and the suggested fix. */
+export function ProblemDetails({ it, compact }: { it: AttentionItem; compact?: boolean }) {
+  if (!it.deliveries && !it.fix) return null
+  const ds = it.deliveries ?? []
+  return (
+    <div className={cn('mt-1.5 flex flex-col gap-1', compact ? 'text-[12px]' : 'text-[13px]')}>
+      {it.whatIf && <span className="w-fit rounded-full bg-chip px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-muted-ink">What-if, not real</span>}
+      {ds.length > 0 ? (
+        <ul aria-label="Affected deliveries" className="flex flex-col gap-0.5">
+          {ds.slice(0, 3).map(d => <li key={d.id} className="leading-[1.4]">{deliveryLine(d)}</li>)}
+          {ds.length > 3 && <li className="text-muted-ink">and {ds.length - 3} more</li>}
+        </ul>
+      ) : <p className="text-muted-ink">No delivery affected.</p>}
+      {it.fix && <p className="leading-[1.4]"><b>Suggested fix:</b> {it.fix}</p>}
+    </div>
+  )
+}
+
 /** Left panel: only the things a human should decide or look at, one clear button each. */
-export function NeedsYou({ state, canWrite, compact, onAction, className, style }: {
+export function NeedsYou({ state, canWrite, compact, onAction, extra, className, style }: {
   state: FleetState
   canWrite: boolean
   compact: boolean          // lite mode: top 2 and "Show N more"
   onAction: (item: AttentionItem) => void | Promise<void>
+  extra?: AttentionItem[]   // cards that don't come from the live state (a what-if with late deliveries)
   className?: string
   style?: CSSProperties
 }) {
-  const items = attention(state, canWrite)
+  const items = [...attention(state, canWrite), ...(extra ?? [])]
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const reduce = useReducedMotion()
@@ -58,6 +77,7 @@ export function NeedsYou({ state, canWrite, compact, onAction, className, style 
                 <div className={cn('font-bold leading-snug', compact ? 'text-[14px]' : 'text-[15px]',
                   compact && it.tone === 'act' && 'font-extrabold text-act-text')}>{it.title}</div>
                 <div className={cn('mt-0.5 line-clamp-2 leading-[1.45] text-muted-ink', compact ? 'text-[12px]' : 'text-[13px]')}>{it.detail}</div>
+                <ProblemDetails it={it} compact={compact} />
                 {it.sample && <div className="mt-1"><SampleTag /></div>}
               </div>
               {it.action && (

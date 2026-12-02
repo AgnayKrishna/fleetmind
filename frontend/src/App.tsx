@@ -70,6 +70,7 @@ export default function App() {
   const [approvalId, setApprovalId] = useState<string | null>(null)
   const [msgFor, setMsgFor] = useState<string | null>(null)
   const [whatIf, setWhatIf] = useState<WhatIfStart | null>(null)
+  const [whatIfCard, setWhatIfCard] = useState<AttentionItem | null>(null)   // a what-if with late deliveries
   const [tourOn, setTourOn] = useState(false)
   const [pasteText, setPasteText] = useState<string | null>(null)
   const tourAsked = useRef(new URLSearchParams(location.search).get('tour') === '1')
@@ -193,6 +194,9 @@ export default function App() {
     if (a.kind === 'approval') setApprovalId(a.id)
     else if (a.kind === 'vehicle') selectVehicle(a.id)
     else if (a.kind === 'energy') await write(`/api/vehicles/${encodeURIComponent(a.id)}/energy_stop`, {}, `Stop added for ${a.id}`)
+    else if (a.kind === 'assign') await write(`/api/orders/${encodeURIComponent(a.id)}/assign`, { vehicle_id: a.vehicle ?? null },
+      `${a.id} assigned to ${a.vehicle ?? 'the best vehicle'}`)
+    else if (a.kind === 'dismiss') setWhatIfCard(null)
     else if (a.kind === 'job') {
       const j = s?.jobs.find(x => x.id === a.id)
       if (j) setFocus({ lon: j.pickup.lon, lat: j.pickup.lat, zoom: 11, key: Date.now() })
@@ -255,7 +259,7 @@ export default function App() {
 
         {s && page === 'map' && (
           <>
-            <NeedsYou state={s} canWrite={canWrite} compact={lite} onAction={onAttention}
+            <NeedsYou state={s} canWrite={canWrite} compact={lite} onAction={onAttention} extra={whatIfCard ? [whatIfCard] : undefined}
               className={cn('absolute z-10 max-[900px]:static max-[900px]:m-3 max-[900px]:w-auto', lite ? 'left-3 w-[300px]' : 'left-5 w-[360px]')}
               style={panelStyle} />
             <AiTeam state={s} log={feed.log} showGtm={can.gtm(role)} rail={lite} style={panelStyle}
@@ -314,7 +318,7 @@ export default function App() {
       </div>
 
       <ApprovalDialog approval={approval} onClose={() => setApprovalId(null)} onDecide={decide} />
-      {whatIf && s && <WhatIfDialog start={whatIf} state={s} onClose={() => setWhatIf(null)} />}
+      {whatIf && s && <WhatIfDialog start={whatIf} state={s} onClose={() => setWhatIf(null)} onProblem={setWhatIfCard} />}
       {tourOn && s && <Tour onEnd={endTour}
         ctx={{ state: s, canWrite, setPage, selectVehicle,
           openWhatIf: st => setWhatIf(st),

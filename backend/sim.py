@@ -336,7 +336,7 @@ class World:
             job = self.jobs.get(jid)
             if not job or job["status"] != "pending":
                 return {"ok": False, "error": "order not found or not waiting for a vehicle"}
-            cands = self.dispatch_candidates(job, limit=100)
+            cands = self.dispatch_candidates(job, origin=job.get("transfer_from"), limit=100)   # load at a breakdown
             c = next((c for c in cands if c["vehicle"] == vid), None) if vid else (cands[0] if cands else None)
             if not c:
                 return {"ok": False, "error": f"{vid or 'no vehicle'} can't take {jid} right now "
@@ -1202,6 +1202,59 @@ class World:
                 "pickup": job["pickup"]["name"], "dropoff": job["dropoff"]["name"],
                 "customer_notified": job["customer_notified"]}
 
+    # ---------------- problems for "Needs you" ----------------
+    def problems(self):
+        """One card per broken-down vehicle: the deliveries it affects and a suggested fix (approve the waiting
+        decision, send the best free vehicle, or wait for the repair). No money in it. Call under self.lock."""
+        out = []
+        for v in self.vehicles.values():
+            if v["status"] != "broken":
+                continue
+            vid, ready = v["id"], v.get("phase_until") or self.sim
+            jobs = [j for j in self.jobs.values() if j["status"] != "delivered" and (
+                j.get("vehicle") == vid or (j.get("affected_by") == vid and j.get("vehicle") is None)
+                or (v.get("job_id") == j["id"] and j.get("vehicle") in (None, vid)))]
+            deliveries = []
+            for j in jobs:
+                on_board = bool(j.get("transfer_from")) or j["status"] in ("loading", "in_transit")
+                km = (services.haversine(v["lat"], v["lon"], j["dropoff"]["lat"], j["dropoff"]["lon"]) if on_board else
+                      services.haversine(v["lat"], v["lon"], j["pickup"]["lat"], j["pickup"]["lon"]) + j["est_km"] / 1.25)
+                eta_wait = ready + km * 1.25 / 62 * 60 + 20
+                deliveries.append({
+                    "id": j["id"], "pickup": j["pickup"]["name"], "dropoff": j["dropoff"]["name"],
+                    "deadline": clock_str(j["window_end"])[-5:], "cargo_on_board": on_board,
+                    "waiting_for_vehicle": j.get("vehicle") is None,
+                    "late_if_wait": eta_wait > j["window_end"],
+                    "late_min_if_wait": max(0, round(eta_wait - j["window_end"]))})
+            fix = None
+            appr = next((a for a in self.approvals.values() if a["state"] == "pending"
+                         and a["title"].startswith(f"Breakdown of {vid} ")), None)
+            if appr:
+                opt = next((o for o in appr["options"] if o["id"] == appr["recommended"]), None)
+                fix = {"text": f"Approve the AI team's plan: {opt['label'] if opt else 'see the options'}.",
+                       "action": "approval", "id": appr["id"], "label": "Review"}
+            else:
+                waiting = next((self.jobs[d["id"]] for d in deliveries if d["waiting_for_vehicle"]), None)
+                cands = self.dispatch_candidates(waiting, origin=waiting.get("transfer_from"), limit=3) if waiting else []
+                best = next((c for c in cands if c["on_time"]), cands[0] if cands else None)
+                if best:
+                    fix = {"text": f"Send {best['vehicle']} for {waiting['id']}: {best['deadhead_km']} km away, ETA "
+                                   f"{best['eta'][-5:]}, {'on time' if best['on_time'] else 'late'}.",
+                           "action": "assign", "id": waiting["id"], "vehicle": best["vehicle"],
+                           "label": f"Send {best['vehicle']}"}
+                elif any(d["late_if_wait"] for d in deliveries):
+                    fix = {"text": "No free vehicle can take over right now. Tell the customer about the delay, or "
+                                   "free a vehicle by moving a less urgent order.", "action": None}
+                elif deliveries:
+                    fix = {"text": f"Wait for the repair (ready about {clock_str(ready)[-5:]}); the deliveries "
+                                   "are still on time.", "action": None}
+                else:
+                    fix = {"text": f"No delivery affected. Repair ready about {clock_str(ready)[-5:]}.", "action": None}
+            out.append({"key": f"breakdown-{vid}", "kind": "breakdown", "vehicle": vid,
+                        "title": f"{vid} broke down", "fault": v.get("fault"), "ready_at": clock_str(ready)[-5:],
+                        "deliveries": deliveries, "fix": fix})
+        return out
+
     # ---------------- snapshot for the dashboard ----------------
     def snapshot(self, log_after=0):
         with self.lock:
@@ -1252,6 +1305,7 @@ class World:
                 "weather": self.weather, "storm": self.storm,
                 "zones": [{k2: z[k2] for k2 in ("id", "lat", "lon", "radius_km", "label")} for z in self.zones],
                 "approvals": [a for a in self.approvals.values() if a["state"] == "pending"],
+                "problems": self.problems(),
                 "log": [e for e in self.log if e["id"] > log_after][-120:],
                 "history": self.history, "prices": PRICES, "routing": dict(services.stats),
                 "map": services.routing_info(),

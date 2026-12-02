@@ -414,6 +414,7 @@ class AgentTeam:
             job = w.jobs.get(v["job_id"]) if v["job_id"] else None
             if job:
                 job["prev_status"] = job["status"]
+                job["affected_by"] = v["id"]          # "Needs you" problem card (World.problems)
                 if job["status"] in ("in_transit", "loading"):
                     job["transfer_from"] = {"key": "BREAKDOWN", "name": f"breakdown site of {v['id']}",
                                             "lat": v["lat"], "lon": v["lon"]}
