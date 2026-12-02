@@ -520,3 +520,50 @@ Newest at the bottom.
 **What to check:** nothing new. The browser checklist and the 5 questions from the 2026-11-30 report are still open.
 
 **Next:** add tasks for tomorrow night to NIGHTLY_TODO.md under "Tonight".
+
+## 2026-12-02 · NIGHT
+
+**Setup:** the working tree was clean, I was on `nightly`, and `git merge main` said "Already up to date". At the start: 259 tests passed.
+
+**Done: tasks 1–6 of the Tonight list, one commit each** (status of tasks 7–11 is at the end of this section)
+
+- [x] **Savings report bug** (`e8785a2`).
+  - **Cause:** the code is correct. `GET /api/report/savings` and `.csv` have an admin rule, and an admin gets 200 in the tests. "not allowed" is the answer for a route **the server has no rule for at all**, so the server you were talking to was older than the dashboard. Likely: a local server started before the 2026-11-30 night and not restarted, or GitHub Pages talking to the Render backend, which deploys `main` (`main` is far behind `nightly` and has no savings report).
+  - **Fix:** that answer now says "this server doesn't know GET /api/…; if the dashboard was just updated, restart the server or deploy the same version". New test: every `/api/...` path the dashboard calls must have a server rule, and the admin must get through on every report route.
+  - **Past weeks:** under the report there is a "Past weeks' reports" table (12 weeks: fuel saved, late avoided, automatic decisions, planning time) with **Open** and **CSV** on each row. New endpoint `GET /api/report/savings/weeks` (admin only).
+- [x] **Trucks follow the roads** (`f12f982`).
+  - The trucks already used OSRM when there was no TomTom or HERE key, but with `overview=simplified`, which cuts corners. Now: `overview=full`, thinned on the server (Douglas-Peucker, 10 m), so a truck never drifts more than about 10 m off the road and `/api/state` stays small.
+  - **Cached:** OSRM routes are kept in memory and in `backend/route_cache.json` (in `.gitignore`; `ROUTE_CACHE` changes the path), so a restart doesn't ask the public OSRM server again. One entry serves every vehicle on the same trip, because OSRM ignores truck size.
+  - **Fallback:** straight lines only when every provider fails, and those are never saved, so the next trip tries the roads again. What-if copies now use a saved road route when there is one (still no network call in a what-if).
+  - **Test with a stored route:** `tests/data/osrm_riga_jelgava.json`. **It is hand-made, not a real OSRM answer:** fetching a real one needed approval in this run. It is in OSRM's format and bent like a road; `tests/data/make_osrm_fixture.py` makes it. The test drives a truck along it and checks that it stays within 15 m of the road and really leaves the straight line.
+- [x] **Breakdowns in Needs you** (`45cfb20`).
+  - `/api/state` has a new `problems` list: one card per broken-down vehicle, with **the deliveries it affects** (load on board, needs a vehicle, "late if it waits (N min)") and **a suggested fix**:
+    - the AI team's breakdown approval is waiting → "Approve the AI team's plan: Send LV-T05" with **Review** (the separate approval card is folded into this one);
+    - otherwise the best free vehicle → "Send LV-T07 for J12: 8 km away, ETA 14:20, on time" with a one-click **Send LV-T07** (dispatchers and the admin);
+    - otherwise "No free vehicle can take over…" or "Wait for the repair (ready about 15:10); the deliveries are still on time".
+  - **What-if:** a run with late deliveries now has a **suggested fix**. For a breakdown with the load on board, a replacement takes the load over at the breakdown site, and that is **run on a third copy**, so it says "With this fix: N late instead of M". A card marked **"What-if, not real"** appears in Needs you until you dismiss it or run the next what-if.
+  - Also fixed: assigning by hand an order whose load is at a breakdown site now plans from that site, not from the original pickup.
+  - My shift (dispatchers) shows the same problem cards for their trucks.
+- [x] **Replace the sample fleet** (`533f365`).
+  - Fleet → Import from file → Vehicles: a new checkbox **"Replace the 30 sample vehicles with the vehicles in this file"**. The preview says "replaces the 30 sample vehicles", and the Save button says how many go.
+  - On save: the sample vehicles leave the map and the fleet list. An order not yet loaded goes back to the queue; a load on board is handed over where the vehicle is (like after a breakdown); pending approvals about them are dropped. **This stays after a restart.** A sample id that is in your file (e.g. LV-T01) is kept as your own vehicle.
+  - `render.yaml`: `PUBLIC_DEMO: "1"` and `FLEETMIND_PW_SUPER/ADMIN/EMPLOYEE/DRIVER/DRIVER2` with `sync: false` and the comment "set in the dashboard". No values are in the file.
+- [x] **Company settings page** (`9247513`).
+  - New **Settings** page in the top bar, for the company admin only (the guest view doesn't get it).
+  - Sections: **Company details** (name, address, registration number, VAT number; a Latvian VAT number must be LV + 11 digits), **Pricing and approvals** (the 6 rates and the dispatcher approval limit), **Ask me first** (a switch per kind), **Telegram** (on/off for the company, daily summary time in UTC; the bot follows both, and the page says when the bot isn't running on the server), **Users and roles** (who can sign in and what each role can do).
+  - A save with any bad value now saves nothing (before, a bad approval limit could come after other fields were already saved).
+  - Permission tests: only the admin can change anything; employee and driver can't read settings; support and the guest read them without pricing; only admin and support read the users list.
+- [x] **Invoices** (`33f3f35`).
+  - Reports → **Invoices** (company admin only): "Delivered, no invoice yet" with **Make invoice**, and the invoices made, with **Print** and **Download**.
+  - Seller details come from Settings. An invoice is **refused until the name, address, registration number and VAT number are set** (a Latvian invoice must show them); the panel links to Settings.
+  - **VAT (PVN) 21%.** I took the order's price as the price **before** VAT (see question 2). Payment is due in 14 days.
+  - **Numbers:** `FM-<year>-0001`, `FM-<year>-0002`, … per company, with no gaps (taken under the database write lock). Asking again for the same order gives the same invoice and number.
+  - **Never sent:** it is only made when you press the button, and only shown, printed or downloaded. A test fails if making an invoice touches the network.
+  - The printable page is HTML (A4 print styles). Download saves that HTML; **there is no PDF file** (that would need a new package), but the browser's Print → "Save as PDF" makes one.
+
+**Tests:** `AGENT_MODE=rules .venv/Scripts/python.exe -m pytest tests -q` → **320 passed** after task 6 (259 at the start). I ran the tests and the build (`npm --prefix frontend run build`, which includes the TypeScript check) before every commit. `lint` shows only the 4 warnings in `FleetMap.tsx` that were already there. No paid API, Telegram, OSRM or other outside service was called by the tests.
+- `test_service_trips_ask_first` failed once in the full run after task 1 and passed when run on its own (the known flaky test).
+
+**Changes to existing tests (please look)**
+- `test_routing`: the fixture now uses a throwaway route cache, and the "straight line" test clears the saved file too (otherwise the saved road route is used, which is the new, wanted behaviour). Its fixture also stops the app's own running simulation from routing through the fake HTTP. Before, `test_routing.py` failed when run on its own.
+- `test_telegram::test_api_while_off`: `/api/telegram` has two new fields (`company_on`, `summary_at`).
