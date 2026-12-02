@@ -899,6 +899,31 @@ class World:
                 "clock": clock_str(self.sim),
             }
 
+    # ---------------- delivery photos (backend/photos.py keeps the files) ----------------
+    def photo_order(self, vid, job_id=None, limit=10):
+        """(order id, error) for a photo from this vehicle's driver: its current order, or an order it delivered."""
+        with self.lock:
+            v = self.vehicles.get(vid)
+            if not v:
+                return None, "no vehicle"
+            jid = job_id or v.get("job_id")
+            job = self.jobs.get(jid) if jid else None
+            if not job or (jid != v.get("job_id") and job.get("vehicle") != vid):
+                return None, "no order to add photos to"
+            if len(job.get("photos") or []) >= limit:
+                return None, f"at most {limit} photos per order"
+            return jid, None
+
+    def add_photo(self, jid, meta):
+        with self.lock:
+            job = self.jobs.get(jid)
+            if not job:
+                return 0
+            job.setdefault("photos", []).append(meta)
+            if job.get("proof"):
+                job["proof"]["photos"] = len(job["photos"])
+            return len(job["photos"])
+
     def driver_action(self, vid, action, by="driver", proof=None):
         """Arrived / Loaded / Delivered / Start break from the driver's phone. Only valid in the matching
         state. proof (Delivered): {"receiver", "signed", "photos", "damaged", "note"}, kept on the order."""
@@ -929,7 +954,9 @@ class World:
                 job_id = v["job_id"]
                 if action == "delivered" and proof and job_id in self.jobs:
                     p = {"receiver": " ".join(str(proof.get("receiver") or "").split())[:80] or None,
-                         "signed": bool(proof.get("signed")), "photos": max(0, min(20, int(proof.get("photos") or 0))),
+                         "signed": bool(proof.get("signed")),
+                         "photos": max(len(self.jobs[job_id].get("photos") or []),
+                                       min(20, max(0, int(proof.get("photos") or 0)))),
                          "damaged": bool(proof.get("damaged")),
                          "note": " ".join(str(proof.get("note") or "").split())[:300] or None}
                     self.jobs[job_id]["proof"] = p

@@ -32,8 +32,11 @@ function dayDiff(dueBy: number, clock: string) {
   return due > today ? ` (+${due - today} d)` : ''
 }
 
-interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break'; proof?: Proof; at: number }
+interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break'; proof?: Proof; at: number
+  job?: string; photos?: string[] }     // delivery photos not sent yet (JPEG base64), for that order
 interface Proof { receiver: string; signed: boolean; photos: number; damaged: boolean; note: string }
+/** A photo on the delivery screen: sent to the server, or waiting on the phone for signal. */
+interface Shot { url: string; b64: string; state: 'sending' | 'sent' | 'waiting' | 'failed' }
 
 const DAY_H = 9
 const BREAK_AFTER_H = 4.5
@@ -43,7 +46,30 @@ function readQueue(): Pending[] {
   try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]') } catch { return [] }
 }
 function writeQueue(q: Pending[]) {
-  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)) } catch { /* not kept */ }
+  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)) } catch {
+    // the phone's storage is full (photos are big): keep the actions, drop the waiting photos
+    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q.map(({ photos: _p, ...rest }) => rest))) } catch { /* not kept */ }
+  }
+}
+
+/** Shrink a camera photo to at most 1600 px as JPEG (also turns iPhone HEIC into JPEG). Returns base64 without the prefix. */
+async function shrink(f: File): Promise<string> {
+  const url = URL.createObjectURL(f)
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url })
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight))
+    const c = document.createElement('canvas')
+    c.width = Math.round(img.naturalWidth * scale)
+    c.height = Math.round(img.naturalHeight * scale)
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+    return c.toDataURL('image/jpeg', 0.8).split(',')[1]
+  } finally { URL.revokeObjectURL(url) }
+}
+
+/** Send one photo. true = sent, false = refused by the server (shown), throws on no signal. */
+async function sendPhoto(b64: string, job?: string): Promise<boolean> {
+  try { await api('/api/driver/photo', { content_b64: b64, job_id: job ?? null }); return true }
+  catch (e) { if (e instanceof ApiError) { toast.error(e.message); return false } throw e }
 }
 
 const place = (n: string) => n.replace(/\s*\(.*\)$/, '')
@@ -87,8 +113,13 @@ export default function DriverApp() {
     flushing.current = true
     const left: Pending[] = []
     for (const p of q) {
-      try { await api('/api/driver/action', { action: p.action, proof: p.proof }); toast.success(t.sent) }
-      catch (e) {
+      try {
+        while (p.photos?.length) {                // photos first, for the order they belong to
+          await sendPhoto(p.photos[0], p.job)       // throws when there is still no signal
+          p.photos = p.photos.slice(1)
+        }
+        await api('/api/driver/action', { action: p.action, proof: p.proof }); toast.success(t.sent)
+      } catch (e) {
         if (e instanceof ApiError) toast.error(e.message)      // refused: don't retry forever
         else left.push(p)
       }
@@ -109,9 +140,15 @@ export default function DriverApp() {
     return () => { window.clearInterval(timer); window.removeEventListener('online', online) }
   }, [user, refresh, flush])
 
-  async function act(action: Pending['action'], proof?: Proof) {
+  async function act(action: Pending['action'], proof?: Proof, waiting: string[] = []) {
     setBusy(true)
+    const job = d?.job?.id
+    let unsent = [...waiting]
     try {
+      while (unsent.length) {                     // photos that waited for signal go first
+        await sendPhoto(unsent[0], job)
+        unsent = unsent.slice(1)
+      }
       await api('/api/driver/action', { action, proof })
       toast.success(t.sent)
       if (action === 'delivered') setScreen('today')
@@ -119,7 +156,7 @@ export default function DriverApp() {
     } catch (e) {
       if (e instanceof ApiError) toast.error(e.message)
       else {
-        const q = [...readQueue(), { action, proof, at: Date.now() }]
+        const q = [...readQueue(), { action, proof, at: Date.now(), job, photos: unsent.length ? unsent : undefined }]
         writeQueue(q)
         setQueue(q)
         toast(t.savedOffline)
@@ -169,7 +206,7 @@ export default function DriverApp() {
   const v = d.vehicle
   if (screen === 'delivery' && d.job) {
     return <Delivery d={d} t={t} busy={busy} offline={offline} onBack={() => setScreen('today')}
-      onDelivered={proof => act('delivered', proof)} langBtn={langBtn} />
+      onDelivered={(proof, waiting) => act('delivered', proof, waiting)} langBtn={langBtn} />
   }
 
   const date = new Date().toLocaleDateString(LOCALE[lang], { weekday: 'long', day: 'numeric', month: 'short' })
@@ -348,10 +385,10 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
   busy: boolean
   offline: boolean
   onBack: () => void
-  onDelivered: (p: Proof) => void
+  onDelivered: (p: Proof, waiting: string[]) => void
   langBtn: ReactNode
 }) {
-  const [photos, setPhotos] = useState<string[]>([])
+  const [shots, setShots] = useState<Shot[]>([])
   const [receiver, setReceiver] = useState('')
   const [signed, setSigned] = useState(false)
   const [damaged, setDamaged] = useState(false)
@@ -361,8 +398,21 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
   const file = useRef<HTMLInputElement>(null)
 
   const urls = useRef<string[]>([])
-  useEffect(() => { urls.current = photos }, [photos])
+  useEffect(() => { urls.current = shots.map(s => s.url) }, [shots])
   useEffect(() => () => urls.current.forEach(u => URL.revokeObjectURL(u)), [])   // free the previews on leaving
+
+  // each photo is shrunk and sent straight away; without signal it waits and goes with Delivered
+  async function addPhotos(files: File[]) {
+    const room = Math.max(0, 10 - shots.length)
+    for (const f of files.slice(0, room)) {
+      let b64: string
+      try { b64 = await shrink(f) } catch { toast.error(t.photoFailed); continue }
+      const url = URL.createObjectURL(f)
+      setShots(s => [...s, { url, b64, state: 'sending' }])
+      const mark = (state: Shot['state']) => setShots(s => s.map(x => x.url === url ? { ...x, state } : x))
+      try { mark(await sendPhoto(b64, d.job?.id) ? 'sent' : 'failed') } catch { mark('waiting') }
+    }
+  }
 
   // signature pad: pointer events, scaled for sharp lines on high-DPI phones
   useEffect(() => {
@@ -415,13 +465,23 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
       <section className="mx-4 flex flex-col gap-3 rounded-[18px] bg-[var(--fm-solid)] p-4">
         <h2 className="text-[15px] font-extrabold">{t.photos}</h2>
         <div className="flex flex-wrap gap-2">
-          {photos.map(u => <img key={u} src={u} alt="" className="size-24 rounded-[12px] object-cover" />)}
-          <button onClick={() => file.current?.click()} aria-label={t.addPhoto}
-            className="flex size-24 items-center justify-center rounded-[12px] border-2 border-dashed border-[var(--fm-park-dot)] text-muted-ink">
-            <Camera className="size-7" />
-          </button>
+          {shots.map(s => (
+            <figure key={s.url} className="relative">
+              <img src={s.url} alt="" className={cn('size-24 rounded-[12px] object-cover', s.state === 'failed' && 'opacity-40')} />
+              <figcaption className={cn('absolute right-1 bottom-1 left-1 truncate rounded-[6px] px-1 text-center text-[11px] font-bold',
+                s.state === 'sent' ? 'bg-good-tint text-good-text' : s.state === 'failed' ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
+                {s.state === 'sent' ? t.photoSent : s.state === 'failed' ? t.photoFailed : s.state === 'waiting' ? t.photoWaiting : '…'}
+              </figcaption>
+            </figure>
+          ))}
+          {shots.length < 10 && (
+            <button onClick={() => file.current?.click()} aria-label={t.addPhoto}
+              className="flex size-24 items-center justify-center rounded-[12px] border-2 border-dashed border-[var(--fm-park-dot)] text-muted-ink">
+              <Camera className="size-7" />
+            </button>
+          )}
           <input ref={file} type="file" accept="image/*" capture="environment" multiple hidden
-            onChange={e => { const fs = Array.from(e.target.files ?? []); setPhotos(p => [...p, ...fs.map(f => URL.createObjectURL(f))].slice(0, 20)); e.target.value = '' }} />
+            onChange={e => { const fs = Array.from(e.target.files ?? []); e.target.value = ''; addPhotos(fs) }} />
         </div>
         <label className="flex flex-col gap-1.5 text-[15px] font-extrabold">{t.receiver}
           <input value={receiver} onChange={e => setReceiver(e.target.value)} maxLength={80} placeholder={t.receiverPh} autoComplete="name"
@@ -449,7 +509,8 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
       <div className="flex-1" />
       <div className="px-4 pt-3 pb-7">
         <button disabled={busy || !ready || !d.allowed.delivered}
-          onClick={() => onDelivered({ receiver: receiver.trim(), signed, photos: photos.length, damaged, note: note.trim() })}
+          onClick={() => onDelivered({ receiver: receiver.trim(), signed, photos: shots.filter(s => s.state !== 'failed').length, damaged, note: note.trim() },
+            shots.filter(s => s.state === 'waiting').map(s => s.b64))}
           className="min-h-14 w-full rounded-[16px] bg-amber text-[17px] font-extrabold text-on-amber disabled:opacity-50">{t.delivered}</button>
         <p className="mt-2 text-center text-[13px] text-muted-ink">{ready ? t.worksOffline : t.needSign}</p>
       </div>

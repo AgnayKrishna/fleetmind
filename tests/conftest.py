@@ -19,6 +19,7 @@ _TMP = Path(tempfile.mkdtemp(prefix="fleetmind-test-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
 os.environ["GTM_STATE"] = str(_TMP / "gtm_state.json")
 os.environ["ROUTE_CACHE"] = str(_TMP / "route_cache.json")      # saved OSRM routes: never the real file
+os.environ["PHOTO_DIR"] = str(_TMP / "photos")                    # delivery photos: never the real folder
 
 import pytest  # noqa: E402
 

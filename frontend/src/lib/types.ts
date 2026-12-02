@@ -122,6 +122,7 @@ export interface Job {
   price_eur?: number
   created_by?: string
   proof?: { receiver: string | null; signed: boolean; photos: number; damaged: boolean; note: string | null }
+  photos?: { id: string; kind: string; bytes: number; at: string; by: string }[]   // delivery photos on the server
   multi_day?: boolean           // about 450 km or more: two driving days with an 11 h night rest
   plan?: TripPlan | null        // the two-day plan made when a vehicle was assigned
 }

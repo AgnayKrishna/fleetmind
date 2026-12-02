@@ -95,6 +95,8 @@ PERMISSIONS = [
     ("GET", r"/api/driver/me", DRIVER),
     ("POST", r"/api/driver/action", DRIVER),
     ("POST", r"/api/driver/problem", DRIVER),
+    ("POST", r"/api/driver/photo", DRIVER),               # delivery photo (checked, kept on the server's disk)
+    ("GET", r"/api/orders/[^/]+/photos/[0-9a-f]+", DISPATCH),   # the photos on an order: admin and dispatchers
 ]
 
 # What each role must not see in /api/state (stripped by the server, not only hidden in the UI).

@@ -17,7 +17,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, invoices, llm, parse_order, quotes, report, services, setup_import, telegram_bot, whatif
+from . import (auth, invoices, llm, parse_order, photos, quotes, report, services, setup_import, telegram_bot,
+               whatif)
 from .agents import AGENTS, AgentTeam
 from .db import Store, iso_week
 from .gtm import GtmAgent
@@ -205,7 +206,7 @@ def me(request: Request):
 class ProofIn(BaseModel):
     receiver: str | None = None
     signed: bool = False
-    photos: int = 0          # how many photos the driver took (the images stay on the phone for now)
+    photos: int = 0          # how many photos the driver took (the images go up separately: POST /api/driver/photo)
     damaged: bool = False
     note: str | None = None
 
@@ -230,6 +231,47 @@ def driver_me(request: Request):
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
     return {"ok": True, "user": request.state.user} | world.driver_view(vid)
+
+
+class PhotoIn(BaseModel):
+    content_b64: str
+    job_id: str | None = None       # default: the vehicle's current order (or one it just delivered, from the queue)
+
+
+@app.post("/api/driver/photo")
+def driver_photo(p: PhotoIn, request: Request):
+    """A delivery photo from the driver's phone: checked (size, really an image) and kept on the server's disk."""
+    vid = _driver_vehicle(request)
+    if not vid:
+        return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
+    jid, err = world.photo_order(vid, (p.job_id or "").strip()[:16] or None, limit=photos.MAX_PER_ORDER)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=409)
+    try:
+        data, kind = photos.decode(p.content_b64)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+    pid = photos.save(jid, data, kind)
+    who = request.state.user["name"]
+    n = world.add_photo(jid, {"id": pid, "kind": kind, "bytes": len(data), "at": clock_str(world.sim), "by": who})
+    return {"ok": True, "id": pid, "job": jid, "count": n}
+
+
+@app.get("/api/orders/{jid}/photos/{pid}")
+def order_photo(jid: str, pid: str):
+    """One delivery photo, for the company admin and dispatchers."""
+    with world.lock:
+        job = world.jobs.get(jid)
+        meta = next((m for m in (job or {}).get("photos") or [] if m["id"] == pid), None)
+    if not meta:
+        saved = store.get_order(jid)                    # after a restart the order is only in the database
+        meta = next((m for m in ((saved or {}).get("data") or {}).get("photos") or [] if m["id"] == pid), None)
+    hit = photos.load(jid, pid, meta["kind"]) if meta else None
+    if not hit:
+        return JSONResponse({"ok": False, "error": "photo not found (on Render, the disk is wiped on redeploy)"},
+                            status_code=404)
+    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": "private, max-age=3600",
+                                                        "X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/api/driver/action")

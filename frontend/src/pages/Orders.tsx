@@ -2,13 +2,14 @@
 // New cards show the rules engine's suggestion with a one-click amber Assign. Problem cards get a
 // 2px red border and the proposed fix. Prices only reach the company admin (the server strips them).
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Calculator, ClipboardPaste, Moon } from 'lucide-react'
+import { AlertTriangle, Calculator, Camera, ClipboardPaste, Moon } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { eur, RATE_FIELDS } from '@/lib/fleet'
 import type { Approval, FleetState, Job, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, SampleTag } from '@/components/fm'
+import { OrderPhotos } from '@/components/OrderPhotos'
 
 export interface NewOrder { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string; deadline?: string; customer?: string }
 
@@ -171,6 +172,7 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
 }) {
   const v = j.vehicle ? state.vehicles.find(x => x.id === j.vehicle) : null
   const trip = v && v.job_id === j.id ? v.trip : null
+  const [showPhotos, setShowPhotos] = useState(false)
   let when = `By ${j.window_end_str}`
   if (col === 'progress' && trip) when = `Arrives ${trip.eta}${trip.on_time === false ? `, ${trip.late_min} min late` : ', on time'}`
   if (col === 'delivered') when = `Delivered ${(j as DeliveredJob).delivered_str ?? ''}${j.late ? ', late' : ''}`
@@ -245,7 +247,12 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
           </Btn>
         )}
         {v && col !== 'delivered' && <Btn size="sm" className="min-h-[38px]" onClick={() => onShowVehicle(v.id)}>Map</Btn>}
+        {canWrite && !!j.photos?.length && (
+          <Btn size="sm" className="min-h-[38px]" onClick={() => setShowPhotos(true)}>
+            <Camera className="size-4" />Photos ({j.photos.length})</Btn>
+        )}
       </div>
+      {showPhotos && j.photos && <OrderPhotos orderId={j.id} photos={j.photos} onClose={() => setShowPhotos(false)} />}
     </article>
   )
 }
