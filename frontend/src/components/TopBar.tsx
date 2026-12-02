@@ -9,13 +9,14 @@ import type { FleetState, User } from '@/lib/types'
 import { Logo, Panel } from './fm'
 import { VehicleGlyph } from './VehicleSymbols'
 
-export type Page = 'overview' | 'shift' | 'map' | 'fleet' | 'orders' | 'activity' | 'reports' | 'gtm'
+export type Page = 'overview' | 'shift' | 'map' | 'fleet' | 'orders' | 'activity' | 'reports' | 'settings' | 'gtm'
 
 const NAV: { id: Page; label: string; show?: (u: User) => boolean }[] = [
   { id: 'overview', label: 'Overview', show: u => u.role === 'superadmin' },
   { id: 'shift', label: 'My shift', show: u => u.role === 'employee' },
   { id: 'map', label: 'Map' }, { id: 'fleet', label: 'Fleet' }, { id: 'orders', label: 'Orders' },
   { id: 'activity', label: 'AI activity' }, { id: 'reports', label: 'Reports', show: u => can.history(u.role) },
+  { id: 'settings', label: 'Settings', show: u => can.admin(u.role) },
   { id: 'gtm', label: 'GTM', show: u => can.gtm(u.role) },
 ]
 

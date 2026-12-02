@@ -31,8 +31,9 @@ import { FleetPage } from '@/pages/Fleet'
 import { ActivityPage } from '@/pages/Activity'
 import { ShiftPage } from '@/pages/Shift'
 import { OverviewPage } from '@/pages/Overview'
+import { SettingsPage } from '@/pages/Settings'
 
-const PAGES: Page[] = ['overview', 'shift', 'map', 'fleet', 'orders', 'activity', 'reports', 'gtm']
+const PAGES: Page[] = ['overview', 'shift', 'map', 'fleet', 'orders', 'activity', 'reports', 'settings', 'gtm']
 /** null = your home screen: My shift for dispatchers, the map for everyone else. */
 const pageFromHash = (): Page | null => {
   const p = location.hash.replace(/^#\/?/, '') as Page
@@ -64,6 +65,7 @@ export default function App() {
   const [pageChoice, setPageState] = useState<Page | null>(pageFromHash)
   const home: Page = user?.role === 'employee' ? 'shift' : user?.role === 'superadmin' ? 'overview' : 'map'
   const notMine = (pageChoice === 'shift' && user?.role !== 'employee') || (pageChoice === 'overview' && user?.role !== 'superadmin')
+    || (pageChoice === 'settings' && user?.role !== 'logistics_admin')
   const page: Page = !pageChoice || notMine ? home : pageChoice
   const [selected, setSelected] = useState<string | null>(null)
   const [focus, setFocus] = useState<MapFocus | null>(null)
@@ -283,6 +285,7 @@ export default function App() {
             {page === 'gtm' && can.gtm(role) && <GtmPage />}
             {page === 'reports' && can.history(role) && <ReportsPage state={s} />}
             {page === 'overview' && role === 'superadmin' && <OverviewPage state={s} />}
+            {page === 'settings' && can.admin(role) && <SettingsPage state={s} />}
             {page === 'shift' && (
               <ShiftPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onReview={a => setApprovalId(a.id)}
                 onAttention={onAttention} onMessage={setMsgFor} />

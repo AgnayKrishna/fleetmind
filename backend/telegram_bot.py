@@ -29,6 +29,7 @@ HELP_DRIVER = ("FleetMind driver bot\n/job: today's job\n/arrived: arrived at th
                "/delivered [name of the receiver]: delivery done\n/help: this list")
 HELP_ADMIN = "FleetMind admin bot\n/summary: today so far\nYou also get a daily summary.\n/help: this list"
 HELP_NEW = "Hello! Ask your company admin for a code, then send: /start 123456"
+OFF_TEXT = "Telegram is turned off for your company. Ask your company admin, or use the FleetMind app."
 
 
 def enabled(env=None):
@@ -104,7 +105,7 @@ class Bot:
         text = " ".join(str(msg.get("text") or "").split())[:300]
         if chat is None or not text:
             return None
-        reply = self._reply(chat, text)
+        reply = self._reply(chat, text) if self.company_on() else OFF_TEXT
         if reply:
             self.transport.send(chat, reply)
         return reply
@@ -151,9 +152,22 @@ class Bot:
             return "Done. " + job_text(self.w.driver_view(vid), short=True)
         return HELP_DRIVER
 
+    # ---------- company settings (Settings page) ----------
+    def _settings(self):
+        return self.store.get_settings({"telegram_on": True, "telegram_summary_at": None})
+
+    def company_on(self):
+        """The company admin can turn Telegram off on the Settings page: no replies, no summary."""
+        return bool(self._settings()["telegram_on"])
+
+    def summary_at(self):
+        return self._settings()["telegram_summary_at"] or os.getenv("TELEGRAM_SUMMARY_AT", "18:00")
+
     # ---------- the admin's daily summary ----------
     def send_daily_summary(self):
         """Send today's summary to every linked company admin. Returns how many got it."""
+        if not self.company_on():
+            return 0
         text, n = daily_summary(self.w), 0
         for chat, username in self.links().items():
             u = self.get_user(username)
@@ -162,9 +176,10 @@ class Bot:
         return n
 
     def summary_due(self, now=None, at=None):
-        """True once a day, at TELEGRAM_SUMMARY_AT (UTC, default 18:00) or later."""
+        """True once a day, at the company's summary time (Settings; else TELEGRAM_SUMMARY_AT; UTC, default 18:00)
+        or later."""
         now = now or datetime.now(timezone.utc)
-        at = at or os.getenv("TELEGRAM_SUMMARY_AT", "18:00")
+        at = at or self.summary_at()
         m = re.fullmatch(r"(\d{1,2}):(\d{2})", at.strip())
         hh, mm = (int(m.group(1)), int(m.group(2))) if m else (18, 0)
         if (now.hour, now.minute) < (hh, mm) or self._last_summary_day == now.date():

@@ -11,7 +11,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **Trucks follow the roads.** Use OSRM's free road geometry (no key) for the simulated trucks' movement, cached, with straight lines only as a fallback if OSRM fails. Add a test with a stored route.
 - [x] **Breakdowns in Needs you.** A simulated breakdown, or a what-if with late deliveries, shows as a problem card with the affected deliveries and a suggested fix.
 - [x] **Replace the sample fleet.** An option in Import from file to replace the 30 sample vehicles. Add PUBLIC_DEMO=1 and the FLEETMIND_PW_* variables to render.yaml, marked "set in the dashboard".
-- [ ] **Company settings page (admin only).** Company name, address, registration and VAT number, pricing rates, Ask-me-first toggles, Telegram on/off and daily summary time, and the list of users and roles. Add permission tests.
+- [x] **Company settings page (admin only).** Company name, address, registration and VAT number, pricing rates, Ask-me-first toggles, Telegram on/off and daily summary time, and the list of users and roles. Add permission tests.
 - [ ] **Invoices (admin only).** From a delivered order, a printable and downloadable invoice with the company details from settings, Latvian VAT at 21%, and numbering per company. Never sent automatically. Add tests.
 - [ ] **Redo in AI activity.** After an Undo, Redo puts the action back if still possible, otherwise explains why not. Add tests.
 - [ ] **Delivery photos.** The driver page uploads the actual photos, stored on the server disk with a size limit and image-type check, and the admin and dispatcher can view them on the order. Note in the report that Render's disk is wiped on redeploy.

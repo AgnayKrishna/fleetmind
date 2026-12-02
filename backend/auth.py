@@ -100,7 +100,13 @@ REVENUE_KPIS = ("revenue", "profit")
 COST_KPIS = ("fuel_cost", "energy_cost", "repairs", "penalties", "total_cost", "cost_per_km", "fuel_savings")
 
 DEFAULT_SETTINGS = {"approval_limit_eur": 300, "company_name": "Baltic Freight (demo)",
-                    "ask_first": []}     # AI action kinds that need approval ("Ask me first next time")
+                    "ask_first": [],     # AI action kinds that need approval ("Ask me first next time")
+                    # company details (Settings page; printed on invoices)
+                    "company_address": "", "company_reg_no": "", "company_vat_no": "",
+                    # Telegram for this company: on/off and the admin's daily summary time (UTC). The bot itself
+                    # only runs when the server has TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN.
+                    "telegram_on": True,
+                    "telegram_summary_at": (os.getenv("TELEGRAM_SUMMARY_AT") or "18:00").strip()}
 EMPLOYEE_DEFAULT_TRUCKS = 12      # seed: the demo employee looks after 12 of the vehicles
 _COMPILED = [(m, re.compile(p + r"/?"), roles) for m, p, roles in PERMISSIONS]
 

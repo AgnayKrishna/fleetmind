@@ -2,6 +2,7 @@
 import json
 import mimetypes
 import os
+import re
 import secrets
 import threading
 import time
@@ -677,7 +678,9 @@ class LinkCodeIn(BaseModel):
 def telegram_status():
     """Is the bot on, and who is connected (usernames only)."""
     linked = sorted(set(bot.links().values())) if bot else []
-    return {"ok": True, "enabled": bot is not None, "linked": linked}
+    s = company_settings()
+    return {"ok": True, "enabled": bot is not None, "linked": linked,
+            "company_on": bool(s["telegram_on"]), "summary_at": s["telegram_summary_at"]}
 
 
 @app.post("/api/telegram/link-code")
@@ -726,6 +729,41 @@ class SettingsIn(BaseModel):
     pricing_toll_van_eur_km: float | None = None
     pricing_margin_pct: float | None = None
     ask_first: list[str] | None = None     # action kinds that need approval (World.ACTION_KINDS)
+    company_address: str | None = None
+    company_reg_no: str | None = None
+    company_vat_no: str | None = None
+    telegram_on: bool | None = None
+    telegram_summary_at: str | None = None   # HH:MM, UTC
+
+
+def check_company_details(body):
+    """(clean values, error). Empty text clears a field."""
+    out = {}
+    if body.company_address is not None:
+        a = " ".join(body.company_address.split())
+        if len(a) > 200:
+            return None, "address: at most 200 characters"
+        out["company_address"] = a
+    if body.company_reg_no is not None:
+        r = re.sub(r"\s+", "", body.company_reg_no).upper()
+        if r and not re.fullmatch(r"[A-Z0-9-]{4,20}", r):
+            return None, "registration number: 4-20 letters or digits, like 40003012345"
+        out["company_reg_no"] = r
+    if body.company_vat_no is not None:
+        v = re.sub(r"[\s.-]+", "", body.company_vat_no).upper()
+        if v and not re.fullmatch(r"[A-Z]{2}[0-9A-Z]{2,13}", v):
+            return None, "VAT number: country code and number, like LV40003012345"
+        if v.startswith("LV") and not re.fullmatch(r"LV\d{11}", v):
+            return None, "a Latvian VAT number is LV and 11 digits, like LV40003012345"
+        out["company_vat_no"] = v
+    if body.telegram_summary_at is not None:
+        m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", body.telegram_summary_at.strip())
+        if not m:
+            return None, "daily summary time: HH:MM, like 18:00"
+        out["telegram_summary_at"] = f"{int(m.group(1)):02d}:{m.group(2)}"
+    if body.telegram_on is not None:
+        out["telegram_on"] = bool(body.telegram_on)
+    return out, None
 
 
 def visible_settings(user):
@@ -748,6 +786,11 @@ def set_settings(body: SettingsIn, request: Request):
     for k, v in pricing.items():
         if err := quotes.check(k, v):
             return JSONResponse({"ok": False, "error": err}, status_code=422)
+    details, err = check_company_details(body)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    if body.approval_limit_eur is not None and not 0 <= body.approval_limit_eur <= 100000:
+        return JSONResponse({"ok": False, "error": "approval limit must be 0 to 100000 EUR"}, status_code=422)
     if body.ask_first is not None:
         bad = [k for k in body.ask_first if k not in world.ACTION_KINDS]
         if bad:
@@ -762,13 +805,19 @@ def set_settings(body: SettingsIn, request: Request):
     if pricing:
         world.add_log("Fleet manager", f"{who} updated the pricing settings used for quotes.", "approval")
     if body.approval_limit_eur is not None:
-        if not 0 <= body.approval_limit_eur <= 100000:
-            return JSONResponse({"ok": False, "error": "approval limit must be 0 to 100000 EUR"}, status_code=422)
         store.set_setting("approval_limit_eur", round(body.approval_limit_eur, 2), by=who)
         world.add_log("Fleet manager", f"{who} set the dispatcher approval limit to EUR {body.approval_limit_eur:g}.",
                       "approval")
     if body.company_name is not None and body.company_name.strip():
         store.set_setting("company_name", body.company_name.strip()[:80], by=who)
+    for k, v in details.items():
+        store.set_setting(k, v, by=who)
+    if any(k.startswith("company_") for k in details):
+        world.add_log("Fleet manager", f"{who} updated the company details.", "approval")
+    if "telegram_on" in details or "telegram_summary_at" in details:
+        s = company_settings()
+        world.add_log("Fleet manager", f"{who} set Telegram {'on' if s['telegram_on'] else 'off'}, daily summary at "
+                      f"{s['telegram_summary_at']} UTC.", "approval")
     return {"ok": True, "settings": visible_settings(request.state.user)}
 
 

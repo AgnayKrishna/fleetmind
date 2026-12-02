@@ -71,6 +71,16 @@ export const hhmm = (clock: string) => clock.slice(-5)
 
 export const LOW_ENERGY_PCT = 20
 
+/** The company's pricing rates (Quote dialog and the Settings page). */
+export const RATE_FIELDS: { key: string; label: string; step: number }[] = [
+  { key: 'pricing_diesel_eur_l', label: 'Diesel, € per litre', step: 0.01 },
+  { key: 'pricing_electricity_eur_kwh', label: 'Electricity, € per kWh', step: 0.01 },
+  { key: 'pricing_driver_eur_h', label: 'Driver, € per hour', step: 0.5 },
+  { key: 'pricing_toll_truck_eur_km', label: 'Tolls trucks, € per km', step: 0.01 },
+  { key: 'pricing_toll_van_eur_km', label: 'Tolls vans, € per km', step: 0.01 },
+  { key: 'pricing_margin_pct', label: 'Target margin, %', step: 1 },
+]
+
 export interface AttentionItem {
   key: string
   tone: 'act' | 'watch' | 'amber'

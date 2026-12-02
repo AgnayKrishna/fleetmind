@@ -136,7 +136,9 @@ def admin_client():
 
 def test_api_while_off():
     c = admin_client()
-    assert c.get("/api/telegram").json() == {"ok": True, "enabled": False, "linked": []}
+    t = c.get("/api/telegram").json()
+    assert {k: t[k] for k in ("ok", "enabled", "linked")} == {"ok": True, "enabled": False, "linked": []}
+    assert t["company_on"] is True and t["summary_at"]          # the company's Settings page choices
     assert c.post("/api/telegram/link-code", json={"username": "driver"}).status_code == 409
     assert TestClient(app_module.app).post("/api/telegram/webhook", json=msg(1, "/job")).status_code == 404
 

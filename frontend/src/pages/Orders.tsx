@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Calculator, ClipboardPaste, Moon } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { eur } from '@/lib/fleet'
+import { eur, RATE_FIELDS } from '@/lib/fleet'
 import type { Approval, FleetState, Job, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, SampleTag } from '@/components/fm'
@@ -318,14 +318,6 @@ function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
 
 interface QuoteResult extends CostBreakdown { margin_pct: number; urgent_surcharge_pct: number; price_eur: number; profit_eur: number }
 type Rates = Record<string, number>
-const RATE_FIELDS: { key: string; label: string; step: number }[] = [
-  { key: 'pricing_diesel_eur_l', label: 'Diesel, € per litre', step: 0.01 },
-  { key: 'pricing_electricity_eur_kwh', label: 'Electricity, € per kWh', step: 0.01 },
-  { key: 'pricing_driver_eur_h', label: 'Driver, € per hour', step: 0.5 },
-  { key: 'pricing_toll_truck_eur_km', label: 'Tolls trucks, € per km', step: 0.01 },
-  { key: 'pricing_toll_van_eur_km', label: 'Tolls vans, € per km', step: 0.01 },
-  { key: 'pricing_margin_pct', label: 'Target margin, %', step: 1 },
-]
 
 /** Quote calculator plus the company's pricing settings (company admin only; the guest view sees no money). */
 function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
