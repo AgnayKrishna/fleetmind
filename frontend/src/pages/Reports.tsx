@@ -5,12 +5,13 @@ import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Panel } from '@/components/fm'
 import { SavingsReport } from '@/components/SavingsReport'
+import { Invoices } from '@/components/Invoices'
 
 type What = 'orders' | 'approvals' | 'decisions'
 type Row = Record<string, unknown>
 
 /** Reports: today's totals and the saved history (kept across restarts, from /api/history). */
-export function ReportsPage({ state }: { state: FleetState }) {
+export function ReportsPage({ state, onSettings }: { state: FleetState; onSettings?: () => void }) {
   const [what, setWhat] = useState<What>('orders')
   const [rows, setRows] = useState<Row[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -35,14 +36,15 @@ export function ReportsPage({ state }: { state: FleetState }) {
     decisions: [['When', r => String(r.sim_time)], ['Who', r => personOf(String(r.agent))], ['What', r => String(r.text)]],
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       {state.me.role === 'logistics_admin' && <SavingsReport />}
+      {state.me.role === 'logistics_admin' && <Invoices onSettings={onSettings} />}
       <Panel className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-3 lg:grid-cols-5">
         {tiles.map(([b, t]) => (
           <div key={t} className="rounded-[16px] bg-chip p-3"><div className="num text-[22px]">{b}</div><div className="text-[13px] text-muted-ink">{t}</div></div>
         ))}
       </Panel>
-      <Panel className="flex min-h-0 flex-1 flex-col p-4">
+      <Panel className="flex min-h-[320px] flex-1 flex-col p-4">
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h1 className="mr-2 text-[20px] font-extrabold tracking-[-0.3px]">History</h1>
           {(['orders', 'approvals', 'decisions'] as What[]).map(w => (

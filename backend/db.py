@@ -154,6 +154,19 @@ class ReportEvent(Base):
     created_at: Mapped[str] = mapped_column(String(32))
 
 
+class Invoice(Base):
+    """An invoice for one delivered order (backend/invoices.py). Numbers run on per company with no gaps: the next
+    one is the company's highest seq + 1, taken under the write lock. Never sent anywhere automatically."""
+    __tablename__ = "invoices"
+    number: Mapped[str] = mapped_column(String(32), primary_key=True)
+    company: Mapped[str] = mapped_column(String(64), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    order_id: Mapped[str] = mapped_column(String(16), unique=True)
+    data: Mapped[dict] = mapped_column(JSON)          # the invoice as issued (seller, buyer, lines, VAT, totals)
+    created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
 def iso_week(dt):
     y, w, _ = dt.isocalendar()
     return f"{y}-W{w:02d}"
@@ -437,6 +450,40 @@ class Store:
             rows = s.scalars(select(ReportEvent).where(ReportEvent.week == week).order_by(ReportEvent.id))
             return [{"metric": r.metric, "value": r.value, "detail": r.detail, "sample": r.sample,
                      "sim_time": r.sim_time} for r in rows]
+
+    # ---------- invoices ----------
+    def get_order(self, order_id):
+        """A saved order with the full job (data), or None."""
+        with Session(self.engine) as s:
+            r = s.get(Order, order_id)
+            return None if r is None else {c.name: getattr(r, c.name) for c in Order.__table__.columns}
+
+    def create_invoice(self, order_id, company, build, by=None):
+        """(invoice, created). The order's invoice if it already has one (same number every time); otherwise the
+        company's next number: build(seq) -> invoice dict with "number"."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            old = s.scalars(select(Invoice).where(Invoice.order_id == order_id)).first()
+            if old is not None:
+                return old.data, False
+            seq = (s.scalar(select(func.max(Invoice.seq)).where(Invoice.company == company)) or 0) + 1
+            inv = build(seq)
+            s.add(Invoice(number=inv["number"], company=company, seq=seq, order_id=order_id, data=inv,
+                          created_by=by, created_at=_now()))
+            return inv, True
+
+    def invoices(self, company, limit=200):
+        with Session(self.engine) as s:
+            q = select(Invoice).where(Invoice.company == company).order_by(Invoice.seq.desc()).limit(limit)
+            return [r.data for r in s.scalars(q)]
+
+    def invoice(self, number):
+        with Session(self.engine) as s:
+            r = s.get(Invoice, number)
+            return None if r is None else r.data
+
+    def invoiced_orders(self, company):
+        with Session(self.engine) as s:
+            return set(s.scalars(select(Invoice.order_id).where(Invoice.company == company)))
 
     # ---------- history for the API ----------
     def history(self, what, limit=100, status=None):

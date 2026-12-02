@@ -283,7 +283,7 @@ export default function App() {
         {s && page !== 'map' && (
           <main className="absolute inset-0 z-10 flex flex-col bg-background px-5 pb-5" style={{ paddingTop: panelTop }}>
             {page === 'gtm' && can.gtm(role) && <GtmPage />}
-            {page === 'reports' && can.history(role) && <ReportsPage state={s} />}
+            {page === 'reports' && can.history(role) && <ReportsPage state={s} onSettings={() => setPage('settings')} />}
             {page === 'overview' && role === 'superadmin' && <OverviewPage state={s} />}
             {page === 'settings' && can.admin(role) && <SettingsPage state={s} />}
             {page === 'shift' && (

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import auth, llm, parse_order, quotes, report, services, setup_import, telegram_bot, whatif
+from . import auth, invoices, llm, parse_order, quotes, report, services, setup_import, telegram_bot, whatif
 from .agents import AGENTS, AgentTeam
 from .db import Store, iso_week
 from .gtm import GtmAgent
@@ -652,6 +652,72 @@ def savings_weeks():
         out.append({k: w[k] for k in ("week", "label", "from", "to")} | {"sample": r["sample"]}
                    | {f["id"]: f["value"] for f in r["figures"]})
     return {"ok": True, "company": name, "weeks": out}
+
+
+# ---------- invoices (company admin; made on request, never sent automatically) ----------
+INVOICE_COMPANY = "default"        # one company per FleetMind server today; numbers run on per company
+
+
+class InvoiceIn(BaseModel):
+    order_id: str
+
+
+@app.get("/api/invoices")
+def invoice_list():
+    """Invoices made so far (newest first) and the delivered orders that don't have one yet."""
+    store.sync(world)
+    done = store.invoiced_orders(INVOICE_COMPANY)
+    ready = []
+    for o in store.history("orders", limit=200, status="delivered"):
+        if o["id"] in done:
+            continue
+        price = (o.get("data") or {}).get("price_eur")
+        ready.append({"order_id": o["id"], "pickup": o["pickup"], "dropoff": o["dropoff"], "weight": o["weight"],
+                      "customer": (o.get("data") or {}).get("customer"), "price_eur": price,
+                      "sample": bool((o.get("data") or {}).get("sample"))})
+    return {"ok": True, "invoices": store.invoices(INVOICE_COMPANY), "ready": ready,
+            "missing": invoices.missing_details(company_settings()), "vat_rate": invoices.VAT_RATE}
+
+
+@app.post("/api/invoices")
+def invoice_create(body: InvoiceIn, request: Request):
+    """The invoice for a delivered order. Asking again gives the same invoice and number."""
+    store.sync(world)
+    order = store.get_order(body.order_id.strip()[:16])
+    if not order:
+        return JSONResponse({"ok": False, "error": "unknown order"}, status_code=404)
+    if order["status"] != "delivered":
+        return JSONResponse({"ok": False, "error": f"{order['id']} isn't delivered yet: invoices are for delivered "
+                                                   "orders"}, status_code=409)
+    if (order.get("data") or {}).get("price_eur") is None:
+        return JSONResponse({"ok": False, "error": f"{order['id']} has no price"}, status_code=422)
+    settings = company_settings()
+    if missing := invoices.missing_details(settings):
+        return JSONResponse({"ok": False, "error": "add your company's " + ", ".join(missing) + " in Settings first"},
+                            status_code=422)
+    who = request.state.user["name"]
+    inv, created = store.create_invoice(order["id"], INVOICE_COMPANY, lambda seq: invoices.build(order, settings, seq),
+                                        by=who)
+    if created:
+        world.add_log("Fleet manager", f"{who} made invoice {inv['number']} for {order['id']} (not sent).", "approval")
+    return {"ok": True, "created": created, "invoice": inv}
+
+
+@app.get("/api/invoices/{number}.html")
+def invoice_html(number: str, download: bool = False):
+    inv = store.invoice(number)
+    if not inv:
+        return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
+    headers = {"Content-Disposition": f'attachment; filename="invoice-{inv["number"]}.html"'} if download else {}
+    return Response(invoices.to_html(inv), media_type="text/html; charset=utf-8", headers=headers)
+
+
+@app.get("/api/invoices/{number}")
+def invoice_get(number: str):
+    inv = store.invoice(number)
+    if not inv:
+        return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
+    return {"ok": True, "invoice": inv}
 
 
 @app.get("/api/report/savings.csv")
