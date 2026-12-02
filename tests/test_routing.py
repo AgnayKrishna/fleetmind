@@ -66,11 +66,14 @@ class FakeHttp:
 
 
 @pytest.fixture
-def net(monkeypatch):
-    services._route_cache.clear()
+def net(monkeypatch, tmp_path):
+    monkeypatch.setenv("ROUTE_CACHE", str(tmp_path / "route_cache.json"))
+    services.clear_route_cache()
     for p in services.PROVIDERS:
         services._down_until[p], services._streak[p] = 0.0, 0
     monkeypatch.setattr(services, "_last_call", [0.0])
+    # The app's running simulation (started by conftest) must not route through the fake meanwhile.
+    monkeypatch.setattr(services, "get_routes", lambda a, b, alternatives=False, **kw: [services._straight_route(a, b)])
     monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
     monkeypatch.delenv("HERE_API_KEY", raising=False)
     monkeypatch.delenv("ROUTING_PROVIDER", raising=False)
@@ -129,7 +132,7 @@ def test_osrm_is_last_fallback_then_straight_line(net, monkeypatch):
     monkeypatch.setenv("HERE_API_KEY", "here-test")
     net(fail={"tomtom", "here"})
     assert services.plan_routes(A, B, vehicle=PROFILE)[0]["source"] == "osrm"
-    services._route_cache.clear()
+    services.clear_route_cache()                 # memory and the saved file: nothing to fall back on
     fake = net(fail={"tomtom", "here", "osrm"})
     routes = services.plan_routes(A, B, alternatives=True, vehicle=PROFILE)
     assert [r["source"] for r in routes] == ["fallback", "fallback"]

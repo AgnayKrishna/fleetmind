@@ -54,7 +54,9 @@ def clone(world, seed=1):
 
     def request_route(v, lat, lon, next_status, alternatives=False, pick=0):
         v["route_token"] += 1
-        w.set_route(v, services._straight_route((v["lat"], v["lon"]), (lat, lon)))
+        a, b = (v["lat"], v["lon"]), (lat, lon)
+        # a road route saved earlier if there is one (no network call in a what-if), else a straight line
+        w.set_route(v, (services.osrm_cached(a, b) or [services._straight_route(a, b)])[0])
         v["status"], v["after_route"] = next_status, next_status
     w.request_route = request_route
     # vehicles still waiting for a route in the real world: route them now in the copy

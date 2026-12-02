@@ -6,6 +6,7 @@ venv/
 backend/gtm_state.json
 backend/*.tmp
 backend/fleetmind.db*
+backend/route_cache.json
 
 nightly_logs/
 

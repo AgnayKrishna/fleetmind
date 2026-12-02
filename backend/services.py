@@ -5,11 +5,18 @@ ROUTING_PROVIDER = tomtom | here | osrm picks the first provider to try (default
 TOMTOM_API_KEY is set, else here when HERE_API_KEY is set, else osrm). The chain after it is
 always TomTom -> HERE -> OSRM -> straight line, skipping providers without a key. Keys come
 from the environment (.env on your machine) and never leave the server: map tiles are proxied.
+
+With no key, the simulated trucks drive on OSRM's free road geometry (no key needed). OSRM routes are kept in
+memory and in a small file (ROUTE_CACHE, default backend/route_cache.json, not in git), because road geometry
+doesn't change with traffic, so a restart doesn't ask the public OSRM server again. A straight line is used only
+when every provider fails, and is never cached, so the next request tries the roads again.
 """
+import json
 import math
 import os
 import threading
 import time
+from pathlib import Path
 
 import httpx
 
@@ -158,11 +165,105 @@ def _fetch(provider, a, b, alternatives, profile):
         time.sleep(wait)
     _last_call[0] = time.time()
     url = OSRM_URL.format(a=f"{a[1]},{a[0]}", b=f"{b[1]},{b[0]}")
-    params = {"overview": "simplified", "geometries": "geojson", "alternatives": "true" if alternatives else "false"}
+    # overview=full: every bend of the road, so a truck on the map stays on the road; thinned to ~10 m below.
+    params = {"overview": "full", "geometries": "geojson", "alternatives": "true" if alternatives else "false"}
     r = httpx.get(url, params=params, timeout=5, headers={"User-Agent": "FleetMind-student-demo"})
     r.raise_for_status()
-    return [{"coords": [[c[1], c[0]] for c in rt["geometry"]["coordinates"]], "km": rt["distance"] / 1000,
-             "minutes": rt["duration"] / 60, "source": "osrm"} for rt in r.json().get("routes", [])]
+    return parse_osrm(r.json())
+
+
+def parse_osrm(data):
+    return [{"coords": thin([[c[1], c[0]] for c in rt["geometry"]["coordinates"]]), "km": rt["distance"] / 1000,
+             "minutes": rt["duration"] / 60, "source": "osrm"} for rt in data.get("routes", [])]
+
+
+def thin(coords, tol_m=10.0):
+    """Douglas-Peucker: drop points that lie within tol_m of the line between their neighbours. Keeps the shape
+    of the road (a truck never drifts more than tol_m off it) with far fewer points than OSRM's full geometry."""
+    if len(coords) < 3:
+        return coords
+    lat0 = math.radians(sum(c[0] for c in coords) / len(coords))
+    kx, ky = 111320.0 * math.cos(lat0), 110540.0           # metres per degree here
+    xy = [((c[1]) * kx, c[0] * ky) for c in coords]
+    keep = [False] * len(coords)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(coords) - 1)]
+    while stack:
+        i, j = stack.pop()
+        (x1, y1), (x2, y2) = xy[i], xy[j]
+        dx, dy = x2 - x1, y2 - y1
+        seg = math.hypot(dx, dy) or 1e-9
+        best, at = 0.0, None
+        for k in range(i + 1, j):
+            d = abs(dy * (xy[k][0] - x1) - dx * (xy[k][1] - y1)) / seg
+            if d > best:
+                best, at = d, k
+        if at is not None and best > tol_m:
+            keep[at] = True
+            stack += [(i, at), (at, j)]
+    return [c for c, k in zip(coords, keep) if k]
+
+
+# ---------- OSRM routes kept on disk (road geometry doesn't change with traffic) ----------
+_disk = {"path": None, "routes": None}
+DISK_CACHE_MAX = 3000
+
+
+def _disk_path():
+    return Path(os.getenv("ROUTE_CACHE") or Path(__file__).resolve().parent / "route_cache.json")
+
+
+def _disk_routes():
+    path = _disk_path()
+    if _disk["path"] != path or _disk["routes"] is None:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            _disk["routes"] = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            _disk["routes"] = {}
+        _disk["path"] = path
+    return _disk["routes"]
+
+
+def _osrm_key(a, b, alternatives):
+    # OSRM's car profile ignores truck size, so one entry serves every vehicle on the same trip
+    return f"{a[0]:.3f},{a[1]:.3f};{b[0]:.3f},{b[1]:.3f};{int(bool(alternatives))}"
+
+
+def osrm_cached(a, b, alternatives=False):
+    """Saved OSRM routes for this trip, or None."""
+    hit = _disk_routes().get(_osrm_key(a, b, alternatives))
+    if hit and len(hit[0].get("coords", [])) >= 2:
+        return [dict(r) for r in hit]
+    return None
+
+
+def clear_route_cache(disk=True):
+    """Forget saved routes (memory, and the file too when disk=True). For tests."""
+    with _route_lock:
+        _route_cache.clear()
+        if disk:
+            _disk["routes"] = {}
+            _disk["path"] = _disk_path()
+            try:
+                _disk_path().unlink()
+            except OSError:
+                pass
+
+
+def _save_osrm(a, b, alternatives, routes):
+    cache = _disk_routes()
+    if len(cache) >= DISK_CACHE_MAX:
+        for k in list(cache)[:DISK_CACHE_MAX // 4]:          # oldest first (dicts keep insertion order)
+            del cache[k]
+    cache[_osrm_key(a, b, alternatives)] = routes
+    path = _disk_path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass                                                  # read-only disk: the memory cache still works
 
 
 def haversine(lat1, lon1, lat2, lon2):
@@ -202,12 +303,19 @@ def plan_routes(a, b, alternatives=False, vehicle=None):
             return hit[1]
         routes, live = None, False
         for provider in routing_chain():
+            if provider == "osrm":
+                routes = osrm_cached(a, b, alternatives)
+                if routes:
+                    stats["osrm_disk"] = stats.get("osrm_disk", 0) + 1
+                    break
             if time.time() < _down_until[provider]:
                 continue
             try:
                 routes = _fetch(provider, a, b, alternatives, vehicle)
                 if not routes or len(routes[0]["coords"]) < 2:
                     raise ValueError("no route")
+                if provider == "osrm":
+                    _save_osrm(a, b, alternatives, routes)
                 stats[f"{provider}_ok"] += 1
                 _streak[provider] = 0
                 live = provider in ("tomtom", "here")
