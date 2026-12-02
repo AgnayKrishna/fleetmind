@@ -9,3 +9,18 @@ services:
     envVars:
       - key: AGENT_MODE
         value: rules
+      # The public site: the login page shows no passwords (see backend/auth.py public_demo).
+      - key: PUBLIC_DEMO
+        value: "1"
+      # Demo account passwords: set in the dashboard (Render > fleetmind > Environment). sync: false keeps
+      # them out of this file and out of git; Render asks for each value when the blueprint is applied.
+      - key: FLEETMIND_PW_SUPER        # set in the dashboard
+        sync: false
+      - key: FLEETMIND_PW_ADMIN        # set in the dashboard
+        sync: false
+      - key: FLEETMIND_PW_EMPLOYEE     # set in the dashboard
+        sync: false
+      - key: FLEETMIND_PW_DRIVER       # set in the dashboard
+        sync: false
+      - key: FLEETMIND_PW_DRIVER2      # set in the dashboard
+        sync: false

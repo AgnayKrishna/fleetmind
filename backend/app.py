@@ -473,18 +473,30 @@ class SetupFileIn(BaseModel):
     kind: str                  # depots | vehicles | drivers
     filename: str = ""
     content_b64: str           # the file, base64 (the dashboard reads it in the browser)
+    replace_sample: bool = False   # vehicles only: the imported vehicles replace the 30 sample vehicles
+
+
+REPLACE_KEY = "setup_replace_sample"
 
 
 def saved_setup():
-    return store.get_settings({v: [] for v in SETUP_KEYS.values()})
+    return store.get_settings({v: [] for v in SETUP_KEYS.values()} | {REPLACE_KEY: False})
+
+
+def remove_sample_fleet(keep, by=None):
+    """Take the sample vehicles off the fleet, except any whose id the company imported as its own."""
+    return world.remove_vehicles([vid for vid in world.sample_vehicle_ids() if vid not in keep], by=by)
 
 
 def apply_saved_setup():
-    """After a restart: put the company's imported depots, vehicles and drivers back (in that order)."""
+    """After a restart: put the company's imported depots, vehicles and drivers back (in that order), and take
+    the sample fleet off again if the company replaced it."""
     saved = saved_setup()
     for kind in setup_import.KINDS:
         if saved[SETUP_KEYS[kind]]:
             setup_import.apply(world, kind, saved[SETUP_KEYS[kind]])
+    if saved[REPLACE_KEY] and saved[SETUP_KEYS["vehicles"]]:
+        remove_sample_fleet({r["id"] for r in saved[SETUP_KEYS["vehicles"]]}, by="Saved company setup")
 
 
 apply_saved_setup()
@@ -506,7 +518,16 @@ def setup_info():
     saved = saved_setup()
     return {"ok": True, "kinds": {k: {"columns": list(setup_import.COLUMNS[k]), "required": list(setup_import.REQUIRED[k]),
                                       "saved": len(saved[SETUP_KEYS[k]])} for k in setup_import.KINDS},
-            "vehicle_types": list(setup_import.VEHICLE_TYPES), "max_rows": setup_import.MAX_ROWS}
+            "vehicle_types": list(setup_import.VEHICLE_TYPES), "max_rows": setup_import.MAX_ROWS,
+            "sample_vehicles": len(world.sample_vehicle_ids()), "sample_replaced": bool(saved[REPLACE_KEY])}
+
+
+def _replaces(f, result):
+    """Sample vehicles a vehicles import with replace_sample would take off (ids in the file are kept)."""
+    if f.kind != "vehicles" or not f.replace_sample:
+        return []
+    keep = {r["id"] for r in result["rows"]}
+    return [vid for vid in world.sample_vehicle_ids() if vid not in keep]
 
 
 @app.post("/api/setup/preview")
@@ -515,7 +536,11 @@ def setup_preview(f: SetupFileIn):
     result, bad = _check_upload(f)
     if bad:
         return bad
-    return {"ok": True, "kind": f.kind, "summary": setup_import.summary_of(f.kind, result), **result}
+    gone = _replaces(f, result)
+    summary = setup_import.summary_of(f.kind, result)
+    if gone:
+        summary += f"; replaces the {len(gone)} sample vehicles"
+    return {"ok": True, "kind": f.kind, "summary": summary, "replaces": gone, **result}
 
 
 @app.post("/api/setup/import")
@@ -537,7 +562,11 @@ def setup_save(f: SetupFileIn, request: Request):
     store.set_setting(key, list(merged.values()), by=who)
     world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
                   f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
-    return {"ok": True, "kind": f.kind, "saved": len(rows), **changed}
+    removed = []
+    if f.kind == "vehicles" and f.replace_sample:
+        removed = remove_sample_fleet({r["id"] for r in merged.values()}, by=who)
+        store.set_setting(REPLACE_KEY, True, by=who)
+    return {"ok": True, "kind": f.kind, "saved": len(rows), "removed": removed, **changed}
 
 
 # ---------- autonomy metrics (AI activity) ----------

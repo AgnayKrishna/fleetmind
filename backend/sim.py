@@ -88,6 +88,7 @@ class World:
                 vid = f"LV-{prefix[vtype]}{i + 1:02d}"
                 self.vehicles[vid] = self._vehicle(vid, vtype, depots[n % len(depots)], names[(n - 1) % len(names)],
                                                    self.rng)
+                self.vehicles[vid]["sample"] = True    # the 30 sample vehicles (Import from file can replace them)
 
     def _vehicle(self, vid, vtype, depot, driver, rng):
         spec = VEHICLE_TYPES[vtype]
@@ -297,6 +298,39 @@ class World:
                     del self.approvals[aid]
         self.add_log("Orchestrator", f"Demo tour ended{f' by {by}' if by else ''}: removed sample orders "
                      f"{', '.join(ids)} [Sample data].")
+        return ids
+
+    def sample_vehicle_ids(self):
+        with self.lock:
+            return sorted(vid for vid, v in self.vehicles.items() if v.get("sample"))
+
+    def remove_vehicles(self, ids, by=None):
+        """Take vehicles off the fleet (Import from file: replace the sample fleet). An order not loaded yet goes
+        back to the queue; a load on board is handed over at the vehicle's position, like after a breakdown.
+        Pending approvals about the vehicles are dropped. Returns the ids removed."""
+        with self.lock:
+            ids = [vid for vid in ids if vid in self.vehicles]
+            if not ids:
+                return []
+            for vid in ids:
+                v = self.vehicles[vid]
+                job = self.jobs.get(v["job_id"]) if v.get("job_id") else None
+                if job and job["status"] != "delivered" and job.get("vehicle") in (vid, None):
+                    if job["status"] in ("loading", "in_transit", "unloading"):
+                        job["transfer_from"] = {"key": "HANDOVER", "name": f"hand-over point of {vid}",
+                                                "lat": v["lat"], "lon": v["lon"]}
+                    job["status"], job["vehicle"], job["hold"] = "pending", None, False
+                    job.setdefault("exclude", []).append(vid)
+                for j in self.jobs.values():                  # orders that were waiting for this vehicle's repair
+                    if j.get("affected_by") == vid:
+                        j.pop("affected_by")
+                del self.vehicles[vid]
+            mention = re.compile(r"\b(?:" + "|".join(map(re.escape, ids)) + r")\b")
+            for aid, a in list(self.approvals.items()):
+                if a["state"] == "pending" and mention.search(f"{a.get('title', '')} {a.get('summary', '')}"):
+                    del self.approvals[aid]
+        self.add_log("Fleet manager", f"{by or 'The company admin'} replaced the sample fleet: {len(ids)} sample "
+                     f"vehicle{'s' if len(ids) != 1 else ''} removed.", "approval")
         return ids
 
     def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None,

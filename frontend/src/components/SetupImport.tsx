@@ -1,7 +1,7 @@
 // Company setup from a file (company admin): vehicles, drivers and depots from a CSV or Excel file.
 // Step 1 reads and checks the file on the server (nothing is saved) and shows the rows and every error with its
 // row and column. Step 2 saves, and only a file without errors can be saved.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FileUp } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -11,7 +11,7 @@ import { Badge, Btn } from './fm'
 
 type Kind = 'depots' | 'vehicles' | 'drivers'
 interface Issue { row: number; column: string | null; message: string }
-interface Preview { summary: string; rows: Record<string, unknown>[]; errors: Issue[]; warnings: Issue[]; ignored: string[] }
+interface Preview { summary: string; rows: Record<string, unknown>[]; errors: Issue[]; warnings: Issue[]; ignored: string[]; replaces?: string[] }
 
 const KINDS: { id: Kind; label: string; help: string; example: string }[] = [
   { id: 'depots', label: 'Depots', help: 'Columns: name, lat, lon (key is optional).', example: 'name,lat,lon\nValmiera yard,57.54,25.42' },
@@ -38,8 +38,21 @@ export function SetupImportDialog({ open, onClose }: { open: boolean; onClose: (
   const [preview, setPreview] = useState<Preview | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [samples, setSamples] = useState(0)          // sample vehicles still on the fleet
+  const [replace, setReplace] = useState(false)      // vehicles: the file replaces the sample fleet
+  useEffect(() => {
+    if (open) api<{ sample_vehicles: number }>('/api/setup').then(d => setSamples(d.sample_vehicles)).catch(() => setSamples(0))
+  }, [open])
+  const replacing = kind === 'vehicles' && replace && samples > 0
 
-  function reset(k?: Kind) { if (k) setKind(k); setFile(null); setPreview(null); setErr(null) }
+  function reset(k?: Kind) { if (k) setKind(k); setFile(null); setPreview(null); setErr(null); setReplace(false) }
+
+  async function check(next: { name: string; b64: string }, rep: boolean) {
+    setBusy(true)
+    try { setPreview(await api<Preview>('/api/setup/preview', { kind, filename: next.name, content_b64: next.b64, replace_sample: rep })) }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
 
   async function choose(f: File | undefined) {
     if (!f) return
@@ -47,18 +60,23 @@ export function SetupImportDialog({ open, onClose }: { open: boolean; onClose: (
     if (f.size > 1_000_000) { setErr('The file is too big (at most 1000 kB).'); return }
     const next = { name: f.name, b64: toBase64(await f.arrayBuffer()) }
     setFile(next)
-    setBusy(true)
-    try { setPreview(await api<Preview>('/api/setup/preview', { kind, filename: next.name, content_b64: next.b64 })) }
-    catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
-    finally { setBusy(false) }
+    await check(next, replacing)
+  }
+
+  async function toggleReplace(on: boolean) {
+    setReplace(on)
+    if (file) await check(file, kind === 'vehicles' && on && samples > 0)
   }
 
   async function save() {
     if (!file) return
     setBusy(true)
     try {
-      const r = await api<{ added: string[]; updated: string[] }>('/api/setup/import', { kind, filename: file.name, content_b64: file.b64 })
-      toast.success(`Saved: ${r.added.length} new, ${r.updated.length} updated ${kind}`)
+      const r = await api<{ added: string[]; updated: string[]; removed?: string[] }>('/api/setup/import',
+        { kind, filename: file.name, content_b64: file.b64, replace_sample: replacing })
+      toast.success(`Saved: ${r.added.length} new, ${r.updated.length} updated ${kind}`
+        + (r.removed?.length ? `; ${r.removed.length} sample vehicles removed` : ''))
+      if (r.removed?.length) setSamples(s => Math.max(0, s - r.removed!.length))
       reset()
       onClose()
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -84,6 +102,19 @@ export function SetupImportDialog({ open, onClose }: { open: boolean; onClose: (
         </div>
         <p className="text-[13px] leading-[1.5]">{k.help} The first row names the columns.</p>
         <pre className="overflow-x-auto rounded-[12px] bg-chip p-2.5 text-[12px]">{k.example}</pre>
+        {kind === 'vehicles' && samples > 0 && (
+          <label className="flex items-start gap-2.5 rounded-[14px] bg-chip p-3 text-[14px]">
+            <input type="checkbox" checked={replace} disabled={busy} onChange={e => toggleReplace(e.target.checked)}
+              className="mt-0.5 size-5 shrink-0 accent-[var(--fm-amber)]" />
+            <span>
+              <b>Replace the {samples} sample vehicles with the vehicles in this file</b>
+              <span className="mt-0.5 block text-[13px] text-muted-ink">
+                The sample vehicles leave the map and the fleet list. Orders they were on go back to the queue (a load on board is
+                handed over where the vehicle is). This stays after a restart.
+              </span>
+            </span>
+          </label>
+        )}
         <label className={cn('flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-line px-4 text-[14px] font-bold hover:border-amber',
           busy && 'pointer-events-none opacity-60')}>
           <FileUp className="size-4" />{file ? `${file.name} · choose another file` : 'Choose a CSV or Excel file'}
@@ -129,7 +160,9 @@ export function SetupImportDialog({ open, onClose }: { open: boolean; onClose: (
           <div className="flex justify-end gap-2">
             <Btn onClick={() => { reset(); onClose() }}>Cancel</Btn>
             <Btn tone="primary" disabled={busy || preview.errors.length > 0 || preview.rows.length === 0} onClick={save}>
-              {preview.errors.length ? 'Fix the errors to save' : `Save ${preview.rows.length} ${kind}`}
+              {preview.errors.length ? 'Fix the errors to save'
+                : preview.replaces?.length ? `Save ${preview.rows.length} ${kind} and remove ${preview.replaces.length} sample vehicles`
+                : `Save ${preview.rows.length} ${kind}`}
             </Btn>
           </div>
         </>}
