@@ -49,6 +49,7 @@ function changeLabel(path: string) {
   if (p.startsWith('/api/approvals/')) return `Decision ${id(/approvals\/([^/]+)/)}`
   if (p.endsWith('/assign')) return `Assign ${id(/orders\/([^/]+)/)}`
   if (p.endsWith('/undo')) return `Undo ${id(/actions\/([^/]+)/)}`
+  if (p.endsWith('/redo')) return `Redo ${id(/actions\/([^/]+)/)}`
   if (p.endsWith('/message')) return `Message ${id(/vehicles\/([^/]+)/)}`
   if (p.endsWith('/energy_stop')) return `Fuel stop ${id(/vehicles\/([^/]+)/)}`
   if (p === '/api/orders') return 'New order'
@@ -219,6 +220,13 @@ export default function App() {
     return !!r?.ok
   }
 
+  async function redoAction(a: AiAction) {
+    const r = await write<{ ok: boolean; done?: string; error?: string }>(`/api/actions/${encodeURIComponent(a.id)}/redo`, {})
+    if (r?.ok) toast.success(`Redone. ${r.done ?? ''}`)
+    else if (r && !r.ok) toast.error(r.error ?? 'Not redone')
+    return !!r?.ok
+  }
+
   if (booting) return null
   if (!user) return <><VehicleSymbols /><Login onSignedIn={setUser} /></>
   if (user.role === 'driver') return null
@@ -291,7 +299,7 @@ export default function App() {
                 onAttention={onAttention} onMessage={setMsgFor} />
             )}
             {page === 'fleet' && <FleetPage state={s} log={feed.log} onSelect={selectVehicle} lastOk={feed.lastOk} />}
-            {page === 'activity' && <ActivityPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onUndo={undoAction} />}
+            {page === 'activity' && <ActivityPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onUndo={undoAction} onRedo={redoAction} />}
             {page === 'orders' && (
               <OrdersPage state={s} canWrite={canWrite} newOrder={newOrder} onNewOrderClose={() => setNewOrder(false)}
                 onWhatIf={o => setWhatIf({ kind: 'order', ...o })} pasteText={pasteText} onPasteOpened={() => setPasteText(null)}

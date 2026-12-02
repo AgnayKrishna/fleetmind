@@ -387,8 +387,9 @@ class World:
     ACTION_KINDS = {"assign": "Assigning orders to vehicles", "reroute": "Rerouting around traffic",
                     "service_trip": "Sending vehicles for service", "customer_notice": "Telling customers about delays"}
 
-    def record_action(self, agent, text, vehicles, undo=None, job=None, kind=None):
+    def record_action(self, agent, text, vehicles, undo=None, job=None, kind=None, redo=None):
         """undo: function(world) -> text saying what happens instead, or None if it is too late.
+        redo: function(world) -> (True, what happened) or (False, why it can't be put back), after an Undo.
         No undo = can't be reversed (e.g. a customer message already sent). kind: one of ACTION_KINDS.
         "decided" is "approved" when this runs while a person's approval is being applied, else "auto"."""
         approval = self.applying_approval()
@@ -397,7 +398,7 @@ class World:
             aid = f"X{self.seq['act']}"
             self.actions[aid] = {"id": aid, "agent": agent, "text": text, "t": clock_str(self.sim),
                                  "vehicles": list(vehicles), "job": job, "state": "done", "kind": kind,
-                                 "reversible": undo is not None, "undo": undo,
+                                 "reversible": undo is not None, "undo": undo, "redo": redo,
                                  "decided": "approved" if approval else "auto", "approval": approval}
             if len(self.actions) > 300:
                 self.actions.pop(next(iter(self.actions)))
@@ -483,9 +484,31 @@ class World:
                      + (f" Reason: {reason}" if reason else ""), "approval")
         return {"ok": True, "id": aid, "instead": instead, "kind": a.get("kind"), "text": a["text"], "agent": a["agent"]}
 
+    def redo_action(self, aid, by=None):
+        """Put an undone AI action back, if that is still possible; otherwise say why not. After a Redo the action
+        is "done" again (and can be undone again)."""
+        with self.lock:
+            a = self.actions.get(aid)
+            if not a:
+                return {"ok": False, "error": "unknown action"}
+            if a["state"] != "undone":
+                return {"ok": False, "error": "only an undone action can be redone"}
+            if not a.get("redo"):
+                return {"ok": False, "error": "this kind of action can't be put back"}
+            ok, text = a["redo"](self)
+            if not ok:
+                a["redo_blocked"] = text
+                return {"ok": False, "error": f"Can't redo: {text}"}
+            a["state"], a["redone_by"], a["redone_at"], a["redone"] = "done", by, clock_str(self.sim), text
+            a.pop("redo_blocked", None)
+        self.add_log("Fleet manager", f"{by or 'Fleet manager'} redid {aid} ({a['agent']}: {a['text']}). {text}",
+                     "approval")
+        return {"ok": True, "id": aid, "done": text}
+
     def actions_view(self):
         with self.lock:
-            return [{k: v for k, v in a.items() if k != "undo"} for a in reversed(self.actions.values())]
+            return [{k: v for k, v in a.items() if k not in ("undo", "redo")} | {"redoable": bool(a.get("redo"))}
+                    for a in reversed(self.actions.values())]
 
     def _undo_assignment(self, vid, jid):
         """Undo for an automatic assignment: only while the vehicle is still on its way to the pickup."""
@@ -502,6 +525,30 @@ class World:
             v["route_token"] += 1           # a route still being calculated is ignored
             return f"{jid} is back in the queue and won't be given to {vid} again; {vid} stops and waits."
         return undo
+
+    def _redo_assignment(self, vid, jid):
+        """Redo for an assignment: give the order to the same vehicle again, if both are still free for it."""
+        def redo(w):
+            v, job = w.vehicles.get(vid), w.jobs.get(jid)
+            if not job:
+                return False, f"{jid} is no longer on the board."
+            if job["status"] != "pending":
+                return False, (f"{jid} has been given to {job['vehicle']} meanwhile." if job.get("vehicle")
+                               else f"{jid} is {job['status'].replace('_', ' ')} now.")
+            if not v:
+                return False, f"{vid} is no longer in the fleet."
+            if v["status"] != "idle" or v.get("job_id"):
+                return False, f"{vid} is busy now ({v['status'].replace('_', ' ')}{', ' + v['job_id'] if v.get('job_id') else ''})."
+            excl = job.get("exclude") or []
+            job["exclude"] = [x for x in excl if x != vid]
+            cands = w.dispatch_candidates(job, origin=job.get("transfer_from"), limit=100)
+            if not any(c["vehicle"] == vid for c in cands):
+                job["exclude"] = excl
+                return False, f"{vid} can't take {jid} any more (driver hours, range, health or size)."
+            job["hold"] = False
+            w.assign(vid, jid)
+            return True, f"{jid} is given to {vid} again."
+        return redo
 
     # ---------------- dispatcher -> driver messages ----------------
     def send_message(self, vid, text, by=None):
@@ -1006,7 +1053,8 @@ class World:
                         f"({c['type']}, {c['deadhead_km']} km away, ETA {c['eta'][-5:]}).")
                 self.add_log("Dispatch Agent", text, "decision")
                 self.record_action("Dispatch Agent", text, [c["vehicle"]],
-                                   undo=self._undo_assignment(c["vehicle"], job["id"]), job=job["id"], kind="assign")
+                                   undo=self._undo_assignment(c["vehicle"], job["id"]), job=job["id"], kind="assign",
+                                   redo=self._redo_assignment(c["vehicle"], job["id"]))
 
     def _propose_assignment(self, job, c):
         """Ask me first (assignments): the job waits on hold until someone approves or skips it."""
@@ -1031,7 +1079,7 @@ class World:
             text = f"Assigned {jid} to {pick['vehicle']} (approved)."
             self.add_log("Dispatch Agent", text, "decision")
             self.record_action("Dispatch Agent", text, [pick["vehicle"]], undo=self._undo_assignment(pick["vehicle"], jid),
-                               job=jid, kind="assign")
+                               job=jid, kind="assign", redo=self._redo_assignment(pick["vehicle"], jid))
 
         self.propose("assign", "Dispatch Agent", f"Assign {jid} to {vid}?",
                      f"{job['weight']:,} kg {job['cargo']}, {job['pickup']['name']} -> {job['dropoff']['name']}. "

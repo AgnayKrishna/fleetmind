@@ -335,6 +335,7 @@ def actions_for(user):
     out = world.actions_view()
     for a in out:
         a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(user, a)
+        a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(user, a)
     return out
 
 
@@ -428,6 +429,19 @@ def undo_action(aid: str, request: Request, body: UndoIn | None = None):
                       f"{world.ACTION_KINDS[r['kind']].lower()}: the AI team will ask before doing it.", "approval")
     r["ask_first"] = sorted(world.ask_first_kinds)
     return r
+
+
+@app.post("/api/actions/{aid}/redo")
+def redo_action(aid: str, request: Request):
+    """After an Undo: put the AI action back if that is still possible; otherwise the answer says why not."""
+    user = request.state.user
+    a = next((x for x in world.actions_view() if x["id"] == aid), None)
+    if not a:
+        return JSONResponse({"ok": False, "error": "unknown action"}, status_code=404)
+    if not can_undo(user, a):
+        return JSONResponse({"ok": False, "error": "you can only redo AI actions on your own trucks"}, status_code=403)
+    r = world.redo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})")
+    return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
 @app.get("/api/whatif")

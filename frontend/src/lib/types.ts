@@ -183,6 +183,12 @@ export interface AiAction {
   undone_at?: string
   undo_reason?: string | null
   kind?: string | null           // assign | reroute | service_trip | customer_notice
+  redoable?: boolean             // after an Undo, Redo can put it back (if still possible)
+  can_redo?: boolean
+  redone_by?: string
+  redone_at?: string
+  redone?: string                // what Redo did
+  redo_blocked?: string          // why the last Redo wasn't possible
 }
 
 /** Company memory: why someone undid an AI action (GET /api/memory). */

@@ -247,6 +247,48 @@ class AgentTeam:
             return f"{vid} stays available for jobs; the Maintenance Agent asks again in 4 hours."
         return undo
 
+    # ================= redo helpers (AI activity: put an undone action back) =================
+    @staticmethod
+    def _redo_reroute(vids, zone_id):
+        """Drive around the incident again, if it is still there and the vehicles are still on the road."""
+        def redo(w):
+            zone = next((z for z in w.zones if z["id"] == zone_id and z.get("until", w.sim + 1) > w.sim), None)
+            if not zone:
+                return False, "the incident is over, so there is nothing to drive around any more."
+            done = []
+            for vid in vids:
+                x = w.vehicles.get(vid)
+                st = x and (x["after_route"] if x["status"] == "routing" else x["status"])
+                t = x and w.target_of(x, st)
+                if not x or st not in MOVING or not t:
+                    continue
+                x["avoid_zones"].add(zone_id)
+                w.request_route(x, t["lat"], t["lon"], st, alternatives=True, pick=1)
+                done.append(vid)
+            if not done:
+                return False, f"{', '.join(vids)} {'is' if len(vids) == 1 else 'are'} no longer driving to that stop."
+            return True, f"{', '.join(done)} drive around {zone['label']} again."
+        return redo
+
+    @staticmethod
+    def _redo_service_trip(vid):
+        """Send the vehicle for service again, if it is free."""
+        def redo(w):
+            v = w.vehicles.get(vid)
+            if not v:
+                return False, f"{vid} is no longer in the fleet."
+            if v["status"] == "to_depot" or v.get("service_pending"):
+                return False, f"{vid} is already on its way for service."
+            if v["status"] != "idle" or v.get("job_id"):
+                return False, (f"{vid} is busy now ({v['status'].replace('_', ' ')}"
+                               f"{', ' + v['job_id'] if v.get('job_id') else ''}). The Maintenance Agent asks again when "
+                               "it is free.")
+            v["service_pending"], v["service_snooze_until"] = True, 0
+            d = loc(v["home"])
+            w.request_route(v, d["lat"], d["lon"], "to_depot")
+            return True, f"{vid} goes to {d['name']} for service again."
+        return redo
+
     # ================= events =================
     def _target_of(self, v):
         return self.w.target_of(v) or loc(v["home"])
@@ -313,7 +355,8 @@ class AgentTeam:
             w.add_log("Route Agent", text, "decision")
             if moved:
                 w.record_action("Route Agent", f"Rerouted {', '.join(moved)} around {zone['label']}.", moved,
-                                undo=self._undo_reroute(moved, zone["id"]), kind="reroute")
+                                undo=self._undo_reroute(moved, zone["id"]), kind="reroute",
+                                redo=self._redo_reroute(moved, zone["id"]))
 
         self._decide("traffic", f"Traffic incident near {place}", situation, "Route Agent", options, rule,
                      [("Fuel & Cost Agent", f"Detour adds {extra_km:.0f} km (about EUR {extra_cost} fuel); a late delivery costs EUR {PRICES['late_penalty_eur']}.")],
@@ -520,7 +563,8 @@ class AgentTeam:
                                                          if c["bumps_job"] else ".")
             w.add_log("Dispatch Agent", text, "decision")
             w.record_action("Dispatch Agent", f"Urgent order {text}", [c["vehicle"]],
-                            undo=w._undo_assignment(c["vehicle"], jid), job=jid, kind="assign")
+                            undo=w._undo_assignment(c["vehicle"], jid), job=jid, kind="assign",
+                            redo=w._redo_assignment(c["vehicle"], jid))
 
         self._decide("urgent_order", f"Urgent order {jid}", situation, "Dispatch Agent", options, rule,
                      [("Route Agent", f"Best ETA {best['eta'][-5:]} vs deadline {clock_str(job['window_end'])[-5:]}."),
@@ -537,7 +581,8 @@ class AgentTeam:
         text = (f"{v['id']} due for service ({max(0, due)} km left, health "
                 f"{v['health']}%). Sent to {d['name']}{' (approved)' if approved else ' while idle'}.")
         w.add_log("Maintenance Agent", text, "decision")
-        w.record_action("Maintenance Agent", text, [v["id"]], undo=self._undo_service_trip(v["id"]), kind="service_trip")
+        w.record_action("Maintenance Agent", text, [v["id"]], undo=self._undo_service_trip(v["id"]), kind="service_trip",
+                        redo=self._redo_service_trip(v["id"]))
 
     def _propose_service(self, v, due):
         """Ask me first (service trips): an approval; Not now snoozes the vehicle for 3 sim hours."""

@@ -70,6 +70,7 @@ PERMISSIONS = [
     ("POST", r"/api/event", ADMIN),
     ("POST", r"/api/approvals/[^/]+", DISPATCH),          # employee: up to the approval limit
     ("POST", r"/api/actions/[^/]+/undo", DISPATCH),       # employee: own trucks only; Ask me first: admin only
+    ("POST", r"/api/actions/[^/]+/redo", DISPATCH),       # puts an undone action back (same rule as undo)
     ("GET", r"/api/memory", STAFF),                       # reasons for undos, and which kinds need approval
     ("GET", r"/api/autonomy", STAFF),                     # autonomy and Undo rates per week (no money in it)
     ("GET", r"/api/report/savings(?:\.csv|/weeks)?", ADMIN),   # weekly savings report: fuel saved (money), CSV

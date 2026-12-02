@@ -4,7 +4,7 @@
 // Learning from Undo: Undo asks why, and the reason is kept as company memory (the agents read it next
 // time). The company admin can tick "Ask me first next time", which makes that kind of action an approval.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Undo2 } from 'lucide-react'
+import { Redo2, Undo2 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { personOf, TEAM, hhmm } from '@/lib/fleet'
@@ -49,10 +49,11 @@ function undoHint(a: AiAction, role: string) {
   return 'Not allowed for your role.'
 }
 
-export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
+export function ActivityPage({ state, log, onUndo, onRedo, onSelectVehicle }: {
   state: FleetState
   log: LogEntry[]
   onUndo: (a: AiAction, reason: string, askFirst: boolean) => Promise<boolean>
+  onRedo: (a: AiAction) => Promise<boolean>
   onSelectVehicle: (id: string) => void
 }) {
   const actions = state.actions
@@ -80,6 +81,10 @@ export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
       const ok = await onUndo(a, reason, ask)
       if (ok) { setUndoFor(null); loadMemory() }
     } finally { setBusy(null) }
+  }
+  async function redo(a: AiAction) {
+    setBusy(a.id)
+    try { await onRedo(a) } finally { setBusy(null) }
   }
   async function toggleAskFirst(kind: string) {
     const next = askFirst.has(kind) ? [...askFirst].filter(x => x !== kind) : [...askFirst, kind]
@@ -136,9 +141,18 @@ export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
                   <div className="mt-0.5 text-[13px] text-muted-ink">{personOf(a.agent)}, {hhmm(a.t)}{a.vehicles.length ? ` · ${a.vehicles.join(', ')}` : ''}</div>
                   {u ? <div className="mt-1 text-[13px] font-bold text-muted-ink">Undone by {a.undone_by?.split(' (')[0] ?? 'you'}: {a.instead}{a.undo_reason ? ` Why: “${a.undo_reason}”` : ''}</div>
                     : !a.reversible && <div className="mt-1 text-[13px] font-bold text-[var(--fm-park-text)]">Already done, can’t be undone</div>}
+                  {!u && a.redone && <div className="mt-1 text-[13px] font-bold text-good-text">Redone by {a.redone_by?.split(' (')[0] ?? 'you'}: {a.redone}</div>}
+                  {u && a.redo_blocked && <div className="mt-1 text-[13px] font-bold text-watch-text">Can’t redo: {a.redo_blocked}</div>}
                 </div>
                 <div className="flex gap-2">
                   <Btn size="sm" className="min-h-10" onClick={() => setSelId(a.id)} aria-pressed={on}>Details</Btn>
+                  {u && a.redoable && (
+                    <Btn size="sm" tone="outline" className="min-h-10 bg-[var(--fm-solid)] font-extrabold" disabled={!a.can_redo || busy === a.id}
+                      title={a.can_redo ? `Redo: put back “${a.text}” if still possible` : undoHint({ ...a, state: 'done', can_undo: false }, state.me.role) ?? ''}
+                      onClick={() => redo(a)}>
+                      {busy === a.id ? 'Redoing…' : 'Redo'}
+                    </Btn>
+                  )}
                   {a.reversible && !u && (
                     <Btn size="sm" tone="outline" className="min-h-10 bg-[var(--fm-solid)] font-extrabold" disabled={!a.can_undo || busy === a.id}
                       title={undoHint(a, state.me.role) ?? `Undo: ${a.text}`} onClick={() => undo(a)}>
@@ -194,6 +208,9 @@ export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
               <p className="rounded-[12px] bg-chip p-3 text-[14px]"><b>Undone by {sel.undone_by}</b> at {sel.undone_at && hhmm(sel.undone_at)}. {sel.instead}
                 {sel.undo_reason && <><br /><span className="text-muted-ink">Why:</span> {sel.undo_reason}</>}</p>
             )}
+            {sel.state === 'done' && sel.redone && (
+              <p className="rounded-[12px] bg-good-tint p-3 text-[14px] text-good-text"><b>Redone by {sel.redone_by}</b> at {sel.redone_at && hhmm(sel.redone_at)}. {sel.redone}</p>
+            )}
             <section aria-label="What the team learned">
               <h3 className="mb-2 text-[14px] font-extrabold">What the team learned{memory.length ? ` (${memory.length})` : ''}</h3>
               {memory.length === 0 ? (
@@ -217,6 +234,18 @@ export function ActivityPage({ state, log, onUndo, onSelectVehicle }: {
                   <Undo2 className="size-4" />{busy === sel.id ? 'Undoing…' : 'Undo'}
                 </button>
                 {undoHint(sel, state.me.role) && <p className="text-[13px] text-muted-ink">{undoHint(sel, state.me.role)}</p>}
+              </div>
+            )}
+            {sel.state === 'undone' && sel.redoable && (
+              <div className="flex flex-col gap-2">
+                <button disabled={!sel.can_redo || busy === sel.id} onClick={() => redo(sel)}
+                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-[12px] bg-ink text-[15px] font-extrabold text-[var(--fm-solid)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber disabled:opacity-45">
+                  <Redo2 className="size-4" />{busy === sel.id ? 'Redoing…' : 'Redo'}
+                </button>
+                <p className="text-[13px] text-muted-ink">
+                  {sel.redo_blocked ? `Can’t redo: ${sel.redo_blocked}` : sel.can_redo ? 'Puts the action back if it is still possible; otherwise says why not.'
+                    : undoHint({ ...sel, state: 'done', can_undo: false }, state.me.role)}
+                </p>
               </div>
             )}
             {!sel.reversible && <p className="text-[13px] text-muted-ink">{undoHint(sel, state.me.role)}</p>}
