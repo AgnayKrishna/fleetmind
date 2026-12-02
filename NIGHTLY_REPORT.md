@@ -525,7 +525,7 @@ Newest at the bottom.
 
 **Setup:** the working tree was clean, I was on `nightly`, and `git merge main` said "Already up to date". At the start: 259 tests passed.
 
-**Done: tasks 1–6 of the Tonight list, one commit each** (status of tasks 7–11 is at the end of this section)
+**Done: tasks 1–8 of the Tonight list, one commit each. Not done: tasks 9–11** (see "Not done tonight" below)
 
 - [x] **Savings report bug** (`e8785a2`).
   - **Cause:** the code is correct. `GET /api/report/savings` and `.csv` have an admin rule, and an admin gets 200 in the tests. "not allowed" is the answer for a route **the server has no rule for at all**, so the server you were talking to was older than the dashboard. Likely: a local server started before the 2026-11-30 night and not restarted, or GitHub Pages talking to the Render backend, which deploys `main` (`main` is far behind `nightly` and has no savings report).
@@ -560,10 +560,105 @@ Newest at the bottom.
   - **Numbers:** `FM-<year>-0001`, `FM-<year>-0002`, … per company, with no gaps (taken under the database write lock). Asking again for the same order gives the same invoice and number.
   - **Never sent:** it is only made when you press the button, and only shown, printed or downloaded. A test fails if making an invoice touches the network.
   - The printable page is HTML (A4 print styles). Download saves that HTML; **there is no PDF file** (that would need a new package), but the browser's Print → "Save as PDF" makes one.
+- [x] **Redo in AI activity** (`59362c6`).
+  - After an Undo, the row and the details panel have a **Redo** button. It follows the same rule as Undo: the admin, or a dispatcher on their own trucks. The endpoint is `POST /api/actions/{id}/redo`.
+  - **Assignment:** the order goes back to the same vehicle if the order is still waiting and the vehicle is free and still able to take it (driver hours, range, health, size). Otherwise it says why, e.g. "Can't redo: J12 has been given to LV-T07 meanwhile" or "LV-V03 is busy now (to pickup, J15)".
+  - **Reroute:** the vehicles go back around the incident while it lasts and they are still driving to that stop. Otherwise it says "the incident is over…".
+  - **Service trip:** the vehicle is sent again if it is free. Otherwise it says "busy now… the Maintenance Agent asks again when it is free".
+  - Customer notices can't be undone, so they have no Redo.
+  - A redone action shows "Redone by …" and can be undone again. When Redo isn't possible, the reason stays on the row ("Can't redo: …").
+  - A Redo does not take the undo back out of the autonomy metrics (see question 4).
+- [x] **Delivery photos** (`6655aab`).
+  - **Driver page:**
+    - The phone shrinks each photo to about 1600 px JPEG (this also turns iPhone HEIC into JPEG) and **sends it straight away**. Each thumbnail says "Photo sent", "Photo waits for signal" or "Photo not sent".
+    - Without signal, the photos wait on the phone. They go before the Delivered action, also from the offline queue.
+    - If the phone's storage is full, the waiting actions are kept and the photos are dropped.
+  - **Server:** `POST /api/driver/photo` (drivers only) checks:
+    - **at most 5 MB** per photo, and at most 10 photos per order;
+    - that the bytes are **really a JPEG, PNG or WebP**: it reads the file's own signature, not the name or the browser's type.
+    - Files go to `PHOTO_DIR` (default `backend/photos/`, in `.gitignore`) as `<order>/<random id>.<jpg|png|webp>`. Ids are checked, so a path can't leave that folder.
+  - **Office:** a delivered order on the Orders board has a **Photos (N)** button. It shows the photos to the **company admin and dispatchers** (`GET /api/orders/{id}/photos/{photo}`). The guest, support and drivers get 403.
+  - **⚠ Render:** the free plan's disk is **wiped on every redeploy or restart**, so photos don't last there. The viewer then says "no longer on the server". Real use needs a paid persistent disk mounted at `PHOTO_DIR`, or object storage (question 5).
 
-**Tests:** `AGENT_MODE=rules .venv/Scripts/python.exe -m pytest tests -q` → **320 passed** after task 6 (259 at the start). I ran the tests and the build (`npm --prefix frontend run build`, which includes the TypeScript check) before every commit. `lint` shows only the 4 warnings in `FleetMap.tsx` that were already there. No paid API, Telegram, OSRM or other outside service was called by the tests.
-- `test_service_trips_ask_first` failed once in the full run after task 1 and passed when run on its own (the known flaky test).
+**Not done tonight** (still open in NIGHTLY_TODO.md, in order)
+- [ ] **LV / RU / EN everywhere:** not started.
+  - It means moving every string on every screen (about 20 components) into translations, plus a language setting per user. I couldn't finish that properly in what was left of this run, and a half-translated app would be worse than none. Tasks 10 and 11 come after it in the list, so I stopped here.
+  - Only the driver page has LV/RU/EN already. I added 3 new driver strings there. **Please have a native speaker check them:**
+    - LV: "Foto nosūtīts / Foto gaida signālu / Foto nav nosūtīts"
+    - RU: "Фото отправлено / Фото ждёт сигнала / Фото не отправлено"
+- [ ] **Phone, tablet and accessibility:** not started (it comes after task 9).
+- [ ] **Final frontend walkthrough:** not started (it comes after task 9).
+
+**Tests:** `AGENT_MODE=rules .venv/Scripts/python.exe -m pytest tests -q` → **335 passed** after the last task (259 at the start, so 76 new). Before every commit I ran the tests and the build (`npm --prefix frontend run build`, which includes the TypeScript check). `lint` shows only the 4 warnings in `FleetMap.tsx` that were already there. No test called a paid API, Telegram, OSRM or any other outside service.
+- `test_service_trips_ask_first` failed once in the full run after task 1 and passed when run on its own. This is the known flaky test from the rules.
+- **Another flaky test, also there before tonight:** `test_setup_import::test_depots_then_vehicles_then_drivers_from_csv_and_excel` failed once in a full run after task 7. It passed in the next two full runs and on its own.
+  - Cause: it checks that a newly imported vehicle is still "idle", but the app's live simulation keeps running during the tests and can give that vehicle an order first.
+  - Pausing the live world during that test would fix it.
+- **Graphify:** `graphify.exe update .` ran from Bash after every task and worked each time.
 
 **Changes to existing tests (please look)**
 - `test_routing`: the fixture now uses a throwaway route cache, and the "straight line" test clears the saved file too (otherwise the saved road route is used, which is the new, wanted behaviour). Its fixture also stops the app's own running simulation from routing through the fake HTTP. Before, `test_routing.py` failed when run on its own.
 - `test_telegram::test_api_while_off`: `/api/telegram` has two new fields (`company_on`, `summary_at`).
+
+**Limits**
+- **Savings report:** if the "not allowed" came from GitHub Pages talking to Render, it will stay until `main` gets these changes. Only you merge into `main`.
+- **Stored route:** it is hand-made (task 2). The test proves that trucks follow the geometry they get. With a real OSRM answer, that geometry is the real roads.
+- **Problem cards:** "late if it waits" is a rough estimate: straight line × 1.25 at 62 km/h, starting after the repair.
+- **Replacing the sample fleet:** the demo dispatcher's 12 assigned trucks and the demo driver accounts (LV-T01, LV-V01) still point at sample vehicles.
+  - After a replacement, the dispatcher has no trucks of their own, and the driver page says "no vehicle is linked".
+  - You can reassign the dispatcher's trucks (`POST /api/users/{username}/trucks`). The demo driver accounts can't be linked to your own vehicles yet.
+- **Telegram summary time** is in UTC, as before. Riga is UTC+2 in winter and UTC+3 in summer.
+- **Invoices:** HTML, not PDF. One invoice per order (no credit notes or corrections yet). The price is taken as before VAT.
+
+**What to test in the browser** (restart the server first, see task 1; sign in at `/` as `admin` unless a step says otherwise)
+1. **Savings report:**
+   - Open Reports. The report loads, with no "not allowed".
+   - Below it, "Past weeks' reports" lists 12 weeks. **Open** switches the report to that week. **CSV** downloads `fleetmind-savings-<week>.csv`.
+2. **Trucks follow the roads** (no TomTom/HERE key, or `ROUTING_PROVIDER=osrm`):
+   - Zoom in on a moving truck. It follows the road bends instead of cutting corners.
+   - After a restart, `backend/route_cache.json` exists and repeated trips get their route at once.
+   - Without internet, new trips become straight lines. Roads come back when the connection does.
+3. **Breakdowns in Needs you:**
+   - Simulate a breakdown with a loaded truck selected. The card lists the order ("load on board", deadline) and "Suggested fix: Approve the AI team's plan: …" with **Review**.
+   - Reject that approval. The card now suggests "Send LV-… for J…", and its button assigns the order.
+   - Sign in as `employee` and check the same card in My shift.
+   - What if… → a loaded truck breaks down, repair 600 min. The result shows "Suggested fix … With this fix: N late instead of M". Needs you gets a "What-if, not real" card with Dismiss.
+4. **Replace the sample fleet:** use a copy of the database (`DATABASE_URL`), because there is no "bring the sample fleet back" yet.
+   - Fleet → Import from file → Vehicles. Tick "Replace the 30 sample vehicles…" and choose a 2-row CSV (`id,type,home depot`). The preview and the button say that 30 sample vehicles will be removed.
+   - Save. Only your vehicles remain on the map and in Fleet, and the orders they were on are back on the board.
+   - Restart. It stays like that.
+   - Check `render.yaml` before applying it on Render. Render will ask for each password value.
+5. **Settings:**
+   - Fill in the company details, with VAT number `LV40003012345`. `LV123` is refused, and then nothing is saved.
+   - Change a pricing rate and the approval limit.
+   - Flip an Ask me first switch. AI activity shows the same.
+   - Turn Telegram off and set a summary time.
+   - The users table lists the demo accounts.
+   - As `employee` or the guest there is no Settings tab, and `/#settings` goes to the home screen.
+6. **Invoices:**
+   - Without the step 5 details, Reports → Invoices asks for them first.
+   - With them, press Make invoice on a delivered order. Check the number (FM-2026-000N), the 21% VAT and the totals.
+   - **Print** opens the print dialog (allow pop-ups). **Download** saves `invoice-….html`.
+   - The next invoice's number is one higher. Making the same order's invoice again keeps its number.
+7. **Redo:**
+   - In AI activity, Undo an assignment, then Redo it. The order goes back to the same truck.
+   - Undo another one, assign that order to a different truck on Orders, then Redo. It says "Can't redo: … has been given to … meanwhile".
+8. **Delivery photos** (on a phone, as `driver`; speed up the sim so the truck gets a job):
+   - At delivery, add 2 camera photos. Each says "Photo sent". Finish the delivery.
+   - As `admin` or `employee`: Orders → Delivered → that order → **Photos (2)** shows them.
+   - In airplane mode a photo says "Photo waits for signal". Both the photo and the delivery are sent when the signal comes back.
+   - The guest has no Photos button.
+
+**Questions**
+1. **Savings report:** where did you see "not allowed": on your PC (`run.bat`), or on GitHub Pages with Render? If it was Render, the fix needs `nightly` merged into `main`.
+2. **Invoices:**
+   - Is the order price before VAT, as I assumed, or does it include VAT?
+   - Should the number prefix be something other than "FM", e.g. your company's initials?
+   - Is 14 days the right payment term?
+3. **Sample fleet:** should there be a "bring the sample fleet back" button in Settings, or is replacing it one-way?
+4. **Redo and metrics:** should a Redo take the undo back out of the Undo rate? Right now it stays counted.
+5. **Photos on Render:** a persistent disk costs money, so I didn't add one. Should photos go to a paid disk or object storage later, or is losing them on redeploy fine for the demo?
+6. **Languages (task 9):**
+   - Should the dashboard's language be saved per user in the database, or kept in the browser like the driver page?
+   - Should company data (place names, cargo) stay exactly as typed?
+7. **Earlier questions (2026-11-30):** tonight's work answers Q1 (replace the sample fleet), Q5 (`render.yaml`) and the second half of Q4 (summary time is now a company setting). Q2, Q3 and the first half of Q4 are still open.
