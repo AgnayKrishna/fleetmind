@@ -104,7 +104,11 @@ async def require_role(request: Request, call_next):
         return await call_next(request)        # CORS preflight and the static dashboard files
     found, roles = auth.rule_for(request.method, path)
     if not found:
-        return JSONResponse({"ok": False, "error": "not allowed"}, status_code=403)
+        # Deny by default. The usual cause in practice is a server older than the dashboard (a process started
+        # before an update, or a deploy of an older branch), so say that instead of a bare "not allowed".
+        return JSONResponse({"ok": False, "error": f"not allowed: this server doesn't know {request.method} {path}. "
+                             "If the dashboard was just updated, restart the server or deploy the same version."},
+                            status_code=403)
     user = sessions.get(auth.token_from(request))
     request.state.user = user
     if roles is auth.OPEN:
@@ -602,6 +606,22 @@ def savings(week: str | None = None):
     if r is None:
         return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
     return r
+
+
+@app.get("/api/report/savings/weeks")
+def savings_weeks():
+    """Past weeks' reports at a glance (newest first): the four figures per week, each downloadable as CSV."""
+    store.sync(world)
+    weeks = autonomy_weeks(12)
+    counts = store.autonomy_counts([w["week"] for w in weeks])
+    name = company_settings()["company_name"]
+    out = []
+    for w in weeks:
+        r = report.build(w, store.report_events(w["week"]), counts.get(w["week"], {}), world.ACTION_KINDS, name,
+                         simulated=world.SIMULATED)
+        out.append({k: w[k] for k in ("week", "label", "from", "to")} | {"sample": r["sample"]}
+                   | {f["id"]: f["value"] for f in r["figures"]})
+    return {"ok": True, "company": name, "weeks": out}
 
 
 @app.get("/api/report/savings.csv")

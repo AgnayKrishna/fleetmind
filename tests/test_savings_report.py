@@ -133,8 +133,55 @@ def test_api_admin_only_with_csv_and_week_choice():
         assert cl.get("/api/report/savings.csv").status_code == 403, user
 
 
+def test_admin_is_allowed_on_every_report_route():
+    """The bug: as admin the report said "not allowed" (a route the server had no rule for). Each route the
+    report uses must have a rule that lets the company admin in, and the admin must actually get through."""
+    admin = client_for("admin")
+    for path in ("/api/report/savings", "/api/report/savings.csv", "/api/report/savings/weeks"):
+        found, roles = auth.rule_for("GET", path)
+        assert found and "logistics_admin" in roles, path
+        assert admin.get(path).status_code == 200, path
+
+
+def test_past_weeks_list_with_a_csv_for_each():
+    admin = client_for("admin")
+    d = admin.get("/api/report/savings/weeks").json()
+    assert d["ok"] and len(d["weeks"]) == 12
+    first = d["weeks"][0]
+    assert set(first) >= {"week", "label", "from", "to", "sample", "fuel_saved", "late_avoided", "auto_decisions",
+                          "planning_time"}
+    assert first["week"] == admin.get("/api/report/savings").json()["week"]          # newest first
+    for w in (d["weeks"][0], d["weeks"][5], d["weeks"][-1]):
+        c = admin.get(f"/api/report/savings.csv?week={w['week']}")
+        assert c.status_code == 200 and w["week"] in c.headers["content-disposition"] and w["week"] in c.text
+    for user in ("employee", "guest", "super", "driver"):
+        assert client_for(user).get("/api/report/savings/weeks").status_code == 403, user
+
+
+def test_unknown_route_says_the_server_may_be_older():
+    r = client_for("admin").get("/api/report/nothing-here")
+    assert r.status_code == 403
+    assert r.json()["error"].startswith("not allowed") and "restart the server" in r.json()["error"]
+
+
+def test_every_api_path_the_dashboard_calls_has_a_rule():
+    """A dashboard calling a path the server has no rule for shows "not allowed" to everyone."""
+    import re
+    src = Path(__file__).resolve().parent.parent / "frontend" / "src"
+    missing = []
+    for f in src.rglob("*.ts*"):
+        for m in re.finditer(r"['`](/api/[A-Za-z0-9_/.\-]*)", f.read_text(encoding="utf-8")):
+            p = m.group(1)
+            if p.endswith("/") or p == "/api/map/tile":          # the start of a longer path built in code
+                continue
+            if not any(auth.rule_for(meth, p)[0] for meth in ("GET", "POST")):
+                missing.append(f"{f.name}: {p}")
+    assert not missing, missing
+
+
 def test_savings_report_in_bundle():
     from tests.test_frontend import bundle
     _, js = bundle()
-    for needle in ("Savings report", "/api/report/savings", "How it was worked out", "Export CSV", "print"):
+    for needle in ("Savings report", "/api/report/savings", "How it was worked out", "Export CSV", "print",
+                   "Past weeks' reports", "/api/report/savings/weeks"):
         assert needle in js, needle

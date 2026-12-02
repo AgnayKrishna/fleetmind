@@ -72,7 +72,8 @@ PERMISSIONS = [
     ("POST", r"/api/actions/[^/]+/undo", DISPATCH),       # employee: own trucks only; Ask me first: admin only
     ("GET", r"/api/memory", STAFF),                       # reasons for undos, and which kinds need approval
     ("GET", r"/api/autonomy", STAFF),                     # autonomy and Undo rates per week (no money in it)
-    ("GET", r"/api/report/savings(?:\.csv)?", ADMIN),     # weekly savings report: fuel saved (money), CSV export
+    ("GET", r"/api/report/savings(?:\.csv|/weeks)?", ADMIN),   # weekly savings report: fuel saved (money), CSV
+                                                               # export, past weeks' list
     ("GET", r"/api/whatif", STAFF),                       # runs on a copy, changes nothing (costs stripped for super)
     ("POST", r"/api/demo/sample", ADMIN),                 # demo tour: adds orders tagged "sample"
     ("POST", r"/api/demo/sample/remove", ADMIN),          # end of the tour: takes them out again

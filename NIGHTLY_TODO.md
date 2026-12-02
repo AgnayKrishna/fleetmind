@@ -7,7 +7,7 @@ The owner and Claude plan this list each evening.
 
 Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and move on. Write a "What to test in the browser" checklist for each task in NIGHTLY_REPORT.md.
 
-- [ ] **Savings report bug.** As admin it shows "Couldn't load the savings report: not allowed". Fix the permission, add a test, and add a list of past weeks' reports with a CSV download for each.
+- [x] **Savings report bug.** As admin it shows "Couldn't load the savings report: not allowed". Fix the permission, add a test, and add a list of past weeks' reports with a CSV download for each.
 - [ ] **Trucks follow the roads.** Use OSRM's free road geometry (no key) for the simulated trucks' movement, cached, with straight lines only as a fallback if OSRM fails. Add a test with a stored route.
 - [ ] **Breakdowns in Needs you.** A simulated breakdown, or a what-if with late deliveries, shows as a problem card with the affected deliveries and a suggested fix.
 - [ ] **Replace the sample fleet.** An option in Import from file to replace the 30 sample vehicles. Add PUBLIC_DEMO=1 and the FLEETMIND_PW_* variables to render.yaml, marked "set in the dashboard".

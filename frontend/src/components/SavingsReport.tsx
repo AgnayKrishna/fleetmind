@@ -14,6 +14,10 @@ interface Report {
   figures: Figure[]; by_kind: { kind: string; label: string; auto: number; minutes_each: number; minutes: number }[]
   weeks: { week: string; label: string }[]
 }
+interface PastWeek {
+  week: string; label: string; from: string; to: string; sample: boolean
+  fuel_saved: number; late_avoided: number; auto_decisions: number; planning_time: number
+}
 
 function show(f: Figure) {
   if (f.unit === 'EUR') return eur(f.value)
@@ -30,15 +34,18 @@ export function SavingsReport() {
       .catch(e => setErr(e instanceof Error ? e.message : String(e)))
   }, [week])
   useEffect(() => { load() }, [load])
+  const [past, setPast] = useState<PastWeek[] | null>(null)
+  useEffect(() => {
+    api<{ weeks: PastWeek[] }>('/api/report/savings/weeks').then(d => setPast(d.weeks)).catch(() => setPast(null))
+  }, [])
 
-  async function exportCsv() {
-    if (!r) return
+  async function exportCsv(wk: string) {
     try {
-      const res = await fetch(`${API}/api/report/savings.csv?week=${encodeURIComponent(r.week)}`, { headers: authHeaders() })
+      const res = await fetch(`${API}/api/report/savings.csv?week=${encodeURIComponent(wk)}`, { headers: authHeaders() })
       if (!res.ok) throw new Error(`Error ${res.status}`)
       const a = document.createElement('a')
       a.href = URL.createObjectURL(await res.blob())
-      a.download = `fleetmind-savings-${r.week}.csv`
+      a.download = `fleetmind-savings-${wk}.csv`
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -57,7 +64,7 @@ export function SavingsReport() {
             className="min-h-9 rounded-[10px] border border-line bg-chip px-2 text-[13px] font-bold">
             {r.weeks.map((w, i) => <option key={w.week} value={w.week}>{i === 0 ? `This week (${w.label})` : w.label}</option>)}
           </select>
-          <Btn size="sm" onClick={exportCsv}><Download className="size-4" />Export CSV</Btn>
+          <Btn size="sm" onClick={() => exportCsv(r.week)}><Download className="size-4" />Export CSV</Btn>
           <Btn size="sm" onClick={() => window.print()}><Printer className="size-4" />Print</Btn>
         </div>
       </div>
@@ -92,6 +99,40 @@ export function SavingsReport() {
           ))}
         </tbody>
       </table>
+      {past && past.length > 0 && (
+        <section className="no-print mt-4" aria-label="Past weeks' reports">
+          <h2 className="text-[16px] font-extrabold">Past weeks' reports</h2>
+          <div className="scroll-thin overflow-x-auto">
+            <table className="mt-1.5 w-full min-w-[560px] text-left text-[13px]">
+              <thead className="text-muted-ink">
+                <tr><th className="py-1">Week</th><th className="py-1 text-right">Fuel saved</th>
+                  <th className="py-1 text-right">Late avoided</th><th className="py-1 text-right">Automatic decisions</th>
+                  <th className="py-1 text-right">Planning time</th><th className="py-1"><span className="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody>
+                {past.map((p, i) => (
+                  <tr key={p.week} className={cn('border-t border-line', p.week === r.week && 'bg-chip')}>
+                    <td className="py-1.5 font-bold">{i === 0 ? `This week (${p.label})` : p.label}
+                      <span className="ml-1 font-normal text-muted-ink">{p.week}</span></td>
+                    <td className="py-1.5 text-right tabular-nums">{eur(p.fuel_saved)}</td>
+                    <td className="py-1.5 text-right tabular-nums">{p.late_avoided}</td>
+                    <td className="py-1.5 text-right tabular-nums">{p.auto_decisions}</td>
+                    <td className="py-1.5 text-right tabular-nums">{p.planning_time} h</td>
+                    <td className="py-1.5 text-right">
+                      <div className="flex justify-end gap-1.5">
+                        <Btn size="sm" onClick={() => setWeek(p.week)} disabled={p.week === r.week}
+                          aria-label={`Open the report for ${p.label}`}>Open</Btn>
+                        <Btn size="sm" onClick={() => exportCsv(p.week)} aria-label={`Download CSV for ${p.label}`}>
+                          <Download className="size-4" />CSV</Btn>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </Panel>
   )
 }
