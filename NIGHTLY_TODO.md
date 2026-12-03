@@ -15,10 +15,13 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **Invoices (admin only).** From a delivered order, a printable and downloadable invoice with the company details from settings, Latvian VAT at 21%, and numbering per company. Never sent automatically. Add tests.
 - [x] **Redo in AI activity.** After an Undo, Redo puts the action back if still possible, otherwise explains why not. Add tests.
 - [x] **Delivery photos.** The driver page uploads the actual photos, stored on the server disk with a size limit and image-type check, and the admin and dispatcher can view them on the order. Note in the report that Render's disk is wiped on redeploy.
+- [ ] **Invoice as PDF.** A "Download PDF" button on each invoice that gives a real PDF file, with the same content as the printed invoice. Use a Python library already installed or one that installs with pip. Add a test.
+
+## Later
+
 - [ ] **LV / RU / EN everywhere.** A language switch for the whole app, remembered per user, covering every screen. Mark the LV and RU text for a native-speaker check.
 - [ ] **Phone, tablet and accessibility.** Check every admin, employee and driver screen at 390 px and 768 px in the headless browser, fix anything cut off or overlapping, and check dark-mode contrast, keyboard focus and screen-reader labels.
 - [ ] **Final frontend walkthrough.** Go through every screen as admin, employee, guest and driver in the headless browser, fix small problems, and list anything bigger in the report as "frontend not finished".
-- [ ] **Invoice as PDF.** A "Download PDF" button on each invoice that gives a real PDF file, with the same content as the printed invoice. Use a Python library already installed or one that installs with pip. Add a test.
 - [ ] **Prices exclude VAT.** Order prices and quotes are without VAT. Label them "excl. VAT" everywhere money is shown, and invoices add 21% on top. Add a test.
 
 ## Daytime (DAY mode, 1-2 tasks only)
