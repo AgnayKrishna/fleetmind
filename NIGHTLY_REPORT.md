@@ -664,3 +664,26 @@ Newest at the bottom.
 7. **Earlier questions (2026-11-30):** tonight's work answers Q1 (replace the sample fleet), Q5 (`render.yaml`) and the second half of Q4 (summary time is now a company setting). Q2, Q3 and the first half of Q4 are still open.
 
 **Push:** `git push origin nightly` worked (8dda13c..a8760d4), and this line was pushed after it. `main` was not touched.
+
+---
+
+## Night run 2026-12-03 (mode: NIGHT): blocked, no tasks done
+
+**Tasks done:** none. **Tasks 9 to 13 are still on the list for tomorrow.**
+
+**Why I stopped:** this run could not run Python.
+- `python` is only the Windows Store shortcut and fails with "Python was not found" (exit 49).
+- `py` and the Graphify path need an approval prompt. Nobody can answer one in an unattended run.
+- The rules say to run the tests before every commit. I did not want to commit code I could not test, especially a PDF library and the VAT changes to prices and invoices.
+- The start-up checks passed: the working tree was clean, I was on `nightly`, and `git merge main` said "Already up to date".
+
+**What the owner should check**
+- Run `python --version` in the same terminal that `night.bat` uses. If it fails, turn off the Store alias (Settings > Apps > Advanced app settings > App execution aliases), or point `night.bat` at the full path of the real Python.
+- Check that the unattended run is allowed to run Python and `graphify.exe` without a prompt. The permission settings for night runs probably need those commands allowed. The 2026-12-02 night did run them. The last commit, "Night runs use sonnet instead of opus", may have changed how this run starts.
+
+**Notes for tomorrow's run**
+- Task 9 (languages) is the biggest. The UI is about 4,700 lines, and `frontend/src/driver/i18n.ts` already has a working LV/RU/EN pattern to build on.
+- Tasks 12 and 13 are small and can be done first if task 9 is too big for one run. Task 12 needs a PDF library. None of reportlab, fpdf or weasyprint is confirmed installed. I couldn't check.
+- Task 13: `backend/invoices.py` already treats `price_eur` as before VAT and adds 21% on top. The work is to add "excl. VAT" labels wherever money shows in the UI (Orders, quotes, Overview and others), plus a test.
+
+**Questions:** the open questions from the 2026-12-02 report are unchanged (per-user language storage, price including or excluding VAT, invoice prefix, payment term).
