@@ -768,6 +768,16 @@ def invoice_html(number: str, download: bool = False):
     return Response(invoices.to_html(inv), media_type="text/html; charset=utf-8", headers=headers)
 
 
+@app.get("/api/invoices/{number}.pdf")
+def invoice_pdf(number: str):
+    """The same invoice as a PDF file (always a download)."""
+    inv = store.invoice(number)
+    if not inv:
+        return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
+    return Response(invoices.to_pdf(inv), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="invoice-{inv["number"]}.pdf"'})
+
+
 @app.get("/api/invoices/{number}")
 def invoice_get(number: str):
     inv = store.invoice(number)

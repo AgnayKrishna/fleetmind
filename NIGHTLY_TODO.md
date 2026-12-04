@@ -15,7 +15,7 @@ Commit after each task. If one is blocked, note why in NIGHTLY_REPORT.md and mov
 - [x] **Invoices (admin only).** From a delivered order, a printable and downloadable invoice with the company details from settings, Latvian VAT at 21%, and numbering per company. Never sent automatically. Add tests.
 - [x] **Redo in AI activity.** After an Undo, Redo puts the action back if still possible, otherwise explains why not. Add tests.
 - [x] **Delivery photos.** The driver page uploads the actual photos, stored on the server disk with a size limit and image-type check, and the admin and dispatcher can view them on the order. Note in the report that Render's disk is wiped on redeploy.
-- [ ] **Invoice as PDF.** A "Download PDF" button on each invoice that gives a real PDF file, with the same content as the printed invoice. Use a Python library already installed or one that installs with pip. Add a test.
+- [x] **Invoice as PDF.** A "Download PDF" button on each invoice that gives a real PDF file, with the same content as the printed invoice. Use a Python library already installed or one that installs with pip. Add a test.
 
 ## Later
 

@@ -1,8 +1,8 @@
 // Invoices (company admin): make an invoice for a delivered order, then print it or download it. Company details
 // come from Settings, VAT is Latvian 21%, numbers run on per company. Nothing is ever sent to the customer.
-// GET /api/invoices, POST /api/invoices, GET /api/invoices/{number}.html
+// GET /api/invoices, POST /api/invoices, GET /api/invoices/{number}.html, GET /api/invoices/{number}.pdf
 import { useCallback, useEffect, useState } from 'react'
-import { Download, FileText, Printer } from 'lucide-react'
+import { Download, FileDown, FileText, Printer } from 'lucide-react'
 import { toast } from 'sonner'
 import { API, api, authHeaders } from '@/lib/api'
 import { eur } from '@/lib/fleet'
@@ -54,6 +54,19 @@ export function Invoices({ onSettings }: { onSettings?: () => void }) {
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
   }
 
+  async function pdf(inv: Invoice) {
+    setBusy(inv.number)
+    try {
+      const res = await fetch(`${API}/api/invoices/${encodeURIComponent(inv.number)}.pdf`, { headers: authHeaders() })
+      if (!res.ok) throw new Error(res.status === 404 ? 'Error 404: the server may be older than this page' : `Error ${res.status}`)
+      const url = URL.createObjectURL(await res.blob())
+      const a = document.createElement('a')
+      a.href = url; a.download = `invoice-${inv.number}.pdf`; a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(null) }
+  }
+
   if (err && !d) return <Panel className="p-4 text-[13px] text-act-text">Couldn't load the invoices: {err}</Panel>
   if (!d) return null
   return (
@@ -89,7 +102,7 @@ export function Invoices({ onSettings }: { onSettings?: () => void }) {
         <section aria-label="Invoices made">
           <h2 className="text-[15px] font-extrabold">Made</h2>
           <div className="scroll-thin overflow-x-auto">
-            <table className="mt-1 w-full min-w-[620px] text-left text-[13px]">
+            <table className="mt-1 w-full min-w-[720px] text-left text-[13px]">
               <thead className="text-muted-ink">
                 <tr><th className="py-1">Number</th><th className="py-1">Order</th><th className="py-1">Customer</th><th className="py-1">Date</th>
                   <th className="py-1 text-right">Before VAT</th><th className="py-1 text-right">VAT</th><th className="py-1 text-right">Total</th>
@@ -106,7 +119,9 @@ export function Invoices({ onSettings }: { onSettings?: () => void }) {
                     <td className="py-1.5">
                       <div className="flex justify-end gap-1.5">
                         <Btn size="sm" onClick={() => html(inv, 'print')} aria-label={`Print invoice ${inv.number}`}><Printer className="size-4" />Print</Btn>
-                        <Btn size="sm" onClick={() => html(inv, 'download')} aria-label={`Download invoice ${inv.number}`}><Download className="size-4" />Download</Btn>
+                        <Btn size="sm" disabled={busy === inv.number} onClick={() => pdf(inv)} aria-label={`Download invoice ${inv.number} as PDF`}>
+                          <FileDown className="size-4" />{busy === inv.number ? 'Making PDF…' : 'Download PDF'}</Btn>
+                        <Btn size="sm" onClick={() => html(inv, 'download')} aria-label={`Download invoice ${inv.number} as HTML`}><Download className="size-4" />HTML</Btn>
                       </div>
                     </td>
                   </tr>

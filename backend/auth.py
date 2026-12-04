@@ -75,7 +75,7 @@ PERMISSIONS = [
     ("GET", r"/api/autonomy", STAFF),                     # autonomy and Undo rates per week (no money in it)
     ("GET", r"/api/report/savings(?:\.csv|/weeks)?", ADMIN),   # weekly savings report: fuel saved (money), CSV
                                                                # export, past weeks' list
-    ("GET", r"/api/invoices(?:/[A-Za-z0-9-]+(?:\.html)?)?", ADMIN),   # invoices: list, one, printable page
+    ("GET", r"/api/invoices(?:/[A-Za-z0-9-]+(?:\.html|\.pdf)?)?", ADMIN),   # invoices: list, one, printable page, PDF
     ("POST", r"/api/invoices", ADMIN),                    # make the invoice for a delivered order (never sent)
     ("GET", r"/api/whatif", STAFF),                      # runs on a copy, changes nothing (costs stripped for super)
     ("POST", r"/api/demo/sample", ADMIN),                 # demo tour: adds orders tagged "sample"

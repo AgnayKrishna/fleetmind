@@ -77,6 +77,25 @@ def test_printable_page_shows_everything_and_escapes_text():
     assert "<SIA>" not in page
 
 
+def test_pdf_is_a_real_pdf_with_the_same_content_as_the_printed_invoice():
+    inv = invoices.build(ORDER | {"data": {"price_eur": 123.45, "customer": "Ķekavas Būvnieks SIA", "sample": True}},
+                         DETAILS | {"company_address": "Brīvības iela 1, Rīga"}, 7, issued=date(2026, 12, 2))
+    pdf = invoices.to_pdf(inv)                         # the normal path (a Unicode font if this computer has one)
+    assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF") and len(pdf) > 1000
+    # Built-in font and no compression, so the text can be read straight from the file
+    raw = invoices.to_pdf(inv, fonts=(), compress=False).decode("latin-1")
+    for needle in ("Invoice", "FM-2026-0007", "Date 2026-12-02", "Payment due 2026-12-16", "Test Freight SIA",
+                   "Brivibas iela 1, Riga", "Reg. no. 40003012345", "VAT no. LV40003012345", "Kekavas Buvnieks SIA",
+                   "Riga depot to Jelgava, 5,000 kg", "J9001", "Total before VAT", "123.45 EUR", "VAT \\(PVN\\) 21%",
+                   "25.92 EUR", "Total to pay", "149.37 EUR", "Sample order from the FleetMind demo"):
+        assert needle in raw, needle
+    assert invoices.to_pdf(inv, fonts=(("no/such/font.ttf", "no/such/bold.ttf"),)).startswith(b"%PDF-")
+
+
+def test_latvian_letters_keep_their_base_letter_in_the_built_in_font():
+    assert invoices._latin1("Ķekava Rīga ļ ž ü é") == "Kekava Riga l z ü é"
+
+
 def test_missing_details_are_listed():
     assert invoices.missing_details(DETAILS) == []
     assert invoices.missing_details({"company_name": "X"}) == ["address", "registration number", "VAT number"]
@@ -115,6 +134,10 @@ def test_api_makes_an_invoice_for_a_delivered_order(details):
     assert "attachment" not in page.headers.get("content-disposition", "")
     dl = admin.get(f"/api/invoices/{i1['number']}.html?download=1")
     assert f'invoice-{i1["number"]}.html' in dl.headers["content-disposition"]
+    pdf = admin.get(f"/api/invoices/{i1['number']}.pdf")
+    assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
+    assert f'attachment; filename="invoice-{i1["number"]}.pdf"' in pdf.headers["content-disposition"]
+    assert pdf.content.startswith(b"%PDF-")
     assert any(f"made invoice {i1['number']}" in e["text"] and "(not sent)" in e["text"] for e in world.log)
 
 
@@ -125,6 +148,7 @@ def test_refusals(details):
     assert admin.post("/api/invoices", json={"order_id": delivered_order(price=None)}).status_code == 422
     assert admin.get("/api/invoices/FM-1999-0001").status_code == 404
     assert admin.get("/api/invoices/FM-1999-0001.html").status_code == 404
+    assert admin.get("/api/invoices/FM-1999-0001.pdf").status_code == 404
 
 
 def test_no_invoice_without_the_company_details():
@@ -150,10 +174,11 @@ def test_only_the_company_admin(user, details):
     assert c.post("/api/invoices", json={"order_id": "J1"}).status_code == 403
     assert c.get("/api/invoices/FM-2026-0001").status_code == 403
     assert c.get("/api/invoices/FM-2026-0001.html").status_code == 403
+    assert c.get("/api/invoices/FM-2026-0001.pdf").status_code == 403
 
 
 def test_invoices_in_bundle():
     from tests.test_frontend import bundle
     _, js = bundle()
-    for needle in ("Invoices", "/api/invoices", "Make invoice", "Never sent automatically", "Download"):
+    for needle in ("Invoices", "/api/invoices", "Make invoice", "Never sent automatically", "Download PDF", ".pdf"):
         assert needle in js, needle
