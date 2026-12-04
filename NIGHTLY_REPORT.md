@@ -721,3 +721,5 @@ Newest at the bottom.
 - The rebuilt frontend is in `docs/` and committed as usual.
 
 **Questions:** the open questions from 2026-12-02 still stand (whether order prices include VAT, the invoice prefix, the payment term, and where to save each user's language). Before "Prices exclude VAT" is done, please confirm that the order price is the price before VAT, as `backend/invoices.py` assumes.
+
+**Push:** `git push origin nightly` **did not run**. The command needed an approval prompt and nobody could answer it in this unattended run. Both commits (the PDF task and this report) are on the local `nightly` branch only. Please run `git push origin nightly`, and allow that exact command in the night-run permissions. `main` was not touched.
