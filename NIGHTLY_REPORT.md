@@ -687,3 +687,37 @@ Newest at the bottom.
 - Task 13: `backend/invoices.py` already treats `price_eur` as before VAT and adds 21% on top. The work is to add "excl. VAT" labels wherever money shows in the UI (Orders, quotes, Overview and others), plus a test.
 
 **Questions:** the open questions from the 2026-12-02 report are unchanged (per-user language storage, price including or excluding VAT, invoice prefix, payment term).
+
+---
+
+## Night run 2026-12-04 (mode: NIGHT)
+
+**Start-up:** the working tree was clean and I was on `nightly`. `git merge main` said "Already up to date". Python ran fine from `.venv/Scripts/python.exe`, so last night's block is solved.
+
+**Tasks done**
+- **Invoice as PDF** (commit 7b86b65).
+  - Each invoice under Reports → Invoices → Made now has a **Download PDF** button. It downloads `invoice-FM-YYYY-NNNN.pdf`.
+  - The PDF has the same content and layout as the printed invoice: the sample banner, number, dates, seller details, Bill to, the line, the totals with VAT (PVN) 21%, and the order note.
+  - New route: `GET /api/invoices/{number}.pdf`. Like the other invoice routes it is admin only, and it gives 404 for an unknown number.
+  - The old HTML download button is now labelled **HTML**. Print hasn't changed.
+  - **New library: `fpdf2`.** It is pure Python and doesn't need any system packages. I added it to `requirements.txt` and installed it in `.venv`. Render's build command runs `pip install -r requirements.txt`, so the deploy will install it too.
+  - **Latvian letters:** the PDF uses DejaVu Sans (Linux) or Arial (Windows) when the server has the font, so ā, č, ķ, ļ, š, ž and the rest print correctly. I checked a sample PDF on this PC and Rīga and Ķekava were correct. If the server has neither font, the PDF uses the built-in Helvetica and those letters lose their accents ("Rīga" becomes "Riga"). I couldn't check which fonts Render has.
+  - Tests: 3 new tests plus PDF checks added to the API, refusal and permission tests. The full suite passed: **337 passed**. The two flaky tests named in the rules didn't fail.
+  - Graphify code-only update ran OK.
+
+**Tasks skipped:** none. Invoice as PDF was the only Tonight task. "Prices exclude VAT" and the others under Later were left for the owner to plan.
+
+**What to test in the browser**
+1. **Invoice as PDF** (as `admin`; the company name, address, registration number and VAT number must be filled in on the Settings page):
+   - Reports → Invoices. Make an invoice for a delivered order (or use one you already have).
+   - Under "Made", click **Download PDF**. A file called `invoice-FM-….pdf` downloads. Open it: it should match what **Print** shows.
+   - Put a Latvian letter in the company address (for example "Rīga") and download the PDF again. Check the letter prints correctly. **Please check this on Render too**, because its fonts may differ from your PC's (see the note above).
+   - Download the PDF of a sample order: it has the amber "Sample order" box at the top.
+   - As `employee` or `guest`, the Invoices section isn't shown and the PDF URL answers 403.
+   - Narrow the window: the Made table scrolls sideways and the three buttons fit.
+
+**Notes**
+- I left a sample PDF at `nightly_logs/sample-invoice.pdf` (that folder is git-ignored). You can delete it.
+- The rebuilt frontend is in `docs/` and committed as usual.
+
+**Questions:** the open questions from 2026-12-02 still stand (whether order prices include VAT, the invoice prefix, the payment term, and where to save each user's language). Before "Prices exclude VAT" is done, please confirm that the order price is the price before VAT, as `backend/invoices.py` assumes.
