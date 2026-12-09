@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { eur, type AttentionItem } from '@/lib/fleet'
+import { eur, net, type AttentionItem } from '@/lib/fleet'
 import type { FleetState, ProblemFix, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn } from './fm'
@@ -162,7 +162,7 @@ export function WhatIfDialog({ start, state, onClose, onProblem }: {
             {res.cost_delta && (
               <p className="text-[13px] text-muted-ink">
                 Fuel and charging {eur(res.cost_delta.energy_eur)} · repairs and towing {eur(res.cost_delta.repairs_eur)} · late penalties {eur(res.cost_delta.penalties_eur)}
-                {res.revenue_eur != null && <> · the customer pays about {eur(res.revenue_eur)}{res.profit_eur != null && `, so ${res.profit_eur >= 0 ? 'profit' : 'loss'} ${eur(Math.abs(res.profit_eur))}`}</>}
+                {res.revenue_eur != null && <> · the customer pays about {net(res.revenue_eur)}{res.profit_eur != null && `, so ${res.profit_eur >= 0 ? 'profit' : 'loss'} ${net(Math.abs(res.profit_eur))}`}</>}
               </p>
             )}
             {rows.length > 0 ? (

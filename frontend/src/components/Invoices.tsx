@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Download, FileDown, FileText, Printer } from 'lucide-react'
 import { toast } from 'sonner'
 import { API, api, authHeaders } from '@/lib/api'
-import { eur } from '@/lib/fleet'
+import { eur, net } from '@/lib/fleet'
 import { Btn, Panel, SampleTag } from './fm'
 
 interface Invoice {
@@ -89,7 +89,7 @@ export function Invoices({ onSettings }: { onSettings?: () => void }) {
               <li key={o.order_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[12px] bg-chip px-3 py-2 text-[14px]">
                 <b>{o.order_id}</b>
                 <span className="min-w-0 flex-1">{place(o.pickup)} → {place(o.dropoff)}, {o.weight.toLocaleString()} kg
-                  <span className="text-muted-ink"> · {o.customer || 'no customer'} · {o.price_eur != null ? `${eur(o.price_eur, 2)} + VAT` : 'no price'}</span></span>
+                  <span className="text-muted-ink"> · {o.customer || 'no customer'} · {o.price_eur != null ? `${net(o.price_eur, 2)}, VAT added on the invoice` : 'no price'}</span></span>
                 {o.sample && <SampleTag />}
                 <Btn size="sm" disabled={busy === o.order_id || d.missing.length > 0 || o.price_eur == null} onClick={() => make(o.order_id)}>
                   <FileText className="size-4" />{busy === o.order_id ? 'Making…' : 'Make invoice'}</Btn>

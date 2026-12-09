@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '@/lib/api'
-import { eur, personOf } from '@/lib/fleet'
+import { eur, EXCL_VAT, personOf } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Panel } from '@/components/fm'
@@ -25,7 +25,7 @@ export function ReportsPage({ state, onSettings }: { state: FleetState; onSettin
     [String(k.delivered), 'delivered'], [`${k.on_time_pct}%`, 'on time'], [Math.round(k.km).toLocaleString(), 'km driven'],
     ...(k.fuel_cost != null ? [[eur((k.fuel_cost ?? 0) + (k.energy_cost ?? 0)), 'fuel and charging'] as [string, string],
       [eur(k.fuel_savings), 'saved at cheaper stations'] as [string, string], [`€${(k.cost_per_km ?? 0).toFixed(2)}`, 'energy cost per km'] as [string, string]] : []),
-    ...(k.revenue != null ? [[eur(k.revenue), 'revenue'] as [string, string], [eur(k.profit), 'profit'] as [string, string]] : []),
+    ...(k.revenue != null ? [[eur(k.revenue), `revenue, ${EXCL_VAT}`] as [string, string], [eur(k.profit), `profit, ${EXCL_VAT}`] as [string, string]] : []),
     [Math.round(k.co2_kg).toLocaleString(), 'kg CO₂'], [`${k.auto_decisions} / ${k.approvals_done}`, 'AI decisions / approved by people'],
   ]
   const cols: Record<What, [string, (r: Row) => string][]> = {

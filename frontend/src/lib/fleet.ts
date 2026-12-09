@@ -67,6 +67,10 @@ export const can = {
 export const eur = (v: number | null | undefined, digits = 0) =>
   v == null ? '—' : '€' + v.toLocaleString('en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 
+// Order prices, quotes, revenue and profit are always before VAT; invoices add 21% VAT on top.
+export const EXCL_VAT = 'excl. VAT'
+export const net = (v: number | null | undefined, digits = 0) => (v == null ? '—' : `${eur(v, digits)} ${EXCL_VAT}`)
+
 export const hhmm = (clock: string) => clock.slice(-5)
 
 export const LOW_ENERGY_PCT = 20

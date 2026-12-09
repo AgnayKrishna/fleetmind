@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Calculator, Camera, ClipboardPaste, Moon } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { eur, RATE_FIELDS } from '@/lib/fleet'
+import { eur, EXCL_VAT, net, RATE_FIELDS } from '@/lib/fleet'
 import type { Approval, FleetState, Job, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, SampleTag } from '@/components/fm'
@@ -110,7 +110,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
         <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Orders today</h1>
-        <span className="text-[14px] text-muted-ink">{jobs.length} orders{showPrices ? `, ${eur(planned)} revenue planned` : ''}</span>
+        <span className="text-[14px] text-muted-ink">{jobs.length} orders{showPrices ? `, ${net(planned)} revenue planned` : ''}</span>
         {losing > 0 && <Badge tone="act">{losing} order{losing > 1 ? 's' : ''} lose{losing > 1 ? '' : 's'} money</Badge>}
         <div className="ml-auto flex gap-2 self-center">
           {canWrite && <Btn size="sm" onClick={() => setPasteOpen(true)}><ClipboardPaste className="mr-1.5 size-4" />From a message</Btn>}
@@ -152,7 +152,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
 
 function costTitle(e: Economics) {
   const b = e.breakdown
-  return `Price ${eur(e.price_eur)} − cost ${eur(e.cost_eur)} = ${eur(e.profit_eur)} (${e.margin_pct}% margin, target ${e.target_margin_pct}%).\n`
+  return `Price ${net(e.price_eur)} − cost ${eur(e.cost_eur)} = ${eur(e.profit_eur)} (${e.margin_pct}% margin, target ${e.target_margin_pct}%).\n`
     + `${b.vehicle_label}, ${b.km} km${b.empty_km ? ` (${b.empty_km} km empty to the pickup)` : ''}:\n`
     + `${b.energy_unit === 'L' ? 'Fuel' : 'Electricity'} ${eur(b.energy_eur)} · driver ${b.driver_hours} h ${eur(b.driver_eur)} · tolls ${eur(b.tolls_eur)}`
 }
@@ -212,7 +212,7 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
       col === 'problem' ? 'shadow-[inset_0_0_0_2px_var(--fm-act)]' : 'shadow-[inset_0_0_0_1px_var(--fm-line)]')}>
       <div className="flex justify-between gap-2 text-[12px] font-bold text-muted-ink">
         <span>{j.id}</span>
-        {j.price_eur != null && <span title={econ ? costTitle(econ) : undefined} className={cn(econ?.loses_money && 'text-act-text')}>{eur(j.price_eur)}</span>}
+        {j.price_eur != null && <span title={econ ? costTitle(econ) : undefined} className={cn(econ?.loses_money && 'text-act-text')}>{eur(j.price_eur)} <span className="font-medium">{EXCL_VAT}</span></span>}
       </div>
       <div className="text-[15px] leading-snug font-extrabold">{placeName(j.pickup.name)} → {placeName(j.dropoff.name)}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg{j.customer ? ` · ${j.customer}` : ''}</div>
@@ -412,13 +412,13 @@ function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
           <section aria-label="Quote result" className="flex flex-col gap-1.5 rounded-[14px] bg-[var(--fm-solid)] p-4">
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-[14px] text-muted-ink">{q.vehicle_label} · {q.km} km · {q.driver_hours} h</span>
-              <span className="text-[26px] font-extrabold tracking-[-0.4px]">{eur(q.price_eur)}</span>
+              <span className="text-[26px] font-extrabold tracking-[-0.4px]">{eur(q.price_eur)} <span className="text-[13px] font-medium text-muted-ink">{EXCL_VAT}</span></span>
             </div>
             {row(q.energy_unit === 'L' ? 'Fuel' : 'Electricity', eur(q.energy_eur))}
             {row('Driver time', eur(q.driver_eur))}
             {row('Tolls', eur(q.tolls_eur))}
             {row('Cost', eur(q.cost_eur), true)}
-            {row(`Profit (${q.margin_pct}% margin${q.urgent_surcharge_pct ? ' + urgent' : ''})`, eur(q.profit_eur))}
+            {row(`Profit (${q.margin_pct}% margin${q.urgent_surcharge_pct ? ' + urgent' : ''})`, net(q.profit_eur))}
             <p className="text-[12px] text-muted-ink">The empty drive to the pickup isn’t included: it depends on which vehicle takes the order. The orders board counts it once a vehicle is chosen.</p>
           </section>
         )}
