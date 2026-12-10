@@ -723,3 +723,28 @@ Newest at the bottom.
 **Questions:** the open questions from 2026-12-02 still stand (whether order prices include VAT, the invoice prefix, the payment term, and where to save each user's language). Before "Prices exclude VAT" is done, please confirm that the order price is the price before VAT, as `backend/invoices.py` assumes.
 
 **Push:** `git push origin nightly` **did not run**. The command needed an approval prompt and nobody could answer it in this unattended run. Both commits (the PDF task and this report) are on the local `nightly` branch only. Please run `git push origin nightly`, and allow that exact command in the night-run permissions. `main` was not touched.
+
+---
+
+## Night run 2026-12-10 (mode: NIGHT)
+
+**Start-up:** the working tree was clean and I was on `nightly`. `git merge main` said "Already up to date".
+
+**Tasks done:** none. Every task in the Tonight list was already ticked `[x]` when the run started, so there was no work for tonight. I didn't start anything from Later or Daytime, because the rules say NIGHT mode works only through the Tonight list.
+
+**Tasks skipped:** none. No code changed, so I didn't run a Graphify update.
+
+**Test health (please read)**
+- I ran the full suite twice with `AGENT_MODE=rules`. It failed both times, but different tests failed each time:
+  - Run 1: **339 passed, 2 failed**: `test_problems.py::test_state_has_problems_for_every_dashboard_role` and `test_quotes.py::test_assignment_records_the_empty_drive`. Both stopped with `StopIteration` when looking for an idle vehicle.
+  - Run 2: **340 passed, 1 failed**: `test_setup_import.py::test_depots_then_vehicles_then_drivers_from_csv_and_excel` (AssertionError).
+- Every failing test **passed when run alone** or with only its own file (`test_problems.py` + `test_quotes.py`: 23 passed; `test_setup_import.py`: 14 passed).
+- So these look flaky: they depend on test order or timing, not on a real bug. The likely cause is that the shared simulated world (`app_world`) is changed by earlier tests or by the background simulation while the suite runs, so sometimes there is no idle vehicle with enough capacity. On 2026-12-04 the suite passed fully (337), so this probably came from the tests added since then (for example the fleet-replace or VAT work).
+- After the run, a `RuntimeError: cannot schedule new futures after interpreter shutdown` traceback was printed. It comes from a background thread still sending work as Python exits. It doesn't change the result, but it fits the idea that background work is still running during the tests.
+- **Suggestion for the list:** add a task "Make the test suite stable": reset `app_world` (vehicles back to idle) before each test, or pause the simulation loop in tests, and add these three tests to the flaky list in the rules, or fix them.
+
+**What to test in the browser:** nothing new tonight.
+
+**Questions**
+- The Tonight list is empty. Shall the next night run take the Later tasks (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough), or the test-stability fix above first?
+- The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
