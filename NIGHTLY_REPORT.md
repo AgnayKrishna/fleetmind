@@ -748,3 +748,21 @@ Newest at the bottom.
 **Questions**
 - The Tonight list is empty. Shall the next night run take the Later tasks (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough), or the test-stability fix above first?
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
+
+---
+
+## Night run 2026-12-11 (mode: NIGHT)
+
+**Start-up:** the working tree was clean and I was on `nightly`. `git merge main` said "Already up to date".
+
+**Tasks done:** none. Every task in the Tonight list was already ticked `[x]` (the same as on 2026-12-10). I didn't start anything from Later or Daytime, because NIGHT mode works only through the Tonight list.
+
+**Tasks skipped:** none. No code changed, so I didn't run a Graphify update.
+
+**Test health:** I ran the full suite once with `AGENT_MODE=rules`: **341 passed, 0 failed** (1 min 47 s). None of the three flaky tests from 2026-12-10 failed this time. This doesn't prove they're fixed. It fits the idea that they depend on test order or timing, so the "Make the test suite stable" suggestion from last night still stands.
+
+**What to test in the browser:** nothing new tonight.
+
+**Questions**
+- The Tonight list has been empty for two nights. Please add tasks for the next night run. For example, move a Later task (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) or the test-stability fix into Tonight.
+- The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
