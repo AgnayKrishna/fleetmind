@@ -779,6 +779,8 @@ Newest at the bottom.
 
 **What to test in the browser:** nothing new.
 
+**Push:** `git push origin nightly` was blocked because it needs approval. The report commits are only on the local `nightly` branch. Please push them yourself.
+
 **Questions**
 - The Tonight and Daytime lists are both empty. Please add tasks. For example, move a Later task (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) or the test-stability fix from 2026-12-10 into a list.
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
