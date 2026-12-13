@@ -818,3 +818,21 @@ Newest at the bottom.
 **Questions**
 - The Tonight and Daytime lists are both empty again. Please add tasks, for example a Later task (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) or the test-stability fix from 2026-12-10.
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
+
+---
+
+## Night run 2026-12-13 (mode: NIGHT)
+
+**Start-up:** the working tree was clean and I was on `nightly`, level with `origin/nightly`. `git merge main` said "Already up to date".
+
+**Tasks done:** none. Every task in the Tonight list was already ticked `[x]`. NIGHT mode works only through the Tonight list, so I didn't start anything from Later or Daytime.
+
+**Tasks skipped:** none. No code changed, so I didn't run a Graphify update.
+
+**Test health:** I ran the full suite once with `AGENT_MODE=rules`: **341 passed, 0 failed** (1 min 53 s). None of the flaky tests failed.
+
+**What to test in the browser:** nothing new tonight.
+
+**Questions**
+- The Tonight list has been empty for four nights in a row. Please add tasks, for example a Later task (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) or the test-stability fix from 2026-12-10.
+- The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
