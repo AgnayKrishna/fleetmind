@@ -852,3 +852,5 @@ Newest at the bottom.
 **Questions**
 - The Tonight and Daytime lists are both still empty. Please add tasks, for example a Later task (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) or the test-stability fix from 2026-12-10.
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
+
+**Push:** `git push origin nightly` was blocked because it needs approval in this session, so the commits are only local. Please push `nightly` by hand.
