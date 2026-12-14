@@ -854,3 +854,25 @@ Newest at the bottom.
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
 
 **Push:** `git push origin nightly` was blocked because it needs approval in this session, so the commits are only local. Please push `nightly` by hand.
+
+---
+
+## Night run 2026-12-14 (mode: NIGHT)
+
+**Start-up:** the working tree was clean and I was on `nightly`. `git merge main` said "Already up to date". `nightly` was 2 commits ahead of `origin/nightly`, because yesterday's day run couldn't push.
+
+**Tasks done:** none. Every task in the Tonight list was already ticked `[x]`. NIGHT mode works only through the Tonight list, so I didn't start anything from Later or Daytime.
+
+**Tasks skipped:** none. No code changed, so I didn't run a Graphify update.
+
+**Test health:** I ran the full suite with `AGENT_MODE=rules`.
+- First run: **339 passed, 2 failed**. The failures were `tests/test_problems.py::test_state_has_problems_for_every_dashboard_role` and `tests/test_quotes.py::test_assignment_records_the_empty_drive` (StopIteration at `tests/test_quotes.py:153`).
+- The same two tests passed when I ran them on their own (2 passed).
+- Second full run: **341 passed, 0 failed**.
+- No code had changed, so these two tests are flaky. They seem to depend on test order or on simulation state from earlier tests. They aren't on the known-flaky list in the rules. Please add the test-stability fix to a list; it would cover these two as well.
+
+**What to test in the browser:** nothing new tonight.
+
+**Questions**
+- The Tonight list has been empty for five nights in a row. Please add tasks, for example a Later task (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) or the test-stability fix, which now also covers the two flaky tests above.
+- The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
