@@ -944,3 +944,19 @@ Newest at the bottom.
 **Questions**
 - The Daytime and Tonight lists are both empty. Please add tasks for the next runs.
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
+
+---
+
+## Day run 2026-12-19 (mode: DAY)
+
+**Start-up:** the working tree was clean and I was on `nightly`. `git merge main` said "Already up to date".
+
+**Tasks done:** none. Both Daytime tasks (sample fuel/charger labels, refuel savings) were already ticked `[x]`, and there are no unfinished Tonight tasks to carry over. I didn't start anything from Later, because DAY mode covers only the Daytime list.
+
+**Tasks skipped:** none. No code changed, so I didn't run the tests or a Graphify update.
+
+**What to test in the browser:** nothing new.
+
+**Questions**
+- The Daytime and Tonight lists are still empty, and nothing has been added since 2026-12-14. Please add tasks, or move one from Later (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) into Tonight or Daytime.
+- The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
