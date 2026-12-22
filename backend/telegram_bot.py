@@ -80,15 +80,34 @@ def route(bots, update):
     return mine.handle(update) if mine else next(iter(bots.values())).stranger(update)
 
 
+def forget(store, bot, username):
+    """Cut an account's Telegram link and its unused codes: it was disabled, or got another role or vehicle. Works while
+    the bot is off (bot None) too, so an old link doesn't come back when it is turned on. A new code connects again."""
+    if bot:
+        bot.drop_codes(username)
+    links = store.get_settings({"telegram_links": {}})["telegram_links"] or {}
+    if username in links.values():
+        store.set_setting("telegram_links", {c: u for c, u in links.items() if u != username}, by="User management")
+
+
 class Bot:
     def __init__(self, world, store, transport, users=None):
         """users: function(username) -> {"username", "name", "role", "vehicle_id"} or None (store.get_user)."""
         self.w, self.store, self.transport = world, store, transport
-        self.get_user = users or store.get_user
+        self._users = users or store.get_user
         self._codes, self._lock = {}, threading.Lock()
         self._last_summary_day = None
 
+    def get_user(self, username):
+        """The account as it is now, or None (also when it is disabled)."""
+        u = self._users(username)
+        return u if u and u.get("status", "active") == "active" else None
+
     # ---------- linking a chat to an account ----------
+    def drop_codes(self, username):
+        with self._lock:
+            self._codes = {c: v for c, v in self._codes.items() if v[0] != username}
+
     def links(self):
         return dict(self.store.get_settings({"telegram_links": {}})["telegram_links"] or {})
 

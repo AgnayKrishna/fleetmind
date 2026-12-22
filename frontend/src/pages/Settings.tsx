@@ -1,30 +1,21 @@
 // Company settings (company admin only): company details for invoices, pricing rates and the dispatcher approval
 // limit, Ask me first per kind of AI action, Telegram on/off and the daily summary time, and the users and roles.
-// GET/POST /api/settings, GET /api/users, GET /api/telegram. The server checks the role again on every save.
+// GET/POST /api/settings, GET /api/telegram; users: components/Users.tsx. The server checks the role again on every save.
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { RATE_FIELDS } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { Badge, Btn, Panel } from '@/components/fm'
+import { Btn, Panel } from '@/components/fm'
+import { Users } from '@/components/Users'
 
 type Settings = Record<string, unknown> & {
   company_name: string; company_address: string; company_reg_no: string; company_vat_no: string
   approval_limit_eur: number; ask_first: string[]; telegram_on: boolean; telegram_summary_at: string
 }
-interface UserRow { username: string; name: string; role: string; vehicle_id: string | null; trucks: string[] | null }
 interface Telegram { enabled: boolean; linked: string[]; company_on: boolean; summary_at: string }
 
-const ROLE_LABEL: Record<string, string> = {
-  logistics_admin: 'Company admin', employee: 'Dispatcher', driver: 'Driver', superadmin: 'FleetMind support',
-}
-const ROLE_CAN: Record<string, string> = {
-  logistics_admin: 'Everything in the company: approvals of any size, prices, settings and users.',
-  employee: 'Approves up to the approval limit, creates and assigns orders, messages drivers. No prices or settings.',
-  driver: 'Only the phone page of their own vehicle.',
-  superadmin: 'Reads settings for support. Never approves or changes company data, sees no prices.',
-}
 const field = 'min-h-10 w-full rounded-[12px] border border-line bg-chip px-3 text-[14px] text-ink outline-none focus-visible:border-amber disabled:opacity-60'
 
 function Section({ title, help, children, className }: { title: string; help?: string; children: ReactNode; className?: string }) {
@@ -47,10 +38,9 @@ function Field({ label, children, hint }: { label: string; children: ReactNode; 
   )
 }
 
-export function SettingsPage({ state }: { state: FleetState }) {
+export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
   const [s, setS] = useState<Settings | null>(null)
   const [draft, setDraft] = useState<Record<string, string>>({})
-  const [users, setUsers] = useState<UserRow[] | null>(null)
   const [tg, setTg] = useState<Telegram | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -61,7 +51,6 @@ export function SettingsPage({ state }: { state: FleetState }) {
   }
   useEffect(() => {
     api<{ settings: Settings }>('/api/settings').then(d => load(d.settings)).catch(e => setErr(e instanceof Error ? e.message : String(e)))
-    api<{ users: UserRow[] }>('/api/users').then(d => setUsers(d.users)).catch(() => setUsers([]))
     api<Telegram>('/api/telegram').then(setTg).catch(() => setTg(null))
   }, [])
 
@@ -160,28 +149,8 @@ export function SettingsPage({ state }: { state: FleetState }) {
         {tg && tg.linked.length > 0 && <p className="text-[13px] text-muted-ink">Connected: {tg.linked.join(', ')}</p>}
       </Section>
 
-      <Section title="Users and roles" help="Who can sign in, and what each role can do." className="lg:col-span-2">
-        {!users ? <p className="text-[13px] text-muted-ink">Loading…</p> : (
-          <div className="scroll-thin overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-[14px]">
-              <thead className="text-[13px] text-muted-ink">
-                <tr><th className="py-1.5 pr-3">Name</th><th className="py-1.5 pr-3">Sign-in</th><th className="py-1.5 pr-3">Role</th>
-                  <th className="py-1.5 pr-3">Vehicles</th><th className="py-1.5">Can do</th></tr>
-              </thead>
-              <tbody>
-                {users.map(u => (
-                  <tr key={u.username} className="border-t border-line align-top">
-                    <td className="py-2 pr-3 font-bold">{u.name}</td>
-                    <td className="py-2 pr-3 text-muted-ink">{u.username}</td>
-                    <td className="py-2 pr-3"><Badge>{ROLE_LABEL[u.role] ?? u.role}</Badge></td>
-                    <td className="py-2 pr-3">{u.vehicle_id ?? (u.trucks ? `${u.trucks.length} trucks` : 'All')}</td>
-                    <td className="py-2 text-[13px] text-[var(--fm-park-text)]">{ROLE_CAN[u.role] ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+      <Section title="Users and roles" help="Who can sign in to your company, and with which role." className="lg:col-span-2">
+        <Users state={state} me={me} />
       </Section>
     </div>
   )

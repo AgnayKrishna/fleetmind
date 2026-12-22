@@ -70,6 +70,7 @@ def test_an_older_database_is_upgraded_and_keeps_its_rows(url):
     assert s.get_order("J101")["data"]["price_eur"] == 90
     assert s.next_seq() == (101, 5)
     assert s.get_user("admin")["name"] == "Alex"
+    assert all((u["status"], u["must_change_password"]) == ("active", False) for u in map(s.get_user, ("admin", "super")))
     assert s.get_settings({"company_name": "?"})["company_name"] == "Mine"
     assert s.trucks_for("employee") == ["LV-T01"]
     assert [i["number"] for i in s.invoices("default")] == ["FM-2026-0001"]
