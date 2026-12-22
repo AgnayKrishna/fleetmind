@@ -89,7 +89,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] PostgreSQL support with versioned migrations. A fresh database and an upgrade from the current one both work.
 - [x] Companies: every table, route, live feed, file, report, setting and simulation belongs to one company.
 - [x] Separation tests: for every route, a user of company A cannot read or change anything of company B, also by guessing ids.
-- [ ] Sessions in the database, so a restart does not log people out. Log out everywhere.
+- [x] Sessions in the database, so a restart does not log people out. Log out everywhere.
 - [ ] User management: create, disable, change role, temporary password, forced change at first login.
 - [ ] The app restarts mid-day without losing orders, trips, approvals or settings.
 
@@ -100,7 +100,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [ ] Mapon adapter from its official API docs, with recorded or made-up test replies. Mark it "not verified with a real account".
 - [ ] Teltonika adapter. If devices need a raw TCP connection that the web host cannot accept, support a gateway that forwards over HTTPS and describe it in DEPLOY.md.
 - [ ] Each company uses live GPS or the simulation, never mixed, always labelled on screen. Show "No signal since ..." for silent trucks.
-- [ ] TomTom and HERE: timeouts, caching, a daily request limit, fallback to OSRM. Show which source made the route.
+- [x] TomTom and HERE: timeouts, caching, a daily request limit, fallback to OSRM. Show which source made the route.
 - [ ] Fuel card and mileage import from CSV or Excel, and service reminders by km or date.
 
 ## Block 3: AI and drivers

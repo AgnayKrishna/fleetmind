@@ -68,6 +68,22 @@ def test_nothing_is_merged_when_the_build_or_the_tests_fail(repo, monkeypatch, b
         wt.remove("one")
 
 
+def test_the_merge_runs_every_test_file_once_and_the_ones_that_read_the_build_after_it(repo, monkeypatch):
+    for name, text in (("a", "x = 1"), ("b", "root / 'docs'"), ("c", "import scan_secrets"), ("d", "y = 2")):
+        p = repo / "tests" / f"test_{name}.py"
+        p.parent.mkdir(exist_ok=True)
+        p.write_text(text)
+    ran, built = {}, []
+    monkeypatch.setattr(wt, "build", lambda d, quiet=False: built.append(1) or 0)
+    monkeypatch.setattr(wt, "test", lambda d, args=(), quiet=False:
+                        ran.update({a: bool(built) for a in args if a.endswith(".py")}) or 0)
+    assert wt.check(repo) == ""
+    assert sorted(ran) == [f"tests/test_{n}.py" for n in "abcd"]
+    assert ran["tests/test_b.py"] and ran["tests/test_c.py"]
+    monkeypatch.setattr(wt, "test", lambda d, args=(), quiet=False: int("tests/test_a.py" in args))
+    assert wt.check(repo) == "tests failed"              # a failure beside the build counts too
+
+
 def test_lead_files_and_shared_files_are_refused(repo):
     wt.add("plan-edit")
     write("plan-edit", "FINISH_PLAN.md", "mine\n")
