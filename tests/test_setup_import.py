@@ -172,9 +172,12 @@ def test_swapped_coordinates_are_a_warning():
 
 
 def test_updating_a_vehicle_on_a_job_keeps_its_type_until_it_is_free():
-    v = next(x for x in world.vehicles.values() if x["job_id"] and x["type"] == "truck_diesel")
+    from backend.sim import World
+    w = World(seed=3)             # its own world: in the shared one no truck may be on a job at this moment
+    v = next(x for x in w.vehicles.values() if x["type"] == "truck_diesel")
+    v["job_id"], v["status"] = next(iter(w.jobs)), "to_pickup"
     rows = [{"id": v["id"], "type": "van_diesel", "home_depot": "JELGAVA", "driver": "New Name"}]
-    setup_import.apply(world, "vehicles", rows)
+    setup_import.apply(w, "vehicles", rows)
     assert v["type"] == "truck_diesel" and v["driver"] == "New Name" and v["job_id"]
 
 
