@@ -22,9 +22,10 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, Boolean, Float, Integer, TypeDecorator, create_engine, delete, func, select, update
+from sqlalchemy import JSON, Boolean, Float, Index, Integer, TypeDecorator, create_engine, delete, func, select, update
 from sqlalchemy import String as _String
 from sqlalchemy import Text as _Text
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from . import migrate, snapshot
@@ -278,6 +279,42 @@ class TruckAssignment(Base):
     company: Mapped[str] = mapped_column(String(64), index=True)
     username: Mapped[str] = mapped_column(String(64), primary_key=True)
     vehicle_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+
+
+class Location(Base):
+    """One good GPS position of a live vehicle (backend/tracking.py), only what a map and a trip need: fuel and ignition
+    are not kept as history. at: seconds since 1970."""
+    __tablename__ = "locations"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    vehicle: Mapped[str] = mapped_column(String(16), primary_key=True)
+    at: Mapped[float] = mapped_column(Float, primary_key=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    speed_kmh: Mapped[float | None] = mapped_column(Float, nullable=True)
+    heading: Mapped[float | None] = mapped_column(Float, nullable=True)
+    odometer_km: Mapped[float | None] = mapped_column(Float, nullable=True)
+    __table_args__ = (Index("ix_locations_company_at", "company", "at"),)
+
+
+class Tracker(Base):
+    """A company's account at a tracker service. The key is encrypted (backend/sealed.py) and never leaves the server."""
+    __tablename__ = "trackers"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(16), primary_key=True)
+    sealed_key: Mapped[str] = mapped_column(Text)
+    units: Mapped[dict] = mapped_column(JSON)          # {the service's id of a vehicle: our vehicle}
+    connected_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    connected_at: Mapped[str] = mapped_column(String(32))
+
+
+class GpsDevice(Base):
+    """A Teltonika device and the vehicle it is in. A device belongs to one company at most."""
+    __tablename__ = "gps_devices"
+    imei: Mapped[str] = mapped_column(String(15), primary_key=True)
+    company: Mapped[str] = mapped_column(String(64), index=True)
+    vehicle: Mapped[str] = mapped_column(String(16))
+    added_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    added_at: Mapped[str] = mapped_column(String(32))
 
 
 def _seq(id_str):
@@ -845,6 +882,88 @@ class Store:
     def invoiced_orders(self, company):
         with Session(self.engine) as s:
             return set(s.scalars(select(Invoice.order_id).where(Invoice.company == company)))
+
+    # ---------- live GPS (backend/tracking.py) ----------
+    def save_locations(self, points):
+        """points: [(vehicle, trackers.Reading)]. One that is already there (the same vehicle and time) is skipped."""
+        if not points:
+            return
+        insert = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert
+        rows = [{"company": self.company, "vehicle": vid, "at": r.at.timestamp(), "lat": r.lat, "lon": r.lon,
+                 "speed_kmh": r.speed_kmh, "heading": r.heading, "odometer_km": r.odometer_km} for vid, r in points]
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(insert(Location.__table__).on_conflict_do_nothing(), rows)
+
+    def locations(self, vehicle, start, end):
+        """One vehicle's positions from start up to end (seconds since 1970), oldest first."""
+        with Session(self.engine) as s:
+            q = select(Location).where(Location.company == self.company, Location.vehicle == vehicle, Location.at >= start,
+                                       Location.at < end).order_by(Location.at)
+            return [self._location(r) for r in s.scalars(q)]
+
+    def latest_location(self, vehicle):
+        with Session(self.engine) as s:
+            r = s.scalars(select(Location).where(Location.company == self.company, Location.vehicle == vehicle)
+                          .order_by(Location.at.desc()).limit(1)).first()
+            return r and self._location(r)
+
+    @staticmethod
+    def _location(r):
+        return {k: getattr(r, k) for k in ("at", "lat", "lon", "speed_kmh", "heading", "odometer_km")}
+
+    def delete_locations_before(self, before, vehicle=None):
+        """Delete this company's positions older than `before` (seconds since 1970), of one vehicle or of all. Returns how
+        many. The company keeps them for settings()["location_days"] days; nothing calls this by itself yet."""
+        q = delete(Location).where(Location.company == self.company, Location.at < before)
+        with self.wlock, Session(self.engine) as s, s.begin():
+            return s.execute(q if vehicle is None else q.where(Location.vehicle == vehicle)).rowcount
+
+    def tracker(self, provider):
+        """{"sealed_key", "units", "connected_by", "connected_at"} or None."""
+        with Session(self.engine) as s:
+            r = s.get(Tracker, (self.company, provider))
+            return None if r is None else {k: getattr(r, k) for k in ("sealed_key", "units", "connected_by", "connected_at")}
+
+    def save_tracker(self, provider, sealed_key=None, units=None, by=None):
+        """A new account or key (sealed_key), or which vehicle is which (units). None = as it was."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            r = s.get(Tracker, (self.company, provider))
+            if r is None:
+                if sealed_key is None:
+                    return
+                r = Tracker(company=self.company, provider=provider, units={})
+                s.add(r)
+            if sealed_key is not None:
+                r.sealed_key, r.connected_by, r.connected_at = sealed_key, by, _now()
+            if units is not None:
+                r.units = dict(units)
+
+    def delete_tracker(self, provider):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(delete(Tracker).where(Tracker.company == self.company, Tracker.provider == provider))
+
+    def devices(self):
+        """{imei: vehicle} of this company."""
+        with Session(self.engine) as s:
+            return {d.imei: d.vehicle for d in
+                    s.scalars(select(GpsDevice).where(GpsDevice.company == self.company).order_by(GpsDevice.imei))}
+
+    def add_device(self, imei, vehicle, by=None):
+        """False if the device is already in use, here or in another company."""
+        insert = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert
+        with self.wlock, Session(self.engine) as s, s.begin():
+            return s.execute(insert(GpsDevice.__table__).values(
+                imei=imei, company=self.company, vehicle=vehicle, added_by=by, added_at=_now()).on_conflict_do_nothing()).rowcount == 1
+
+    def remove_device(self, imei):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            return s.execute(delete(GpsDevice).where(GpsDevice.company == self.company, GpsDevice.imei == imei)).rowcount == 1
+
+    def device_owner(self, imei):
+        """Platform: (company, vehicle) of a device, or None. Only for the gateway route."""
+        with Session(self.engine) as s:
+            d = s.get(GpsDevice, imei)
+            return None if d is None else (d.company, d.vehicle)
 
     # ---------- history for the API ----------
     def history(self, what, limit=100, status=None):
