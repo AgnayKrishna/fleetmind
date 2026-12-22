@@ -91,7 +91,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Separation tests: for every route, a user of company A cannot read or change anything of company B, also by guessing ids.
 - [x] Sessions in the database, so a restart does not log people out. Log out everywhere.
 - [x] User management: create, disable, change role, temporary password, forced change at first login.
-- [ ] The app restarts mid-day without losing orders, trips, approvals or settings.
+- [x] The app restarts mid-day without losing orders, trips, approvals or settings.
 
 ## Block 2: real operations
 

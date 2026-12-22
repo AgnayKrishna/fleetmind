@@ -1054,3 +1054,12 @@ Newest at the bottom.
 **For the owner**
 - The fuel import was only tested with made-up files. Please send one real export of your card company (without driver
   names) before relying on it. Two-digit years and fuel sold in kg are refused with a clear message.
+
+**Also done in this run: the app can restart mid-day (Block 1 is complete)**
+- Orders, trips, vehicles, driving hours, waiting approvals, Undo and Redo go on after a restart, also after a hard kill.
+  A live company's clock moves on, and nothing is made up for the time the app was off. A changed order is saved before
+  the app says "ok".
+- During a deploy the old process can't overwrite the new one. For a few seconds it answers "FleetMind is being updated".
+- A saved day that can't be read never stops the app: it is kept in the database, and the orders table is used instead.
+- One test hung and blocked the full run for 15 minutes. A test that hangs now fails after 3 minutes and shows where.
+- The secret scan allows two made-up test passwords by exact value, because an old commit on `nightly` holds them.
