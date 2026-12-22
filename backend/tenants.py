@@ -73,14 +73,20 @@ class Tenant:
         threading.Thread(target=self.world.run_forever, daemon=True).start()
         self.store.start(self.world)
 
+    def save(self):
+        """Save now, without waiting for the next sync. False if a newer process has taken over this company. If the
+        database can't be reached the change stays in memory and the next sync tries again."""
+        try:
+            self.store.sync(self.world)
+        except Exception:  # noqa: BLE001
+            log.exception("company %s: saving failed", self.id)
+        return not self.store.replaced
+
     def stop(self):
         """The app shuts down: the last save."""
         with self.world.lock:
             self.world.stopped = True
-        try:
-            self.store.sync(self.world)
-        except Exception:  # noqa: BLE001 - the other companies must still be saved
-            log.exception("company %s: the last save failed", self.id)
+        self.save()
 
     # ---------- settings ----------
     def settings(self):

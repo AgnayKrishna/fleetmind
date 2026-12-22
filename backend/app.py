@@ -130,11 +130,11 @@ async def require_role(request: Request, call_next):
     request.state.tenant = tenants.get(user["company"])       # the only company this request can reach
     if request.state.tenant is None:
         return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
-    writes, st = request.method == "POST", request.state.tenant.store
-    if writes and st.replaced:
+    writes, t = request.method == "POST", request.state.tenant
+    if writes and t.store.replaced:
         return _updating()
     response = await call_next(request)
-    if writes and not await run_in_threadpool(st.still_mine):      # never say "saved" for something that won't be
+    if writes and not await run_in_threadpool(t.save):      # saved before the answer: "ok" is never lost in a crash
         return _updating()
     if user["role"] in auth.NO_MONEY:
         response = await _without_money(response)

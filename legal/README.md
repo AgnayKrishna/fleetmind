@@ -27,6 +27,8 @@ drivers have the sheet, and the "before real drivers" problems below are fixed.
 ## What data there is
 
 "Database" is PostgreSQL when `DATABASE_URL` is set, otherwise a SQLite file on the server. "Memory" is lost at a restart.
+"Running day" is the latest state of the fleet: in memory, and saved in the database every few seconds so a restart loses nothing.
+Each save replaces the one before. A saved day that could not be read is kept as it was, until someone removes it by hand.
 **Today nothing is deleted automatically except expired sessions.** There is no export or delete function [planned].
 
 | What | Whose | Purpose | Where stored | How long | Who gets it |
@@ -35,15 +37,15 @@ drivers have the sheet, and the "before real drivers" problems below are fixed.
 | Session: hashed token, username, company, times | Users, guests | Stay signed in | Database | Valid 12 hours; removed at the next sign-in by anyone after that | Nobody in the app |
 | IP address | Visitors, users | Limit failed sign-ins and map requests | Memory. The host may also keep access logs | Counted for 5 minutes and 1 minute. Host logs: [CHECK WITH HOST] | Host |
 | Driver's name, phone, licence class (file import) | Drivers | Show who drives what. Phone and licence are stored but not used anywhere yet | Database (settings) | No limit set | Name: admin, all dispatchers, support |
-| Vehicle position now | Drivers, indirectly | Live map, choosing a vehicle, arrival times | Memory | Until the next position or restart | Admin, all dispatchers, support; map and route services (see the agreement, Annex 3) |
+| Vehicle position now | Drivers, indirectly | Live map, choosing a vehicle, arrival times | Database (running day): the latest position and the current route | Until the next position | Admin, all dispatchers, support; map and route services (see the agreement, Annex 3) |
 | Location history from trackers: position, time, speed, direction, ignition, fuel, odometer | Drivers, indirectly | [CARRIER'S PURPOSE] | Database [planned]. The tracker code exists but is not connected | 90 days by default, set per company [planned] | As above |
 | Places where a load was handed over or a vehicle broke down | Drivers, indirectly | Send a replacement vehicle | Database, with the order | No limit set | Admin, dispatchers, support |
 | Saved road routes: start and end coordinates | Drivers, indirectly | Fewer route requests | File on the server, `route_cache.json` | Until 3,000 routes push it out | Nobody in the app |
-| Driving time, breaks, rests, warnings | Drivers | Plan within Regulation 561/2006. Not a tachograph and not a legal record | Counters: memory. Breaks and urgent warnings, with the driver's name: database | Counters: until restart. Database: no limit set | Admin, all dispatchers, support, the driver |
+| Driving time, breaks, rests, warnings | Drivers | Plan within Regulation 561/2006. Not a tachograph and not a legal record | Counters: database (running day). Breaks and urgent warnings, with the driver's name: database (decision log) | Counters: only the current ones are kept. Decision log: no limit set | Admin, all dispatchers, support, the driver |
 | Driver's reports: arrived, loaded, delivered, break, problem note | Drivers | Run the job | Database (decision log) | No limit set | Admin, dispatchers, support |
 | Receiver's name, "signed" yes/no, damage note | Receivers at delivery, drivers | Proof of delivery. The drawn signature itself is **not** sent or stored | Database, with the order | No limit set | Admin, dispatchers, support |
 | Delivery photos | Anyone in the picture, drivers | Proof of delivery | Server disk; private EU bucket [planned] | No limit set. A free host's disk may be wiped at a restart | Admin, dispatchers |
-| Dispatcher's messages to a driver | Drivers, dispatchers | Run the job | Memory (last 300) | Until restart | The driver; admin, dispatchers and support through the log |
+| Dispatcher's messages to a driver | Drivers, dispatchers | Run the job | Database (running day), the last 300 | Until 300 newer ones push it out | The driver; admin, dispatchers and support through the log |
 | Photos, receiver names and actions waiting for signal | Drivers, receivers | Work without signal | The driver's own phone | Until sent. Not cleared at sign-out | Anyone using that phone |
 | Telegram chat number linked to a username | Drivers, admins | Telegram bot (off by default) | Database (settings) | Until replaced; there is no unlink button | Telegram |
 | Customer's name on orders and invoices | Customers | Orders, invoices | Database | Orders: no limit set. Invoices: the law sets a minimum, see question 9 | Orders: admin, dispatchers, support. Invoices: admin |
