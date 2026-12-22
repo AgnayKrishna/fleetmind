@@ -19,3 +19,5 @@ frontend/dist
 graphify-out/
 
 STOP_FINISH
+.worktrees/
+.tmp/

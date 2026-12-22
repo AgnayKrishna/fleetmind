@@ -17,6 +17,52 @@ Current state (22 Dec 2026): `nightly` at 584577c, 341 tests pass. Nothing has b
 - When a block is finished, start the next one if there is usage left.
 - If the usage limit stops the work, continue from the first unticked task.
 
+## Parallel work
+
+One lead session does the planning, merging and reporting. Up to 3 subagents at once do the building, each in its own
+worktree. This replaces "one task at a time" in NIGHTLY_RULES.md; everything else there still applies.
+All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it without arguments for the list).
+
+**The lead**
+- Starts with `wt.py list`. Worktrees left by an earlier run come first: give each to a subagent to check and finish.
+- For each piece: `wt.py add NAME` (with `--standalone` for a standalone module), then one background subagent with a
+  complete brief: the task text, the decisions that apply, the files it may change, and the subagent rules below.
+- Starts the next piece as soon as a subagent is done. Pieces that run at the same time must not change the same files.
+- Only one running piece at a time may change database models or add a migration (the "database lane").
+- Reads the diff (`wt.py git NAME diff nightly...HEAD`) before merging. Then `wt.py merge NAME`, one branch at a time. It
+  builds, runs the full tests, merges into `nightly` and pushes only if both pass. Then `wt.py remove NAME`.
+- If a merge stops, sends the reason to a subagent to fix in that worktree. After 3 tries: mark the task `[!]` and go on.
+- Alone edits this file and NIGHTLY_REPORT.md. Commits them before the next merge. Ticks a task only when all of it is in
+  `nightly` and works in the app; a merged module that is not connected yet gets a note under the task instead.
+- Does not end its turn while a subagent is running or a task is left that can be done.
+
+**Every subagent**
+- Works only in `.worktrees/NAME`, with full paths for Read, Edit and Write. Never edits the project folder itself.
+- Uses `wt.py test NAME tests/test_x.py`, `wt.py build NAME`, `wt.py py NAME ...`, `wt.py npm NAME ...`,
+  `wt.py git NAME status|diff|log|show` and `wt.py commit NAME "message"`. Runs its own test files while working and the
+  full suite once at the end.
+- Never merges, pushes, starts other subagents, or edits FINISH_PLAN.md, NIGHTLY_REPORT.md or NIGHTLY_RULES.md.
+- New Python packages go in requirements.txt, then `wt.py pip NAME`.
+- Commits small steps, so nothing is lost if the run stops. Ends with: what is done, what is not, what the lead must connect.
+
+**Order**
+1. Now. Companies and its separation tests are done, so Block 1 can continue at once next to the standalone modules:
+   - Database lane, one agent: Sessions, then User management, then Restart. One branch per task.
+   - Two agents, `--standalone` (no routes, database models or migrations): (a) `backend/trackers/`: tracker interface, Mapon,
+     Teltonika; (b) TomTom/HERE limits and fallback in `backend/services.py`; (c) fuel card and mileage file import, module
+     and tests only; (d) privacy drafts in `legal/`. Never in `docs/`, which is public.
+2. When all of Block 1 is ticked: Blocks 2-4, three lanes side by side.
+   - Database lane, in this order: live GPS or simulation per company (connects the trackers), fuel and mileage import with
+     service reminders, AI call log with cost, audit log, retention with export and delete.
+   - Files and running it: photo bucket, backup and restore, error logging with health check and status page.
+   - AI and drivers: Claude for exceptions, hostile text, then the Telegram bot and its safety. What needs a new table goes
+     through the database lane.
+   - When those are merged: the security review by a new subagent that wrote none of the code. Then the load test, with
+     nothing else running on this PC.
+3. Block 5: first-run setup and "undo replace the sample fleet" side by side, then the languages, then the phone and
+   accessibility check, then the full walkthrough, then the documents.
+4. Block 6 is never started. The owner says when.
+
 ## Decisions already made
 
 - Database: PostgreSQL in the EU through `DATABASE_URL`. SQLite only for local use and tests.

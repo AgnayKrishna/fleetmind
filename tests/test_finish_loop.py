@@ -65,6 +65,11 @@ def test_never_allows_main_or_deleting():
     assert not any(bad in rules for bad in ("(rm", "(del", "git rm", "git reset", "git branch", "share.bat", "uvicorn"))
 
 
+def test_the_deny_rules_are_all_there():
+    assert {"Read(./.env)", "Edit(./.env)", "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git push origin main:*)",
+            "Bash(git commit --no-verify:*)"} <= set(fl.DENIED)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows file lock")
 def test_only_one_copy(tmp_path, monkeypatch):
     monkeypatch.setattr(fl, "LOGS", tmp_path)
