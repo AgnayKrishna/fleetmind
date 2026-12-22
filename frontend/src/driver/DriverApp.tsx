@@ -12,6 +12,7 @@ import type { DriverHours, User } from '@/lib/types'
 import { PasswordForm } from '@/components/ChangePassword'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
+import { readQueue, sendQueue, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
 import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
 
 interface DriverView {
@@ -33,25 +34,12 @@ function dayDiff(dueBy: number, clock: string) {
   return due > today ? ` (+${due - today} d)` : ''
 }
 
-interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break'; proof?: Proof; at: number
-  job?: string; photos?: string[] }     // delivery photos not sent yet (JPEG base64), for that order
-interface Proof { receiver: string; signed: boolean; photos: number; damaged: boolean; note: string }
-/** A photo on the delivery screen: sent to the server, or waiting on the phone for signal. */
-interface Shot { url: string; b64: string; state: 'sending' | 'sent' | 'waiting' | 'failed' }
+/** A photo on the delivery screen. waiting: no signal; failed: the server couldn't save it now; refused: it doesn't take it. */
+interface Shot { url: string; b64: string; state: 'sending' | 'sent' | 'waiting' | 'failed' | 'refused' }
+const notSent = (s: Shot) => s.state === 'failed' || s.state === 'refused'
 
 const DAY_H = 9
 const BREAK_AFTER_H = 4.5
-const QUEUE_KEY = 'fmDriverQueue'
-
-function readQueue(): Pending[] {
-  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]') } catch { return [] }
-}
-function writeQueue(q: Pending[]) {
-  try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)) } catch {
-    // the phone's storage is full (photos are big): keep the actions, drop the waiting photos
-    try { localStorage.setItem(QUEUE_KEY, JSON.stringify(q.map(({ photos: _p, ...rest }) => rest))) } catch { /* not kept */ }
-  }
-}
 
 /** Shrink a camera photo to at most 1600 px as JPEG (also turns iPhone HEIC into JPEG). Returns base64 without the prefix. */
 async function shrink(f: File): Promise<string> {
@@ -67,10 +55,15 @@ async function shrink(f: File): Promise<string> {
   } finally { URL.revokeObjectURL(url) }
 }
 
-/** Send one photo. true = sent, false = refused by the server (shown), throws on no signal. */
-async function sendPhoto(b64: string, job?: string): Promise<boolean> {
-  try { await api('/api/driver/photo', { content_b64: b64, job_id: job ?? null }); return true }
-  catch (e) { if (e instanceof ApiError) { toast.error(e.message); return false } throw e }
+/** Send one photo; throws on no signal. */
+async function sendPhoto(b64: string, job?: string): Promise<PhotoResult> {
+  try { await api('/api/driver/photo', { content_b64: b64, job_id: job ?? null }); return 'sent' }
+  catch (e) {
+    if (!(e instanceof ApiError)) throw e
+    if (e.status >= 500 || [401, 408, 429].includes(e.status)) return 'later'      // nothing wrong with the photo
+    toast.error(e.message)
+    return 'refused'
+  }
 }
 
 const place = (n: string) => n.replace(/\s*\(.*\)$/, '')
@@ -109,29 +102,28 @@ export default function DriverApp() {
   }, [])
 
   // send what waited on the phone, oldest first; the server re-checks each one
-  const flush = useCallback(async () => {
+  const flush = useCallback(async (force = false) => {
     if (flushing.current) return
     const q = readQueue()
     if (!q.length) return
     flushing.current = true
-    const left: Pending[] = []
-    for (const p of q) {
-      try {
-        while (p.photos?.length) {                // photos first, for the order they belong to
-          await sendPhoto(p.photos[0], p.job)       // throws when there is still no signal
-          p.photos = p.photos.slice(1)
-        }
-        await api('/api/driver/action', { action: p.action, proof: p.proof }); toast.success(t.sent)
-      } catch (e) {
-        if (e instanceof ApiError) toast.error(e.message)      // refused: don't retry forever
-        else left.push(p)
-      }
-    }
-    writeQueue(left)
-    setQueue(left)
-    flushing.current = false
+    try {
+      const left = await sendQueue(q, sendPhoto, async p => {
+        try { await api('/api/driver/action', { action: p.action, proof: p.proof }); toast.success(t.sent) }
+        catch (e) { if (e instanceof ApiError) toast.error(e.message); else throw e }      // refused: don't retry forever
+      }, Date.now(), force)
+      const all = [...left, ...readQueue().slice(q.length)]        // and what was added meanwhile
+      writeQueue(all)
+      setQueue(all)
+      if (force && unsentPhotos(left)) toast.error(t.photoFailed)
+    } finally { flushing.current = false }
     refresh()
-  }, [refresh, t.sent])
+  }, [refresh, t.sent, t.photoFailed])
+
+  function enqueue(p: Pending) {
+    if (writeQueue([...readQueue(), p])) toast.error(t.photoLost)
+    setQueue(readQueue())
+  }
 
   useEffect(() => {
     if (!user || user.role !== 'driver' || user.must_change_password) return     // what waits on the phone keeps waiting
@@ -143,15 +135,9 @@ export default function DriverApp() {
     return () => { window.clearInterval(timer); window.removeEventListener('online', online) }
   }, [user, refresh, flush])
 
-  async function act(action: Pending['action'], proof?: Proof, waiting: string[] = []) {
+  async function act(action: Pending['action'], proof?: Proof) {
     setBusy(true)
-    const job = d?.job?.id
-    let unsent = [...waiting]
     try {
-      while (unsent.length) {                     // photos that waited for signal go first
-        await sendPhoto(unsent[0], job)
-        unsent = unsent.slice(1)
-      }
       await api('/api/driver/action', { action, proof })
       toast.success(t.sent)
       if (action === 'delivered') setScreen('today')
@@ -159,9 +145,7 @@ export default function DriverApp() {
     } catch (e) {
       if (e instanceof ApiError) toast.error(e.message)
       else {
-        const q = [...readQueue(), { action, proof, at: Date.now(), job, photos: unsent.length ? unsent : undefined }]
-        writeQueue(q)
-        setQueue(q)
+        enqueue({ action, proof, at: Date.now() })
         toast(t.savedOffline)
         if (action === 'delivered') setScreen('today')
       }
@@ -229,8 +213,9 @@ export default function DriverApp() {
 
   const v = d.vehicle
   if (screen === 'delivery' && d.job) {
-    return <Delivery d={d} t={t} busy={busy} offline={offline} onBack={() => setScreen('today')}
-      onDelivered={(proof, waiting) => act('delivered', proof, waiting)} langBtn={langBtn} />
+    return <Delivery key={d.job.id} d={d} t={t} busy={busy} offline={offline} onBack={() => setScreen('today')}
+      onDelivered={proof => act('delivered', proof)} langBtn={langBtn}
+      onUnsent={(photos, job) => enqueue({ action: 'photos', at: Date.now(), job, photos })} />
   }
 
   const date = new Date().toLocaleDateString(LOCALE[lang], { weekday: 'long', day: 'numeric', month: 'short' })
@@ -253,6 +238,12 @@ export default function DriverApp() {
     <Shell>
       <Header title={`${t.today}, ${v.id}`} sub={date} right={langBtn} />
       {offline && <OfflineNote t={t} queued={queue.length} />}
+      {!offline && unsentPhotos(queue) > 0 && (
+        <div role="status" className="mx-4 mb-3 flex items-center gap-3 rounded-[14px] bg-watch-tint px-3.5 py-2.5 text-[14px] font-bold text-watch-text">
+          <span className="flex-1">{t.photosKept} ({unsentPhotos(queue)})</span>
+          <button onClick={() => flush(true)} className="min-h-11 shrink-0 underline">{t.photoRetry}</button>
+        </div>
+      )}
 
       <section aria-label="Driving time" className="mx-4 flex flex-col gap-2 rounded-[14px] bg-[var(--fm-solid)] px-3.5 py-3">
         <div className="flex justify-between gap-2 text-[14px]">
@@ -417,13 +408,14 @@ function OfflineNote({ t, queued }: { t: typeof STRINGS.en; queued: number }) {
   )
 }
 
-function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
+function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn }: {
   d: DriverView
   t: typeof STRINGS.en
   busy: boolean
   offline: boolean
   onBack: () => void
-  onDelivered: (p: Proof, waiting: string[]) => void
+  onDelivered: (p: Proof) => void
+  onUnsent: (photos: string[], job?: string) => void      // this screen closed: they go to the queue
   langBtn: ReactNode
 }) {
   const [shots, setShots] = useState<Shot[]>([])
@@ -435,20 +427,42 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
   const drawing = useRef(false)
   const file = useRef<HTMLInputElement>(null)
 
-  const urls = useRef<string[]>([])
-  useEffect(() => { urls.current = shots.map(s => s.url) }, [shots])
-  useEffect(() => () => urls.current.forEach(u => URL.revokeObjectURL(u)), [])   // free the previews on leaving
+  // Each photo is shrunk and sent straight away. One that isn't sent can be tapped to try again. When this screen closes
+  // (Back, Delivered, signed out), the unsent ones go to the queue on the phone, also one that was still on its way.
+  const [job] = useState(d.job?.id)
+  const list = useRef<Shot[]>([])
+  const open = useRef(true)
+  const unsent = useRef(onUnsent)
+  useEffect(() => { unsent.current = onUnsent })
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+      const left = list.current.filter(s => s.state === 'waiting' || s.state === 'failed').map(s => s.b64)
+      if (left.length) unsent.current(left, job)
+      list.current.forEach(s => URL.revokeObjectURL(s.url))
+    }
+  }, [job])
+  const change = (fn: (s: Shot[]) => Shot[]) => { list.current = fn(list.current); setShots(list.current) }
 
-  // each photo is shrunk and sent straight away; without signal it waits and goes with Delivered
+  async function send({ url, b64 }: Shot) {
+    const mark = (state: Shot['state']) => change(s => s.map(x => x.url === url ? { ...x, state } : x))
+    if (open.current) mark('sending')
+    let state: Shot['state']
+    try { const r = await sendPhoto(b64, job); state = r === 'later' ? 'failed' : r } catch { state = 'waiting' }
+    if (open.current) mark(state)
+    else if (state === 'waiting' || state === 'failed') unsent.current([b64], job)
+  }
+
   async function addPhotos(files: File[]) {
-    const room = Math.max(0, 10 - shots.length)
+    const room = Math.max(0, 10 - list.current.length)
     for (const f of files.slice(0, room)) {
       let b64: string
       try { b64 = await shrink(f) } catch { toast.error(t.photoFailed); continue }
-      const url = URL.createObjectURL(f)
-      setShots(s => [...s, { url, b64, state: 'sending' }])
-      const mark = (state: Shot['state']) => setShots(s => s.map(x => x.url === url ? { ...x, state } : x))
-      try { mark(await sendPhoto(b64, d.job?.id) ? 'sent' : 'failed') } catch { mark('waiting') }
+      const shot: Shot = { url: URL.createObjectURL(f), b64, state: 'sending' }
+      if (open.current) change(s => [...s, shot])
+      else URL.revokeObjectURL(shot.url)
+      await send(shot)
     }
   }
 
@@ -505,11 +519,16 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
         <div className="flex flex-wrap gap-2">
           {shots.map(s => (
             <figure key={s.url} className="relative">
-              <img src={s.url} alt="" className={cn('size-24 rounded-[12px] object-cover', s.state === 'failed' && 'opacity-40')} />
+              <img src={s.url} alt="" className={cn('size-24 rounded-[12px] object-cover', notSent(s) && 'opacity-40')} />
               <figcaption className={cn('absolute right-1 bottom-1 left-1 truncate rounded-[6px] px-1 text-center text-[11px] font-bold',
-                s.state === 'sent' ? 'bg-good-tint text-good-text' : s.state === 'failed' ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
-                {s.state === 'sent' ? t.photoSent : s.state === 'failed' ? t.photoFailed : s.state === 'waiting' ? t.photoWaiting : '…'}
+                s.state === 'sent' ? 'bg-good-tint text-good-text' : notSent(s) ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
+                {s.state === 'sent' ? t.photoSent : notSent(s) ? t.photoFailed : s.state === 'waiting' ? t.photoWaiting : '…'}
               </figcaption>
+              {(notSent(s) || s.state === 'waiting') && (
+                <button onClick={() => send(s)} className="absolute inset-0 grid place-items-center rounded-[12px] pb-5">
+                  <span className="rounded-full bg-ink px-2 py-1 text-[11px] font-extrabold text-[var(--fm-solid)]">{t.photoRetry}</span>
+                </button>
+              )}
             </figure>
           ))}
           {shots.length < 10 && (
@@ -547,8 +566,7 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, langBtn }: {
       <div className="flex-1" />
       <div className="px-4 pt-3 pb-7">
         <button disabled={busy || !ready || !d.allowed.delivered}
-          onClick={() => onDelivered({ receiver: receiver.trim(), signed, photos: shots.filter(s => s.state !== 'failed').length, damaged, note: note.trim() },
-            shots.filter(s => s.state === 'waiting').map(s => s.b64))}
+          onClick={() => onDelivered({ receiver: receiver.trim(), signed, photos: shots.filter(s => !notSent(s)).length, damaged, note: note.trim() })}
           className="min-h-14 w-full rounded-[16px] bg-amber text-[17px] font-extrabold text-on-amber disabled:opacity-50">{t.delivered}</button>
         <p className="mt-2 text-center text-[13px] text-muted-ink">{ready ? t.worksOffline : t.needSign}</p>
       </div>

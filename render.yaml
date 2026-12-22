@@ -24,3 +24,14 @@ services:
         sync: false
       - key: FLEETMIND_PW_DRIVER2      # set in the dashboard
         sync: false
+      # The private bucket for delivery photos (see DEPLOY.md): all five, or none to keep photos on the disk.
+      - key: S3_ENDPOINT               # set in the dashboard
+        sync: false
+      - key: S3_REGION                 # set in the dashboard
+        sync: false
+      - key: S3_BUCKET                 # set in the dashboard
+        sync: false
+      - key: S3_KEY_ID                 # set in the dashboard
+        sync: false
+      - key: S3_SECRET                 # set in the dashboard
+        sync: false

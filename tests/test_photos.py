@@ -2,8 +2,12 @@
 image-type check, and the company admin and dispatchers can view them on the order.
 Run: AGENT_MODE=rules python -m pytest tests"""
 import base64
+import json
 import os
+import shutil
+import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 os.environ["AGENT_MODE"] = "rules"
@@ -155,6 +159,110 @@ def test_with_a_bucket_nothing_stays_on_the_disk(fresh, s3):
     assert photos.link("default", "../x", pid, "jpg") is None and photos.load("acme", jid, pid, "jpg") is None
 
 
+def test_the_page_gets_a_short_lived_link(fresh, s3, caplog):
+    caplog.set_level("INFO")
+    _, jid = fresh
+    pid = client_for("driver").post("/api/driver/photo", json={"content_b64": b64(JPEG)}).json()["id"]
+    path, web = f"/api/orders/{jid}/photos/{pid}?link=1", httpx.Client(transport=s3)
+    for user in ("admin", "employee"):
+        r = client_for(user).get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        url = r.json()["url"]
+        assert url.startswith(ENV["S3_ENDPOINT"]) and "X-Amz-Expires=300&" in url and web.get(url).content == JPEG
+    s3.later = timedelta(seconds=301)
+    assert web.get(url).status_code == 403
+    for user in ("guest", "super", "driver"):
+        r = client_for(user).get(path)
+        assert r.status_code == 403 and "url" not in r.json(), user
+    assert TestClient(app_module.app).get(path).status_code == 401
+    r = client_for("admin").get(f"/api/orders/{jid}/photos/0123456789abcdef?link=1")
+    assert r.status_code == 404 and "url" not in r.json() and "Render" not in r.text
+    assert "X-Amz" not in caplog.text and ENV["S3_KEY_ID"] not in caplog.text
+
+
+def test_a_link_never_opens_another_companys_photo(s3):
+    from tests.test_separation import client, make_company
+    made = [make_company(tag, tag.upper()) for tag in ("link-a", "link-b")]
+    try:
+        (a, ids_a), (b, ids_b) = made
+        assert ids_a["done"] == ids_b["done"]                       # the same order number in both
+        admin = client("link-a-logistics_admin")
+        url = admin.get(f"/api/orders/{ids_a['done']}/photos/{ids_a['photo']}?link=1").json()["url"]
+        assert f"/photos/{a.id}/" in url and b.id not in url
+        for user in ("logistics_admin", "employee", "driver"):
+            r = client(f"link-a-{user}").get(f"/api/orders/{ids_b['done']}/photos/{ids_b['photo']}?link=1")
+            assert r.status_code == (403 if user == "driver" else 404) and "url" not in r.json(), user
+        web = httpx.Client(transport=s3)
+        assert web.get(url).status_code == 200
+        assert web.get(url.replace(a.id, b.id).replace(ids_a["photo"], ids_b["photo"])).status_code == 403
+    finally:
+        for t, _ in made:
+            app_module.tenants._t.pop(t.id)
+
+
+def test_photos_on_the_disk_are_sent_as_before(fresh, s3, monkeypatch):
+    """Also with ?link=1: no bucket, or a photo that isn't moved to it yet."""
+    _, jid = fresh
+    with monkeypatch.context() as m:
+        for k in ENV:
+            m.delenv(k)
+        pid = client_for("driver").post("/api/driver/photo", json={"content_b64": b64(JPEG)}).json()["id"]
+        r = client_for("admin").get(f"/api/orders/{jid}/photos/{pid}?link=1")
+        assert r.content == JPEG and r.headers["content-type"] == "image/jpeg"
+    r = client_for("admin").get(f"/api/orders/{jid}/photos/{pid}?link=1")          # the bucket is set now
+    assert r.content == JPEG and s3.files == {}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs Node")
+def test_unsent_photos_wait_on_the_phone(tmp_path):
+    """The driver page's queue (frontend/src/driver/queue.ts), run in Node."""
+    queue = Path(__file__).resolve().parent.parent / "frontend" / "src" / "driver" / "queue.ts"
+    script = tmp_path / "queue.mts"
+    script.write_text("import assert from 'node:assert/strict'\nconst Q = await import(" + json.dumps(queue.as_uri()) + ")\n" + r"""
+    const log = []
+    let answers = {}
+    const photo = async (b, job) => {
+      log.push(`${b}@${job}`)
+      if (answers[b] === 'no signal') throw new Error('fetch')
+      return answers[b] ?? 'sent'
+    }
+    const act = async p => { log.push(p.action); if (answers[p.action]) throw new Error('fetch') }
+    const run = async (q, now, force) => { log.length = 0; return Q.sendQueue(q, photo, act, now, force) }
+    const delivered = { action: 'delivered', at: 1, job: 'J1', photos: ['a', 'b', 'c'] }
+
+    answers = { a: 'later', b: 'refused' }                    // the store is down for a: Delivered still goes through
+    let left = await run([delivered], 1000)
+    assert.deepEqual(log, ['a@J1', 'b@J1', 'c@J1', 'delivered'])
+    assert.deepEqual(left, [{ action: 'photos', at: 1, job: 'J1', photos: ['a'], tryAt: 61000 }])
+    assert.equal(Q.unsentPhotos(left), 1)
+    assert.deepEqual(await run(left, 2000), left)             // not every 3 seconds
+    assert.deepEqual(log, [])
+    assert.equal((await run(left, 2000, true))[0].photos[0], 'a')      // "Try again" tries now, and it stays
+    answers = {}
+    assert.deepEqual(await run(left, 61000), [])
+    assert.deepEqual(log, ['a@J1'])
+
+    answers = { a: 'later', b: 'no signal' }                  // nothing is lost, the action waits as well
+    left = await run([delivered], 1000)
+    assert.deepEqual(left[0].photos, ['a', 'b', 'c'])
+    assert.equal(left[0].action, 'delivered')
+    answers = { delivered: 'no signal' }                      // sent photos aren't sent twice
+    assert.deepEqual((await run([delivered], 1000))[0].photos, [])
+
+    let kept = '', room = 170
+    globalThis.localStorage = { getItem: () => kept, setItem: (_, v) => { if (v.length > room) throw new Error('full'); kept = v } }
+    const big = [{ action: 'delivered', at: 1 }, { action: 'photos', at: 2, job: 'J1', photos: ['x'.repeat(60), 'y'.repeat(60)] }]
+    assert.equal(Q.writeQueue(big), 1)                        // a full phone: the driver is told, the rest stays
+    assert.deepEqual(Q.readQueue().map(p => p.action), ['delivered', 'photos'])
+    assert.equal(Q.unsentPhotos(Q.readQueue()), 1)
+    room = 1000
+    assert.equal(Q.writeQueue(big), 0)
+    """, encoding="utf-8")
+    r = subprocess.run(["node", "--experimental-strip-types", str(script)], capture_output=True, text=True, encoding="utf-8",
+                       timeout=60)
+    assert r.returncode == 0, r.stderr
+
+
 def test_without_a_bucket_there_is_no_link():
     assert photos.link("default", "J1", photos.save("default", "J1", JPEG, "jpg"), "jpg") is None
 
@@ -171,7 +279,7 @@ def test_a_failed_upload_is_reported_as_not_saved(fresh, s3, monkeypatch, broken
             monkeypatch.delenv(k)
         (tmp_path / "photos").write_text("a file where the folder should be")
     r = client_for("driver").post("/api/driver/photo", json={"content_b64": b64(JPEG)})
-    assert r.status_code == 502 and "not saved" in r.text           # the driver page: "Photo not sent"
+    assert r.status_code == 502 and "not saved" in r.json()["error"]           # the driver page: "Photo not sent"
     assert not w.jobs[jid].get("photos") and s3.files == {}
 
 
@@ -217,5 +325,5 @@ def test_photos_in_bundles():
         assert needle in js, needle
     root = Path(__file__).resolve().parent.parent / "docs" / "assets"
     driver_js = "".join(p.read_text(encoding="utf-8") for p in root.glob("driver-*.js"))
-    for needle in ("/api/driver/photo", "image/jpeg", "Photo waits for signal"):
+    for needle in ("/api/driver/photo", "image/jpeg", "Photo waits for signal", "Photo not sent", "Photos not sent yet"):
         assert needle in driver_js or needle in js, needle
