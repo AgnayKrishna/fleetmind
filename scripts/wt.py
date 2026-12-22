@@ -41,6 +41,7 @@ def _main_checkout():
 
 ROOT = _main_checkout()
 MAX_WORKTREES = 3
+HANG_S = 180           # one test never takes this long, also with other work on this PC (the slowest: 45 s)
 TRAILER = "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 BUILT = ["docs/index.html", "docs/driver.html", "docs/assets"]
 LEAD_ONLY = {"FINISH_PLAN.md", "NIGHTLY_REPORT.md", "NIGHTLY_RULES.md", "finish.bat", "night.bat", "day.bat",
@@ -117,7 +118,9 @@ def run(where, cmd, quiet=False):
 
 
 def test(where, args=(), quiet=False):
-    base = [sys.executable, "-m", "pytest", "-q"]
+    # a test that hangs shows where every thread is and fails, instead of blocking the full-suite lock for everybody
+    base = [sys.executable, "-m", "pytest", "-q", "-o", f"faulthandler_timeout={HANG_S}",
+            "-o", "faulthandler_exit_on_timeout=true"]
     if args:
         return run(where, base + list(args), quiet)
     with lock("full-suite"):
