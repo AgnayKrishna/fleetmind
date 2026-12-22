@@ -10,7 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 // doesn't copy that file, so the worker failed to load and the map stayed blank. Ship it as an
 // asset and point MapLibre at it.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
-import { STATUS, isMoving, isTruck, statusOf, VEHICLE_COLOR } from '@/lib/fleet'
+import { STATUS, isMoving, isTruck, signalText, statusOf, VEHICLE_COLOR } from '@/lib/fleet'
 import { tileUrl } from '@/lib/api'
 import type { FleetState, RouteSource, Vehicle } from '@/lib/types'
 import type { Theme } from '@/hooks/useTheme'
@@ -117,8 +117,9 @@ function markerHtml(v: Vehicle, selected: boolean, lite: boolean) {
       ${trail ? `<rect x="${box.tx}" y="${-box.th / 2}" width="${box.tw}" height="${box.th}" rx="${box.th / 2}" fill="url(#fm-trail)"/>` : ''}
       <use href="${truck ? '#fm-truck' : '#fm-van'}" x="${-box.uw / 2}" y="${-box.uh / 2}" width="${box.uw}" height="${box.uh}" style="color:${VEHICLE_COLOR[v.type]}"/>
     </svg></div>
-    <div class="plate">${v.id}</div>`
+    <div class="plate"></div>`           // its text is set as text below: ids come from the company's own file
 }
+const plateText = (v: Vehicle) => (v.gps?.state === 'no_signal' ? `${v.id} · no signal since ${v.gps.since}` : v.id)
 
 export interface MapFocus { lon: number; lat: number; zoom?: number; key: number }
 
@@ -221,8 +222,10 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     const seen = new Set<string>()
     const now = performance.now()
     for (const v of s.vehicles) {
+      if (v.lon == null || v.lat == null) continue          // no position yet: not on the map, never a made-up place
       seen.add(v.id)
       const pos: [number, number] = [v.lon, v.lat]
+      const compass = v.gps?.heading != null ? v.gps.heading - 90 : null       // what the tracker measured
       let rec = markers.current.get(v.id)
       if (!rec) {
         const el = document.createElement('div')
@@ -232,7 +235,7 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
         el.addEventListener('click', e => { e.stopPropagation(); latest.current.onSelect(v.id) })
         el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); latest.current.onSelect(v.id) } })
         const mk = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat(pos).addTo(m)
-        const a = v.route.length > 1 ? headingDeg(pos, [v.route[Math.min(3, v.route.length - 1)][1], v.route[Math.min(3, v.route.length - 1)][0]]) : 0
+        const a = compass ?? (v.route.length > 1 ? headingDeg(pos, [v.route[Math.min(3, v.route.length - 1)][1], v.route[Math.min(3, v.route.length - 1)][0]]) : 0)
         rec = { m: mk, el, from: pos, to: pos, pos, t0: now, angle: a, angleTo: a, key: '' }
         markers.current.set(v.id, rec)
       }
@@ -247,11 +250,13 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
         const ahead = v.route[Math.min(3, v.route.length - 1)]
         rec.angleTo = headingDeg(pos, [ahead[1], ahead[0]])
       }
-      const key = `${v.status}|${statusOf(v)}|${sel === v.id}|${isLite}|${v.type}`
+      if (compass != null) rec.angleTo = compass
+      const key = `${v.status}|${statusOf(v)}|${sel === v.id}|${isLite}|${v.type}|${isMoving(v)}|${plateText(v)}`
       if (rec.key !== key) {
         rec.el.innerHTML = markerHtml(v, sel === v.id, isLite)
         rec.el.classList.toggle('sel', sel === v.id)
-        rec.el.setAttribute('aria-label', `${v.id}, ${STATUS[statusOf(v)].label}`)
+        rec.el.querySelector('.plate')!.textContent = plateText(v)
+        rec.el.setAttribute('aria-label', `${v.id}, ${signalText(v) ?? STATUS[statusOf(v)].label}`)
         rec.el.style.zIndex = sel === v.id ? '3' : statusOf(v) === 'act' ? '2' : '1'
         rec.key = key
         const body = rec.el.querySelector<HTMLDivElement>('.body')

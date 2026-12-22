@@ -638,7 +638,8 @@ class World:
         with self.lock:
             v = self.vehicles.get(vid)
             if v and again:
-                v["gps"], v["gps_from"], v["energy_known"] = None, self.now_s(), False
+                old = (v.get("gps") or {}).get("at") or 0
+                v["gps"], v["gps_from"], v["energy_known"] = None, max(self.now_s(), old), False
             elif v and v.get("gps"):
                 v["gps"] = v["gps"] | {"cut": True}
 

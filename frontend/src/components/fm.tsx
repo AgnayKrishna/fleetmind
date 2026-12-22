@@ -31,13 +31,13 @@ export function Btn({ tone = 'secondary', size = 'md', className, ...p }: BtnPro
   )
 }
 
-export function StatusChip({ status, className }: { status: StatusKey; className?: string }) {
+export function StatusChip({ status, className, label }: { status: StatusKey; className?: string; label?: string | null }) {
   const s = STATUS[status]
   return (
     <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-bold whitespace-nowrap', className)}
       style={{ background: s.tint, color: s.text, border: status === 'nosignal' ? '1px dashed #8A8F98' : undefined }}>
       <span className="size-1.5 rounded-full" style={{ background: s.dot }} />
-      {s.label}
+      {label ?? s.label}
     </span>
   )
 }

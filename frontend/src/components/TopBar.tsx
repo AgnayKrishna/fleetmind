@@ -4,7 +4,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { can, eur, ROLE_LABEL, STATUS, statusOf, type StatusKey } from '@/lib/fleet'
+import { can, eur, ROLE_LABEL, sourceLabel, STATUS, statusOf, type StatusKey } from '@/lib/fleet'
 import type { FleetState, User } from '@/lib/types'
 import { Logo, Panel } from './fm'
 import { VehicleGlyph } from './VehicleSymbols'
@@ -109,6 +109,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
     ...(k.fuel_cost != null ? [[eur((k.fuel_cost ?? 0) + (k.energy_cost ?? 0)), ' fuel today'] as [string, string]] : []),
     [`${k.delivered}`, ' delivered'],
   ] : []
+  const live = state?.company.mode === 'live'        // its own trucks on the real clock: nothing to simulate or speed up
   const initials = user.name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()
 
   return (
@@ -122,6 +123,11 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
         {user.role === 'superadmin' && <span className="rounded-full bg-amber px-2.5 py-0.5 text-[12px] font-extrabold text-on-amber">Super admin</span>}
         {user.role === 'employee' && <span className="hidden rounded-full bg-load-tint px-2.5 py-0.5 text-[12px] font-extrabold text-load-text 2xl:inline">Dispatcher</span>}
         {user.role === 'guest' && <span className="rounded-full bg-chip px-2.5 py-0.5 text-[12px] font-bold text-muted-ink">Guest · read only</span>}
+        {state && (
+          <span title={live ? 'Positions come from the GPS trackers in the vehicles' : 'Made-up vehicles that drive by themselves. No real positions.'}
+            className={cn('rounded-full border px-2.5 py-0.5 text-[12px] font-extrabold whitespace-nowrap',
+              live ? 'border-transparent bg-good-tint text-good-text' : 'border-dashed border-line text-muted-ink')}>{sourceLabel(state)}</span>
+        )}
       </div>
 
       <nav aria-label="Screens" className="flex gap-0.5 rounded-[14px] bg-chip p-1">
@@ -196,9 +202,9 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
         </TooltipContent>
       </Tooltip>
 
-      {(can.admin(user.role) || can.sim(user.role)) && (
+      {(live ? can.admin(user.role) : can.admin(user.role) || can.sim(user.role)) && (
         <DropdownMenu>
-          <DropdownMenuTrigger aria-label="Simulate events and speed"
+          <DropdownMenuTrigger aria-label={live ? 'What if' : 'Simulate events and speed'}
             className="flex size-10 items-center justify-center rounded-[12px] bg-chip text-ink outline-none focus-visible:outline-2 focus-visible:outline-amber">
             <FlaskConical className="size-[18px]" />
           </DropdownMenuTrigger>
@@ -208,16 +214,16 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
                 <DropdownMenuItem onSelect={onWhatIf} className="flex-col items-start gap-0 rounded-[10px] py-2">
                   <span className="font-bold">What if…</span><span className="text-[12px] text-muted-ink">A breakdown or a new order, tried on a copy. Nothing real changes.</span>
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                {!live && <DropdownMenuSeparator />}
               </>}
-              <DropdownMenuLabel>Simulate an event</DropdownMenuLabel>
-              {EVENTS.map(e => (
+              {!live && <DropdownMenuLabel>Simulate an event</DropdownMenuLabel>}
+              {!live && EVENTS.map(e => (
                 <DropdownMenuItem key={e.type} onSelect={() => onEvent(e.type)} className="flex-col items-start gap-0 rounded-[10px] py-2">
                   <span className="font-bold">{e.label}</span><span className="text-[12px] text-muted-ink">{e.hint}</span>
                 </DropdownMenuItem>
               ))}
             </>}
-            {can.sim(user.role) && <>
+            {!live && can.sim(user.role) && <>
               {can.admin(user.role) && <DropdownMenuSeparator />}
               <DropdownMenuLabel>Demo clock {state ? `· ${state.clock}` : ''}</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => onControl(state?.paused ? 'resume' : 'pause')} className="rounded-[10px]">
@@ -251,7 +257,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           {!liteAuto && <DropdownMenuItem onSelect={onLiteReset} className="rounded-[10px]"><Gauge className="size-4" />Lite mode: let FleetMind decide</DropdownMenuItem>}
-          {onTour && <DropdownMenuItem onSelect={onTour} className="rounded-[10px]"><Presentation className="size-4" />Demo tour (5 min)</DropdownMenuItem>}
+          {onTour && !live && <DropdownMenuItem onSelect={onTour} className="rounded-[10px]"><Presentation className="size-4" />Demo tour (5 min)</DropdownMenuItem>}
           {onChangePassword && <DropdownMenuItem onSelect={onChangePassword} className="rounded-[10px]"><KeyRound className="size-4" />Change password</DropdownMenuItem>}
           <DropdownMenuItem onSelect={onLogout} className="rounded-[10px]"><LogOut className="size-4" />Sign out</DropdownMenuItem>
           {onLogoutAll && <DropdownMenuItem onSelect={onLogoutAll} className="rounded-[10px]"><MonitorX className="size-4" />Log out on all devices</DropdownMenuItem>}

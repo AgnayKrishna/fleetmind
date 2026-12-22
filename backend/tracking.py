@@ -109,14 +109,18 @@ class Tracking:
         self._restore()
 
     def _restore(self):
-        """Normally the position is in the saved day. If that was lost, the history still has it."""
+        """Normally the position is in the saved day. If that was lost, or the app was killed before the day was saved,
+        the history has a newer one: a device doesn't send again what was confirmed."""
         with self.world.lock:
-            missing = {vid: v.get("gps_from", 0) for vid, v in self.world.vehicles.items() if not v.get("gps")}
-        for vid, since in missing.items():
+            saved = {vid: (v.get("gps"), v.get("gps_from", 0)) for vid, v in self.world.vehicles.items()}
+        for vid, (gps, since) in saved.items():
+            if gps and gps.get("cut"):
+                continue
             p = self.store.latest_location(vid)
-            if p and p["at"] >= since:
-                t = Track(Reading("", datetime.fromtimestamp(p["at"], UTC), p["lat"], p["lon"], p["speed_kmh"], p["heading"]))
-                self.world.gps_update(vid, as_gps(t, None), 0)
+            if p and p["at"] > since and p["at"] > ((gps or {}).get("at") or 0):
+                t = Track(Reading("", datetime.fromtimestamp(p["at"], UTC), p["lat"], p["lon"], p["speed_kmh"], p["heading"],
+                                  odometer_km=p["odometer_km"]))
+                self.world.gps_update(vid, as_gps(t, gps and gps["source"]), 0)
 
     # ---------------- readings in ----------------
     def take(self, by_vehicle, source):

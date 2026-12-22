@@ -952,8 +952,9 @@ class Store:
         """False if the device is already in use, here or in another company."""
         insert = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert
         with self.wlock, Session(self.engine) as s, s.begin():
-            return s.execute(insert(GpsDevice.__table__).values(
-                imei=imei, company=self.company, vehicle=vehicle, added_by=by, added_at=_now()).on_conflict_do_nothing()).rowcount == 1
+            t = GpsDevice.__table__                 # returning: PostgreSQL gives no usable rowcount for an insert
+            return s.execute(insert(t).values(imei=imei, company=self.company, vehicle=vehicle, added_by=by, added_at=_now())
+                             .on_conflict_do_nothing().returning(t.c.imei)).first() is not None
 
     def remove_device(self, imei):
         with self.wlock, Session(self.engine) as s, s.begin():
