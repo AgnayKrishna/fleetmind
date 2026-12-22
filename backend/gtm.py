@@ -1,6 +1,6 @@
 """GTM Agent: finds FleetMind pilot customers among Latvian freight companies.
 
-For every lead in docs/leads.json it reads the company's public website, scores the fit
+For every lead in backend/gtm_leads.local.json it reads the company's public website, scores the fit
 (1-10, one-line reason) and drafts a short personal email offering a free 2-week pilot.
 Claude mode: Claude Code writes the score, reason, subject and body.
 Rules mode: a keyword score and a template.
@@ -9,8 +9,9 @@ Nothing is ever sent from here. The fleet manager approves a draft on the dashbo
 sends it from their own Gmail, and marks it sent / replied by hand.
 
 Files:
-  backend/gtm_drafts.json  generated drafts, committed to git so a restart or a fresh
-                           deploy reuses them instead of regenerating
+  backend/gtm_leads.local.json   the real companies. Not in git (GTM_LEADS overrides the path, for example a secret
+                           file on the host). Without it the made-up companies in gtm_leads.sample.json are used
+  backend/gtm_drafts.local.json  generated drafts for the real companies. Not in git (GTM_DRAFTS overrides the path)
   backend/gtm_state.json   statuses and demo opens (not in git; GTM_STATE overrides the path)
   SQLite (backend/db.py)   when the app passes a Store, leads, drafts, statuses and opens are kept
                            in the database; the two JSON files only seed it on the first start
@@ -29,9 +30,9 @@ import httpx
 
 from . import llm
 
-ROOT = Path(__file__).resolve().parent.parent
-LEADS_FILE = ROOT / "docs" / "leads.json"
-DRAFTS_FILE = Path(__file__).resolve().parent / "gtm_drafts.json"
+LEADS_FILE = Path(os.getenv("GTM_LEADS") or Path(__file__).resolve().parent / "gtm_leads.local.json")
+SAMPLE_LEADS_FILE = Path(__file__).resolve().parent / "gtm_leads.sample.json"
+DRAFTS_FILE = Path(os.getenv("GTM_DRAFTS") or Path(__file__).resolve().parent / "gtm_drafts.local.json")
 STATE_FILE = Path(os.getenv("GTM_STATE", Path(__file__).resolve().parent / "gtm_state.json"))
 
 DEMO_URL = os.getenv("GTM_DEMO_URL", "https://agnaykrishna.github.io/fleetmind/")
@@ -59,6 +60,14 @@ def _write_json(path, data):
     os.replace(tmp, path)
 
 
+def load_leads_file():
+    """(leads, is_sample). The real list if this computer has it, otherwise the made-up one."""
+    real = _read_json(LEADS_FILE, {}).get("leads")
+    if real:
+        return real, False
+    return [lead | {"sample": True} for lead in _read_json(SAMPLE_LEADS_FILE, {"leads": []})["leads"]], True
+
+
 def site_text(url, limit=4000):
     """Visible text of a public web page, trimmed. Empty string if it can't be read."""
     try:
@@ -78,8 +87,8 @@ class GtmAgent:
         self.w = world
         self.store = store           # backend.db.Store: leads, drafts, statuses and opens live in SQLite
         self.lock = threading.Lock()
-        self.leads = _read_json(LEADS_FILE, {"leads": []})["leads"]
-        self.drafts = _read_json(DRAFTS_FILE, {})
+        self.leads, self.sample = load_leads_file()
+        self.drafts = {} if self.sample else _read_json(DRAFTS_FILE, {})
         st = _read_json(STATE_FILE, {})
         self.status = st.get("status", {})
         self.opens = st.get("opens", {})
@@ -87,6 +96,8 @@ class GtmAgent:
             # first start seeds the database from the files; after that the database wins
             store.seed_leads(self.leads, self.drafts, st)
             self.leads, db_drafts, self.status, self.opens = store.load_leads()
+            if any(not lead.get("sample") for lead in self.leads):     # real companies are here: hide the made-up ones
+                self.leads = [lead for lead in self.leads if not lead.get("sample")]
             self.drafts |= db_drafts
         self.by_id = {lead["id"]: lead for lead in self.leads}
         self.progress = {"running": False, "done": 0, "todo": 0}
@@ -102,7 +113,7 @@ class GtmAgent:
     def _needs_draft(self, lid):
         d = self.drafts.get(lid)
         # upgrade template drafts once Claude is available; keep Claude drafts across restarts
-        return d is None or (d.get("source") == "rules" and llm.enabled())
+        return d is None or (d.get("source") == "rules" and llm.enabled() and not self.by_id[lid].get("sample"))
 
     def _draft_all(self, todo):
         who = {"claude": "Claude Code", "api": "Claude API"}.get(llm.status()["mode"], "rules engine")
@@ -112,7 +123,9 @@ class GtmAgent:
             for lead, draft in zip(todo, pool.map(self._draft_one, todo)):
                 with self.lock:
                     self.drafts[lead["id"]] = draft
-                    _write_json(DRAFTS_FILE, self.drafts)
+                    if not lead.get("sample"):
+                        _write_json(DRAFTS_FILE, {k: v for k, v in self.drafts.items()
+                                                  if not k.startswith("sample-")})
                     if self.store:
                         self.store.save_lead(lead["id"], draft=draft)
                     self.progress["done"] += 1
@@ -123,6 +136,8 @@ class GtmAgent:
                               "automatically.", "approval")
 
     def _draft_one(self, lead):
+        if lead.get("sample"):              # made-up company: no website to read, no Claude call to pay for
+            return self._rules_draft(lead, "")
         text = site_text(lead["website"])
         if llm.enabled():
             d = self._claude_draft(lead, text)

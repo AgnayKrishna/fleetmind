@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
 // The build goes straight into ../docs, which FastAPI serves locally and GitHub Pages serves
-// online. emptyOutDir is off so config.js and leads.json stay; only our own docs/assets folder
+// online. emptyOutDir is off so config.js stays; only our own docs/assets folder
 // is replaced on each build.
 const outDir = fileURLToPath(new URL('../docs', import.meta.url))
 const assetsDir = fileURLToPath(new URL('../docs/assets', import.meta.url))

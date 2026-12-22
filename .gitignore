@@ -4,6 +4,9 @@ __pycache__/
 venv/
 .env
 backend/gtm_state.json
+backend/gtm_*.local.json
+backend/gtm_drafts.json
+docs/leads.json
 backend/*.tmp
 backend/fleetmind.db*
 backend/route_cache.json

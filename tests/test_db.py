@@ -93,7 +93,8 @@ def test_gtm_leads_seeded_and_status_survives_restart():
     url = fresh_url()
     w = make_world()
     g1 = GtmAgent(w, Store(url))
-    assert g1.leads, "leads are seeded from docs/leads.json"
+    assert g1.leads and g1.sample, "without the real list, the made-up companies are used"
+    assert all(lead["email"].endswith("@example.com") for lead in g1.leads)
     lid = g1.leads[0]["id"]
     assert g1.set_status(lid, "sent")["ok"]
     assert g1.demo_opened(lid)["counted"]
@@ -101,6 +102,26 @@ def test_gtm_leads_seeded_and_status_survives_restart():
     assert [lead["id"] for lead in g2.leads] == [lead["id"] for lead in g1.leads]
     row = next(r for r in g2.snapshot()["leads"] if r["id"] == lid)
     assert row["status"] == "sent" and row["opens"] == 1
+
+
+def test_the_real_leads_file_wins_and_hides_the_sample(tmp_path, monkeypatch):
+    from backend import gtm
+    url = fresh_url()
+    assert GtmAgent(make_world(), Store(url)).sample
+    real = tmp_path / "leads.json"
+    real.write_text('{"leads": [{"id": "real-one", "name": "Real One", "city": "Riga", "website": "https://example.org",'
+                    ' "email": "a@example.org", "source_url": "", "focus": "Own fleet"}]}', encoding="utf-8")
+    monkeypatch.setattr(gtm, "LEADS_FILE", real)
+    g = GtmAgent(make_world(), Store(url))
+    assert not g.sample and [lead["id"] for lead in g.leads] == ["real-one"]
+
+
+def test_real_sales_data_is_not_in_git():
+    import subprocess
+    root = Path(__file__).resolve().parent.parent
+    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "docs/leads.json", "backend/gtm_leads.local.json",
+                              "backend/gtm_drafts.json", "backend/gtm_drafts.local.json", "backend/gtm_state.json"], capture_output=True, text=True)
+    assert tracked.stdout.strip() == ""
 
 
 def test_history_endpoint():

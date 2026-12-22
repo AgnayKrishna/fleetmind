@@ -18,6 +18,8 @@ for _k in [k for k in os.environ if k.startswith("FLEETMIND_PW_")]:
 _TMP = Path(tempfile.mkdtemp(prefix="fleetmind-test-"))
 os.environ["DATABASE_URL"] = f"sqlite:///{_TMP / 'test.db'}"
 os.environ["GTM_STATE"] = str(_TMP / "gtm_state.json")
+os.environ["GTM_LEADS"] = str(_TMP / "gtm_leads.json")          # not there: tests use the made-up companies
+os.environ["GTM_DRAFTS"] = str(_TMP / "gtm_drafts.json")
 os.environ["ROUTE_CACHE"] = str(_TMP / "route_cache.json")      # saved OSRM routes: never the real file
 os.environ["PHOTO_DIR"] = str(_TMP / "photos")                    # delivery photos: never the real folder
 

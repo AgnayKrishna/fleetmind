@@ -1,0 +1,51 @@
+{
+  "note": "Made-up companies for the demo and the tests. The real list is backend/gtm_leads.local.json (not in git).",
+  "sample": true,
+  "leads": [
+    {
+      "id": "sample-ziemelu-kravas",
+      "name": "Ziemeļu Kravas (sample)",
+      "city": "Valmiera",
+      "website": "https://example.com/",
+      "email": "sample-ziemelu-kravas@example.com",
+      "source_url": "https://example.com/",
+      "focus": "Own fleet of 12 trucks, timber and general cargo in Vidzeme"
+    },
+    {
+      "id": "sample-dzintara-frigo",
+      "name": "Dzintara Frigo (sample)",
+      "city": "Liepāja",
+      "website": "https://example.com/",
+      "email": "sample-dzintara-frigo@example.com",
+      "source_url": "https://example.com/",
+      "focus": "Refrigerated transport between Kurzeme and Riga, own fleet"
+    },
+    {
+      "id": "sample-daugavas-ekspres",
+      "name": "Daugavas Ekspres (sample)",
+      "city": "Daugavpils",
+      "website": "https://example.com/",
+      "email": "sample-daugavas-ekspres@example.com",
+      "source_url": "https://example.com/",
+      "focus": "Parcel and pallet delivery with vans in Latgale"
+    },
+    {
+      "id": "sample-zemgales-bulk",
+      "name": "Zemgales Bulk (sample)",
+      "city": "Jelgava",
+      "website": "https://example.com/",
+      "email": "sample-zemgales-bulk@example.com",
+      "source_url": "https://example.com/",
+      "focus": "Grain and bulk cargo, own fleet of tippers"
+    },
+    {
+      "id": "sample-ostas-serviss",
+      "name": "Ostas Serviss (sample)",
+      "city": "Ventspils",
+      "website": "https://example.com/",
+      "email": "sample-ostas-serviss@example.com",
+      "source_url": "https://example.com/",
+      "focus": "Customs and forwarding for sea containers"
+    }
+  ]
+}

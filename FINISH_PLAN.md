@@ -36,7 +36,7 @@ Current state (22 Dec 2026): `nightly` at 584577c, 341 tests pass. Nothing has b
 - [x] Disable both scheduled tasks, "FleetMind Day Task" and "FleetMind Night Build", so they cannot clash with this work. Leave them disabled until the owner asks.
 - [x] Confirm the branch is `nightly`, the tree is clean and it matches origin. Commit this file.
 - [x] Run the full suite 3 times. Fix the two known flaky tests properly.
-- [ ] Untrack the real companies' sales data (`docs/leads.json`, `backend/gtm_drafts.json`). Load it from an ignored local file, with a made-up sample in the repo. Do not rewrite git history.
+- [x] Untrack the real companies' sales data (`docs/leads.json`, `backend/gtm_drafts.json`). Load it from an ignored local file, with a made-up sample in the repo. Do not rewrite git history.
 
 ## Block 1: foundation
 

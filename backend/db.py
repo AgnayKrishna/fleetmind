@@ -301,7 +301,7 @@ class Store:
 
     def seed_leads(self, leads, drafts=None, state=None):
         """First start: put the GTM leads (and any existing drafts / statuses) in the database.
-        Later starts only add leads that are new in docs/leads.json."""
+        Later starts only add leads that are new in the leads file."""
         drafts, state = drafts or {}, state or {}
         with self.wlock, Session(self.engine) as s, s.begin():
             have = {r.id: r for r in s.scalars(select(Lead))}
