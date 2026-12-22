@@ -109,3 +109,12 @@ def test_uncommitted_work_is_never_merged_over_or_removed(repo):
     (repo / "a.txt").write_text("the lead is editing\n")
     with pytest.raises(wt.Stop, match="project folder has uncommitted"):
         wt.merge("one")
+
+
+def test_npm_install_gets_its_own_packages(repo, monkeypatch):
+    """Installing in a worktree must not change the packages every other worktree uses."""
+    wt.add("one")
+    monkeypatch.setattr(wt, "npm", lambda d, *args, quiet=False: 0)
+    assert wt.main(["npm", "one", "run", "lint"]) == 0 and os.path.isjunction(wt.folder("one") / "frontend/node_modules")
+    assert wt.main(["npm", "one", "install", "x"]) == 0 and not (wt.folder("one") / "frontend/node_modules").exists()
+    assert (repo / "frontend/node_modules/shared.js").exists()
