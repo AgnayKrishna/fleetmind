@@ -106,7 +106,7 @@ PERMISSIONS = [
     ("GET", r"/api/trackers", OPS),             # which trackers are connected, never a key; support looks only
     ("GET", r"/api/trackers/mapon/units", ADMIN),
     ("POST", r"/api/trackers/mapon(?:/units|/disconnect)?", ADMIN),
-    ("POST", r"/api/trackers/teltonika(?:/\d{1,20}/remove)?", ADMIN),
+    ("POST", r"/api/trackers/teltonika(?:/[^/]+/remove)?", ADMIN),
     ("GET", r"/api/telegram", ADMIN),
     ("POST", r"/api/telegram/link-code", ADMIN),
     ("GET", r"/api/driver/me", DRIVER),
