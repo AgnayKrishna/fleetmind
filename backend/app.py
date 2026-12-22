@@ -19,13 +19,15 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (auth, invoices, llm, parse_order, photos, quotes, report, services, setup_import, telegram_bot,
-               whatif)
+from . import (auth, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import, telegram_bot,
+               tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
 from .sim import clock_str
 from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
+from .trackers import inbox
+from .trackers.base import TrackerError
 
 # The map's worker is docs/assets/maplibre-gl-worker-*.mjs. Browsers refuse a module worker that isn't
 # served as JavaScript, and some systems' MIME tables don't know .mjs.
@@ -95,7 +97,7 @@ DEMO_KEY = os.getenv("DEMO_KEY", "").strip()
 async def require_key(request: Request, call_next):
     # /api/gtm/open stays open: prospects arriving from an email link don't have the key.
     if (DEMO_KEY and request.method == "POST" and request.url.path.startswith("/api/")
-            and request.url.path not in ("/api/gtm/open", "/api/telegram/webhook")
+            and request.url.path not in ("/api/gtm/open", "/api/telegram/webhook", "/api/trackers/gateway")
             and not request.url.path.startswith("/api/auth/")):
         given = request.headers.get("x-demo-key") or request.query_params.get("key")
         if given != DEMO_KEY:
@@ -959,6 +961,115 @@ async def telegram_webhook(request: Request):
     return {"ok": True}
 
 
+# ---------- GPS trackers (live companies only; see backend/tracking.py) ----------
+class MaponIn(BaseModel):
+    key: object = None         # anything is taken and checked by hand: FastAPI's own error would send a wrong value back
+
+
+class MaponUnitsIn(BaseModel):
+    units: dict[str, str]      # Mapon's id of a vehicle -> ours; a vehicle that isn't there has no tracker
+
+
+class DeviceIn(BaseModel):
+    imei: str
+    vehicle_id: str
+
+
+def _change_tracker(request, change):
+    """change(tracking, who) -> what to add to the answer. Every refusal is a plain sentence without any key."""
+    t = request.state.tenant
+    if not t.tracking:
+        return JSONResponse({"ok": False, "error": "this company is a simulation: it doesn't use GPS"}, status_code=409)
+    try:
+        return {"ok": True} | (change(t.tracking, request.state.user["name"]) or {})
+    except (tracking.Refused, TrackerError, sealed.CantOpen) as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+
+
+def _units(found):
+    return {"units": [{"id": u.id, "plate": u.plate, "name": u.name} for u in found]}
+
+
+@app.get("/api/trackers")
+def trackers(request: Request):
+    """Which trackers are connected and when they last answered. A key is never in it."""
+    t = request.state.tenant
+    if not t.tracking:
+        return {"ok": True, "mode": "simulation"}
+    return {"ok": True, "mode": "live", "gateway": inbox.good_secret(os.getenv("TRACKER_GATEWAY_SECRET", "").strip()),
+            "location_days": t.settings()["location_days"]} | t.tracking.status()
+
+
+@app.post("/api/trackers/mapon")
+def mapon_connect(body: MaponIn, request: Request):
+    """Check the key with Mapon and keep it, encrypted. The answer has the account's vehicles, to match them."""
+    key = body.key if isinstance(body.key, str) and len(body.key) <= 500 else ""
+    return _change_tracker(request, lambda tr, who: _units(tr.connect(key, who)))
+
+
+@app.get("/api/trackers/mapon/units")
+def mapon_units(request: Request):
+    return _change_tracker(request, lambda tr, who: _units(tr.units()))
+
+
+@app.post("/api/trackers/mapon/units")
+def mapon_match(body: MaponUnitsIn, request: Request):
+    units = {u[:40]: vid for u, vid in body.units.items() if vid}
+    return _change_tracker(request, lambda tr, who: tr.set_units(units, who))
+
+
+@app.post("/api/trackers/mapon/disconnect")
+def mapon_disconnect(request: Request):
+    return _change_tracker(request, lambda tr, who: tr.disconnect(who))
+
+
+@app.post("/api/trackers/teltonika")
+def device_add(body: DeviceIn, request: Request):
+    imei = re.sub(r"[\s-]+", "", body.imei)
+    if err := tracking.imei_error(imei):
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    return _change_tracker(request, lambda tr, who: tr.add_device(imei, body.vehicle_id, who))
+
+
+@app.post("/api/trackers/teltonika/{imei}/remove")
+def device_remove(imei: str, request: Request):
+    def change(tr, who):
+        if not tr.remove_device(imei, who):
+            raise tracking.Refused("no such device in your company")
+    return _change_tracker(request, change)
+
+
+@app.post("/api/trackers/gateway")
+async def tracker_gateway(request: Request):
+    """Teltonika gateway -> FleetMind: signed readings of one device (backend/trackers/inbox.py). Anything but 200 makes
+    the device keep its data and send it again."""
+    secret = os.getenv("TRACKER_GATEWAY_SECRET", "").strip()
+    if not inbox.good_secret(secret):
+        return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > inbox.MAX_BODY:
+            return JSONResponse({"ok": False, "error": "too big"}, status_code=413)
+    try:
+        inbox.verify(secret, request.headers.get(inbox.TIME_HEADER), request.headers.get(inbox.SIGN_HEADER), raw, time.time())
+        batch = inbox.parse_batch(raw)
+    except inbox.BadSignature:
+        return JSONResponse({"ok": False, "error": "wrong signature, or a clock is wrong"}, status_code=401)
+    except inbox.BadBatch as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
+
+    def take():
+        t = tenants.of_device(batch.device_id)
+        if t is None:
+            return False
+        return t.tracking.take_device(batch.device_id, batch.readings) if t.store.still_mine() else None
+    done = await run_in_threadpool(take)
+    if done is None:
+        return _updating()
+    return {"ok": True} if done else JSONResponse({"ok": False, "error": "unknown device"}, status_code=404)
+
+
 @app.get("/api/memory")
 def company_memory(request: Request):
     """What people said when they undid AI actions, newest first, and which kinds need approval."""
@@ -982,6 +1093,7 @@ class SettingsIn(BaseModel):
     company_vat_no: str | None = None
     telegram_on: bool | None = None
     telegram_summary_at: str | None = None   # HH:MM, UTC
+    location_days: int | None = None         # live GPS: days the location history is kept
 
 
 def check_company_details(body):
@@ -1041,6 +1153,8 @@ def set_settings(body: SettingsIn, request: Request):
         return JSONResponse({"ok": False, "error": err}, status_code=422)
     if body.approval_limit_eur is not None and not 0 <= body.approval_limit_eur <= 100000:
         return JSONResponse({"ok": False, "error": "approval limit must be 0 to 100000 EUR"}, status_code=422)
+    if body.location_days is not None and not 1 <= body.location_days <= 365:
+        return JSONResponse({"ok": False, "error": "location history: 1 to 365 days"}, status_code=422)
     if body.ask_first is not None:
         bad = [k for k in body.ask_first if k not in t.world.ACTION_KINDS]
         if bad:
@@ -1058,6 +1172,9 @@ def set_settings(body: SettingsIn, request: Request):
         t.store.set_setting("approval_limit_eur", round(body.approval_limit_eur, 2), by=who)
         t.world.add_log("Fleet manager", f"{who} set the dispatcher approval limit to EUR {body.approval_limit_eur:g}.",
                       "approval")
+    if body.location_days is not None:
+        t.store.set_setting("location_days", body.location_days, by=who)
+        t.world.add_log("Fleet manager", f"{who} set the location history to {body.location_days} days.", "approval")
     if body.company_name is not None and body.company_name.strip():
         t.store.set_setting("company_name", body.company_name.strip()[:80], by=who)
     for k, v in details.items():

@@ -4,7 +4,10 @@ so after a restart the same day goes on (backend/snapshot.py). Anything new on W
 mode "simulation": the made-up demo fleet. Trucks drive by themselves, orders appear, time runs faster than real.
 mode "live": the company's own fleet. It starts empty, runs on the real clock, and nothing is made up: vehicles only
 move and orders only appear because a person, a driver or a tracker says so.
+A live vehicle's "lat"/"lon" is where planning counts from (its depot until something better is known). The measured
+position is v["gps"] (backend/tracking.py), and only that is shown as its position.
 """
+import math
 import random
 import re
 import threading
@@ -14,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import hours, services
+from . import hours, services, tracking
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
 
@@ -35,6 +38,9 @@ LONG_HAUL_KMH = 50
 MULTI_DAY_KM = 450
 MULTI_DAY_EMPTY_KM = 60    # a two-day order's deadline allows for a typical empty drive to the pickup
 LOAD_MIN = 20              # loading or unloading
+AT_STOP_KM = 0.5           # live: standing this close to the stop = "at the stop" (a hint; the driver confirms the arrival)
+OFF_ROUTE_KM = 3           # live: further from its route than this = a new route, at most every REROUTE_MIN
+REROUTE_MIN = 10
 
 
 LOCAL_TZ = ZoneInfo("Europe/Riga")
@@ -597,6 +603,92 @@ class World:
         self.add_log("Fleet manager", f"{by or 'Dispatcher'} messaged the driver of {vid}: \"{text}\"", "info")
         return {"ok": True, "message": m}
 
+    # ---------------- live GPS (written by backend/tracking.py only) ----------------
+    def gps_update(self, vid, gps, km, said=None):
+        """What the tracker of a live vehicle says. gps: see tracking.as_gps. km: driven since the last update.
+        said: the newest reading, for the fuel level."""
+        if self.SIMULATED:
+            raise ValueError("a simulation takes no GPS data")
+        with self.lock:
+            v = self.vehicles.get(vid)
+            if not v:
+                return
+            was = v.get("gps") or {}
+            odo, before = gps["odometer_km"], was.get("odometer_km")
+            if odo is not None and before is not None and 0 <= odo - before <= (gps["heard"] - was["heard"]) / 3600 * 160 + 1:
+                km = odo - before        # better than straight lines; only the difference, as its total can be the device's own
+            v["odometer"] += km
+            v["km_since_service"] += km
+            v["trip_km"] += km
+            self.kpi["km"] += km
+            if said and v["energy_type"] == "diesel":
+                litres = said.fuel_l
+                if litres is None and said.fuel_pct is not None:
+                    litres = v["tank"] * said.fuel_pct / 100
+                if litres is not None:
+                    v["energy"], v["energy_known"] = min(float(v["tank"]), litres), True
+            v["gps"] = gps
+            if gps["at"] is not None and gps["at"] != was.get("at"):
+                v["lat"], v["lon"] = gps["lat"], gps["lon"]
+                self._follow_route(v)
+
+    def gps_cut(self, vid, again=False):
+        """The vehicle's tracker was taken away: silent from now on. again: it got another one, so it starts without a
+        position (the old one could be from another vehicle)."""
+        with self.lock:
+            v = self.vehicles.get(vid)
+            if v and again:
+                old = (v.get("gps") or {}).get("at") or 0
+                v["gps"], v["gps_from"], v["energy_known"] = None, max(self.now_s(), old), False
+            elif v and v.get("gps"):
+                v["gps"] = v["gps"] | {"cut": True}
+
+    def now_s(self):
+        """Live: the company's clock as seconds since 1970."""
+        return (self.sim - LIVE_BASE) * 60
+
+    def _follow_route(self, v):
+        """Live: how far along its route the vehicle is, by the nearest point of it. Far off: a new route from here."""
+        if len(v["route"]) < 2:
+            return
+        kx, best = 111.32 * math.cos(math.radians(v["lat"])), None
+        flat = [((p[1] - v["lon"]) * kx, (p[0] - v["lat"]) * 110.57) for p in v["route"]]        # km from the vehicle
+        for i, ((ax, ay), (bx, by)) in enumerate(zip(flat, flat[1:])):
+            dx, dy = bx - ax, by - ay
+            f = max(0.0, min(1.0, -(ax * dx + ay * dy) / ((dx * dx + dy * dy) or 1e-12)))
+            d = math.hypot(ax + f * dx, ay + f * dy)
+            if best is None or d < best[0]:
+                best = d, v["cum"][i] + (v["cum"][i + 1] - v["cum"][i]) * f
+        v["pos_km"] = best[1]
+        target = self.target_of(v) if v["status"] in MOVING else None
+        if best[0] > OFF_ROUTE_KM and target and self.sim - v.get("rerouted", 0) >= REROUTE_MIN:
+            v["rerouted"] = self.sim
+            self.request_route(v, target["lat"], target["lon"], v["status"])
+
+    def signal(self, v):
+        """ok | no_signal | never for a live vehicle, None in a simulation."""
+        return None if self.SIMULATED else tracking.signal(v.get("gps"), self.now_s())
+
+    def gps_view(self, v):
+        """A live vehicle's signal for the screens, None in a simulation."""
+        state, g = self.signal(v), v.get("gps")
+        if state in (None, "never"):
+            return state and {"state": state}
+        ok, at = state == "ok", local_time(LIVE_BASE + g["at"] / 60)
+        target = self.target_of(v) if ok and v["status"] in MOVING else None
+        there = target and (g["speed_kmh"] or 0) < 10 \
+            and services.haversine(g["lat"], g["lon"], target["lat"], target["lon"]) <= AT_STOP_KM
+        return {"state": state, "since": f"{at:%H:%M}" if at.date() == local_time(self.sim).date() else f"{at:%d %b %H:%M}",
+                "speed_kmh": g["speed_kmh"] if ok else None, "heading": g["heading"],
+                "parked": ok and g["ignition"] is False and (g["speed_kmh"] or 0) < tracking.STANDING_KMH,
+                "source": tracking.NAMES.get(g["source"]), "at_stop": target["name"] if there else None}
+
+    def energy_view(self, v):
+        """Fuel or charge left. None for a live vehicle whose tracker never said it (planning then counts with a full tank)."""
+        known = self.SIMULATED or v.get("energy_known")
+        return {"energy_pct": round(100 * v["energy"] / v["tank"]) if known else None,
+                "range_km": round(self.range_km(v)) if known else None}
+
     # ---------------- geometry ----------------
     @staticmethod
     def _cum(coords):
@@ -915,8 +1007,7 @@ class World:
                     "to_depot": "Return to depot", "loading": "Loading at", "unloading": "Unloading at"}
             return {
                 "vehicle": {"id": v["id"], "label": v["label"], "driver": v["driver"], "status": st,
-                            "energy_pct": round(100 * v["energy"] / v["tank"]), "unit": v["unit"],
-                            "range_km": round(self.range_km(v)), "health": v["health"], "fault": v["fault"],
+                            "unit": v["unit"], **self.energy_view(v), "gps": self.gps_view(v), "health": v["health"], "fault": v["fault"],
                             "drive_today_h": round(v["drive_today"] / 60, 1),
                             "hours_left_h": round(hrs["drive_left_today_min"] / 60, 2),
                             "since_break_h": round(v["drive_since_break"] / 60, 1)},
@@ -930,7 +1021,7 @@ class World:
                 "trip": self._trip_info(v),
                 "allowed": self._driver_allowed(v),
                 "messages": [m for m in self.messages if m["vehicle"] == vid][-10:],
-                "clock": clock_str(self.sim),
+                "clock": clock_str(self.sim), "mode": self.mode,
             }
 
     # ---------------- delivery photos (backend/photos.py keeps the files) ----------------
@@ -976,7 +1067,9 @@ class World:
                 text = f"{vid}: driver {v['driver']} started a {BREAK_MIN} min break."
             elif action == "arrived":
                 target = self.target_of(v)
-                if v["route"]:
+                if self.signal(v) == "ok":
+                    pass                            # measured: what the driver says doesn't move the vehicle
+                elif v["route"]:
                     v["pos_km"] = v["route_km"]
                     v["lat"], v["lon"] = v["route"][-1][0], v["route"][-1][1]
                 elif target:
@@ -1292,8 +1385,10 @@ class World:
     # ---------------- trip summary for the vehicle popup ----------------
     def _trip_info(self, v):
         """Where the vehicle is heading, how far is left and whether its job will make the deadline.
-        ETA uses the current speed (weather, traffic) plus 20 min loading / unloading, like dispatch does."""
+        ETA uses the current speed (weather, traffic) plus 20 min loading / unloading, like dispatch does.
+        counted_from: for a live vehicle without a fresh position, what the estimate starts from; else None."""
         st, job = v["status"], (self.jobs.get(v["job_id"]) if v["job_id"] else None)
+        counted_from = {"never": "depot", "no_signal": "last position"}.get(self.signal(v))
         spd = max(25.0, v["base_speed"] * self.speed_factor(v))
         t = self.sim + (max(0.0, v["phase_until"] - self.sim) if st in TIMED else 0.0)
         leg = (v["route_km"] - v["pos_km"]) if v["route"] else None   # km left on the current route
@@ -1305,7 +1400,8 @@ class World:
             if st == "to_depot" or v.get("after_route") == "to_depot":
                 home = self.loc(v["home"])
                 km = km_to(home)
-                return {"destination": home["name"], "remaining_km": round(km), "eta": clock_str(t + km / spd * 60)[-5:]}
+                return {"destination": home["name"], "remaining_km": round(km), "eta": clock_str(t + km / spd * 60)[-5:],
+                        "counted_from": counted_from}
             return None
         if job["status"] == "assigned":           # still driving to the pickup (or a breakdown hand-over)
             target = job.get("transfer_from") or job["pickup"]
@@ -1332,7 +1428,7 @@ class World:
                 "on_time": eta <= job["window_end"], "late_min": max(0, round(eta - job["window_end"])),
                 "cargo": job["cargo"], "weight": job["weight"], "priority": job["priority"],
                 "pickup": job["pickup"]["name"], "dropoff": job["dropoff"]["name"],
-                "customer_notified": job["customer_notified"]}
+                "customer_notified": job["customer_notified"], "counted_from": counted_from}
 
     # ---------------- problems for "Needs you" ----------------
     def problems(self):
@@ -1393,16 +1489,16 @@ class World:
             vs = []
             for v in self.vehicles.values():
                 remaining = []
-                if v["status"] in MOVING and v["route"]:
+                at = v if self.SIMULATED else v.get("gps") or {"lat": None, "lon": None}     # where it is shown
+                if v["status"] in MOVING and v["route"] and at["lat"] is not None:
                     idx = next((i for i, c in enumerate(v["cum"]) if c >= v["pos_km"]), len(v["route"]) - 1)
                     pts = v["route"][idx:]
                     step = max(1, len(pts) // 80)
                     remaining = [[round(p[0], 5), round(p[1], 5)] for p in pts[::step]] + ([pts[-1]] if pts else [])
                 vs.append({k: v[k] for k in ("id", "type", "label", "driver", "status", "job_id", "health",
                                              "capacity", "unit", "fault")} | {
-                    "lat": round(v["lat"], 5), "lon": round(v["lon"], 5),
-                    "energy_pct": round(100 * v["energy"] / v["tank"]),
-                    "range_km": round(self.range_km(v)),
+                    **{k2: None if at[k2] is None else round(at[k2], 5) for k2 in ("lat", "lon")},
+                    "gps": self.gps_view(v), **self.energy_view(v),
                     "service_due_km": round(v["service_km"] - v["km_since_service"]),
                     "drive_today_h": round(v["drive_today"] / 60, 1),
                     "since_break_h": round(v["drive_since_break"] / 60, 1),

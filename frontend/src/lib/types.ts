@@ -27,6 +27,18 @@ export interface Trip {
   customer_notified?: boolean
   multi_day?: boolean
   night_rest?: 'ahead' | 'now' | 'done' | null
+  counted_from?: 'depot' | 'last position' | null    // live, without a fresh position: what the estimate starts from
+}
+
+/** A live vehicle's GPS signal (backend World.gps_view). null in a simulation. since: time of the last good position. */
+export interface Gps {
+  state: 'ok' | 'no_signal' | 'never'
+  since?: string
+  speed_kmh?: number | null
+  heading?: number | null       // compass degrees
+  parked?: boolean
+  source?: string | null        // Mapon | Teltonika
+  at_stop?: string | null       // stands at its next stop; the driver still has to confirm the arrival
 }
 
 export interface EnergyStop {
@@ -79,10 +91,11 @@ export interface Vehicle {
   capacity: number
   unit: 'L' | 'kWh'
   fault: string | null
-  lat: number
-  lon: number
-  energy_pct: number
-  range_km: number
+  lat: number | null             // null: a live vehicle that never sent a position
+  lon: number | null
+  gps?: Gps | null
+  energy_pct: number | null      // null: a live vehicle whose tracker doesn't say it
+  range_km: number | null
   service_due_km: number
   drive_today_h: number
   since_break_h: number
@@ -278,7 +291,7 @@ export interface FleetState {
   key_required: boolean
   user: User
   me: { role: Role; trucks: string[] | null; approval_limit_eur: number | null; can_write: boolean; admin_name: string }
-  company: { name: string }
+  company: { name: string; mode?: 'simulation' | 'live' }
   actions: AiAction[]
   ask_first?: string[]                       // AI action kinds that need approval ("Ask me first")
   action_kinds?: Record<string, string>      // kind -> label

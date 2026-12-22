@@ -6,7 +6,7 @@ import os
 import re
 import threading
 
-from . import auth, quotes, setup_import, snapshot
+from . import auth, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
 from .db import DEFAULT_COMPANY
 from .sim import World
@@ -25,6 +25,7 @@ class Tenant:
         scan, anomaly = getattr(self.world, "saved_scan", (None, None))
         self.team.next_scan, self.team.anomaly_at = scan or self.team.next_scan, anomaly or self.team.anomaly_at
         self.bot = None
+        self.tracking = tracking.Tracking(self.id, self.world, store) if info["mode"] == "live" else None    # never in a simulation
         self.world.ask_first_kinds = set(self.settings()["ask_first"]) & set(self.world.ACTION_KINDS)
         self.world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
 
@@ -72,6 +73,8 @@ class Tenant:
     def start(self):
         threading.Thread(target=self.world.run_forever, daemon=True).start()
         self.store.start(self.world)
+        if self.tracking:
+            self.tracking.start()
 
     def save(self):
         """Save now, without waiting for the next sync. False if a newer process has taken over this company. If the
@@ -86,6 +89,8 @@ class Tenant:
         """The app shuts down: the last save."""
         with self.world.lock:
             self.world.stopped = True
+        if self.tracking:
+            self.tracking.wake.set()
         self.save()
 
     # ---------- settings ----------
@@ -152,6 +157,12 @@ class Tenants:
 
     def all(self):
         return list(self._t.values())
+
+    def of_device(self, imei):
+        """The live company a Teltonika device belongs to, or None. Only for the gateway route."""
+        owner = self.store.device_owner(imei)
+        t = owner and self.get(owner[0])
+        return t if t and t.tracking else None
 
     def stop(self):
         for t in self.all():

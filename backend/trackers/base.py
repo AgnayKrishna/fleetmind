@@ -109,6 +109,10 @@ class TrackerAdapter:
         """[Unit, ...]"""
         raise NotImplementedError
 
+    def latest(self, unit_ids=None):
+        """The newest reading of every vehicle, whatever its age (a parked vehicle's can be old)."""
+        raise NotImplementedError
+
     def readings(self, since, unit_ids=None):
         """Readings newer than since (aware datetime), oldest first; all vehicles unless unit_ids is given."""
         raise NotImplementedError

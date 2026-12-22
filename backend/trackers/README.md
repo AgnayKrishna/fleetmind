@@ -18,7 +18,7 @@ You need a small Linux server with a fixed public address and Python 3.12.
 
 | Setting | Meaning |
 |---|---|
-| `FLEETMIND_URL` | full https address of FleetMind's tracker route |
+| `FLEETMIND_URL` | full https address of FleetMind's tracker route: `https://<your FleetMind>/api/trackers/gateway` |
 | `TRACKER_GATEWAY_SECRET` | the shared secret, at least 32 characters |
 | `ALLOWED_IMEIS` | your devices, separated by commas; empty = every device. Set it. |
 | `DEVICE_FAMILY` | `basic` (default), `fmb` or `fmx6`, see below |
