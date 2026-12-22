@@ -10,11 +10,13 @@ os.environ["AGENT_MODE"] = "rules"
 os.environ["FLEETMIND_NO_DOTENV"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import httpx  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from backend import app as app_module, auth, photos, services  # noqa: E402
+from backend import app as app_module, auth, photos, services, storage  # noqa: E402
 from backend.sim import World  # noqa: E402
+from tests.fake_s3 import ENV, FakeS3  # noqa: E402
 
 PW = {u["username"]: u["password"] for u in auth.DEMO_USERS}
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00\x10JFIF" + b"\x00" * 200 + b"\xff\xd9"
@@ -127,6 +129,85 @@ def test_refusals(fresh, monkeypatch):
     assert r.status_code == 409 and "at most 2" in r.json()["error"]
     for user in ("admin", "employee", "guest"):
         assert client_for(user).post("/api/driver/photo", json={"content_b64": b64(JPEG)}).status_code == 403, user
+
+
+@pytest.fixture
+def s3(monkeypatch, tmp_path):
+    """A bucket (in memory, tests/fake_s3.py) and an empty photo folder."""
+    fake = FakeS3()
+    monkeypatch.setattr(storage, "TRANSPORT", fake)
+    monkeypatch.setattr(storage, "WAIT_S", 0)
+    monkeypatch.setenv("PHOTO_DIR", str(tmp_path / "photos"))
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    return fake
+
+
+def test_with_a_bucket_nothing_stays_on_the_disk(fresh, s3):
+    w, jid = fresh
+    r = client_for("driver").post("/api/driver/photo", json={"content_b64": b64(JPEG)})
+    assert r.status_code == 200
+    pid = r.json()["id"]
+    assert s3.files == {f"photos/default/{jid}/{pid}.jpg": JPEG} and not photos.photo_dir().exists()
+    img = client_for("admin").get(f"/api/orders/{jid}/photos/{pid}")
+    assert img.content == JPEG and img.headers["content-type"] == "image/jpeg"
+    assert httpx.Client(transport=s3).get(photos.link("default", jid, pid, "jpg")).content == JPEG
+    assert photos.link("default", "../x", pid, "jpg") is None and photos.load("acme", jid, pid, "jpg") is None
+
+
+def test_without_a_bucket_there_is_no_link():
+    assert photos.link("default", "J1", photos.save("default", "J1", JPEG, "jpg"), "jpg") is None
+
+
+@pytest.mark.parametrize("broken", ["down", "half set up", "disk"])
+def test_a_failed_upload_is_reported_as_not_saved(fresh, s3, monkeypatch, broken, tmp_path):
+    w, jid = fresh
+    if broken == "down":
+        s3.fail = [503] * 3
+    elif broken == "half set up":
+        monkeypatch.delenv("S3_REGION")
+    else:
+        for k in ENV:
+            monkeypatch.delenv(k)
+        (tmp_path / "photos").write_text("a file where the folder should be")
+    r = client_for("driver").post("/api/driver/photo", json={"content_b64": b64(JPEG)})
+    assert r.status_code == 502 and "not saved" in r.text           # the driver page: "Photo not sent"
+    assert not w.jobs[jid].get("photos") and s3.files == {}
+
+
+def test_a_bucket_that_is_down_does_not_look_like_a_missing_photo(fresh, s3):
+    _, jid = fresh
+    pid = client_for("driver").post("/api/driver/photo", json={"content_b64": b64(JPEG)}).json()["id"]
+    admin = client_for("admin")
+    s3.fail = [503] * 3
+    assert admin.get(f"/api/orders/{jid}/photos/{pid}").status_code == 502
+    assert admin.get(f"/api/orders/{jid}/photos/{pid}").status_code == 200
+
+
+def test_old_photos_are_found_and_moved(s3, capsys):
+    root, a, b, c = photos.photo_dir(), "a" * 16, "b" * 16, "c" * 16
+    for path, data in ((f"acme/J1/{a}.jpg", JPEG), (f"J2/{b}.png", PNG), (f"acme/J1/{c}.jpg", b"<html>"), ("notes.txt", b"x")):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(data)
+    assert photos.load("acme", "J1", a, "jpg")[0] == JPEG and photos.load("default", "J2", b, "png")[0] == PNG
+    assert photos.link("acme", "J1", a, "jpg") is None                       # not in the bucket yet
+    assert photos.main(["move"]) == 0 and "to move: 2" in capsys.readouterr().out
+    assert s3.files == {} and (root / "J2" / f"{b}.png").exists()             # the check changed nothing
+
+    s3.ignore_put = True                                                    # says "saved", but it isn't
+    assert photos.main(["move", "--yes"]) == 1 and "failed: 2" in capsys.readouterr().out
+    assert photos.load("acme", "J1", a, "jpg")[0] == JPEG
+    s3.ignore_put, s3.files[f"photos/default/J2/{b}.png"] = False, b"something else"
+    assert photos.move(go=True) == {"moved": 1, "bytes": len(JPEG), "skipped": 2, "failed": 1}
+    assert (root / "J2" / f"{b}.png").exists() and s3.files[f"photos/default/J2/{b}.png"] == b"something else"
+    del s3.files[f"photos/default/J2/{b}.png"]
+    assert photos.move(go=True)["moved"] == 1 and photos.move(go=True)["moved"] == 0
+    assert sorted(p.name for p in root.rglob("*") if p.is_file()) == [f"{c}.jpg", "notes.txt"]
+    assert photos.load("acme", "J1", a, "jpg")[0] == JPEG and photos.load("default", "J2", b, "png")[0] == PNG
+
+
+def test_move_needs_a_bucket(capsys):
+    assert photos.main(["move", "--yes"]) == 1 and "no bucket is set" in capsys.readouterr().out
 
 
 def test_photos_in_bundles():
