@@ -96,13 +96,10 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 ## Block 2: real operations
 
 - [ ] Photo storage in the bucket, moved out of the server disk.
-- [ ] Tracker interface: position, time, speed, and fuel, odometer or ignition when available. Handles gaps, late and repeated points, and jumps.
-  Built in `backend/trackers/`, not connected yet: waits for "Each company uses live GPS or the simulation".
-- [ ] Mapon adapter from its official API docs, with recorded or made-up test replies. Mark it "not verified with a real account".
-  Built in `backend/trackers/`, not connected yet: waits for "Each company uses live GPS or the simulation".
-- [ ] Teltonika adapter. If devices need a raw TCP connection that the web host cannot accept, support a gateway that forwards over HTTPS and describe it in DEPLOY.md.
-  Built in `backend/trackers/`, not connected yet: waits for "Each company uses live GPS or the simulation".
-- [ ] Each company uses live GPS or the simulation, never mixed, always labelled on screen. Show "No signal since ..." for silent trucks.
+- [x] Tracker interface: position, time, speed, and fuel, odometer or ignition when available. Handles gaps, late and repeated points, and jumps.
+- [x] Mapon adapter from its official API docs, with recorded or made-up test replies. Mark it "not verified with a real account".
+- [x] Teltonika adapter. If devices need a raw TCP connection that the web host cannot accept, support a gateway that forwards over HTTPS and describe it in DEPLOY.md.
+- [x] Each company uses live GPS or the simulation, never mixed, always labelled on screen. Show "No signal since ..." for silent trucks.
 - [x] TomTom and HERE: timeouts, caching, a daily request limit, fallback to OSRM. Show which source made the route.
 - [ ] Fuel card and mileage import from CSV or Excel, and service reminders by km or date.
   Built in `backend/fuel_import.py` and `backend/service_due.py`, not connected yet: needs tables, routes and screens.

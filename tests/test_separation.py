@@ -148,6 +148,11 @@ def calls(b, ids):
         ("POST /api/chat", {"message": f"{MARK}-1"}), ("POST /api/control", {"action": "speed", "value": 5}),
         ("POST /api/companies", {"name": "Mine now"}), ("POST /api/companies/{cid}/view", {}, {"cid": b.id}),
         ("POST /api/gtm/open", {"ref": "x"}), ("POST /api/gtm/{lead_id}/status", {"status": "sent"}, {"lead_id": "x"}),
+        # live companies' trackers are in test_tracking.py; these two are simulations
+        ("GET /api/trackers", None), ("GET /api/trackers/mapon/units", None), ("POST /api/trackers/mapon", {"key": "guess"}),
+        ("POST /api/trackers/mapon/units", {"units": {"1": f"{MARK}-1"}}), ("POST /api/trackers/mapon/disconnect", {}),
+        ("POST /api/trackers/teltonika", {"imei": "356307042441013", "vehicle_id": f"{MARK}-1"}),
+        ("POST /api/trackers/teltonika/{imei}/remove", {}, {"imei": "356307042441013"}), ("POST /api/trackers/gateway", {}),
         ("POST /api/auth/guest", None), ("POST /api/auth/logout", None),
         ("POST /api/auth/logout-all", None),
     ]

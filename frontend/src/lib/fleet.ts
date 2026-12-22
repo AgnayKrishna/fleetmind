@@ -17,13 +17,23 @@ const MOVING = ['to_pickup', 'to_dropoff', 'to_depot', 'to_fuel', 'routing']
 
 export function statusOf(v: Vehicle): StatusKey {
   if (v.status === 'broken') return 'act'
+  if (signalText(v)) return 'nosignal'
   if (v.trip && v.trip.cargo && v.trip.on_time === false) return 'risk'
   if (v.status === 'loading' || v.status === 'unloading') return 'loading'
   if (MOVING.includes(v.status)) return 'route'
   return 'parked'
 }
 
-export const isMoving = (v: Vehicle) => MOVING.includes(v.status) && v.status !== 'routing'
+/** "No signal since 14:05" or "No position yet" for a live vehicle that is silent, else null. */
+export const signalText = (v: Pick<Vehicle, 'gps'>) =>
+  v.gps?.state === 'never' ? 'No position yet' : v.gps?.state === 'no_signal' ? `No signal since ${v.gps.since}` : null
+
+/** Where every position on the screen comes from. A company has one or the other, never both. */
+export const sourceLabel = (s: Pick<FleetState, 'company'>) => (s.company.mode === 'live' ? 'Live GPS' : 'Simulation')
+
+/** Driving now. A live vehicle: only if its tracker says so. */
+export const isMoving = (v: Vehicle) => v.gps ? v.gps.state === 'ok' && (v.gps.speed_kmh ?? 0) >= 5
+  : MOVING.includes(v.status) && v.status !== 'routing'
 
 /** What the vehicle is doing, in plain words. */
 export const DOING: Record<string, string> = {
@@ -158,7 +168,12 @@ export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
       out.push({ key: 'l' + v.id, tone: 'watch', title: `${v.job_id} running ${t.late_min} min late`,
         detail: `${v.id} to ${t.dropoff}, deadline ${t.deadline}.`, action: { label: 'Show', kind: 'vehicle', id: v.id },
         vehicle: v.id })
-    if (v.energy_pct < LOW_ENERGY_PCT && !v.fuel_stop && !['refuel', 'broken', 'service'].includes(v.status)) {
+    const silent = signalText(v)
+    if (silent && v.job_id && v.status !== 'broken')
+      out.push({ key: 'g' + v.id, tone: 'watch', title: `${v.id}: ${silent.toLowerCase()}`,
+        detail: `On ${v.job_id}. Its arrival time is only an estimate. Call ${v.driver} or check the tracker.`,
+        action: { label: 'Show', kind: 'vehicle', id: v.id }, vehicle: v.id })
+    if (v.energy_pct != null && v.energy_pct < LOW_ENERGY_PCT &&!v.fuel_stop && !['refuel', 'broken', 'service'].includes(v.status)) {
       const st = canWrite && v.mine ? v.energy_stop : null
       const ev = v.unit === 'kWh'
       out.push({ key: 'e' + v.id, tone: 'amber', title: `${v.id} low on ${ev ? 'charge' : 'fuel'}`,

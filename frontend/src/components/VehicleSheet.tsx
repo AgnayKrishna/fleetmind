@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
-import { doing, hmin, statusOf } from '@/lib/fleet'
+import { doing, hmin, signalText, statusOf } from '@/lib/fleet'
 import type { Approval, RouteSource, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, Panel, SampleTag, StatusChip } from './fm'
@@ -45,8 +45,10 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
           <div className="min-w-[220px] flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className={cn('font-extrabold', compact ? 'text-[16px]' : 'text-[22px] tracking-[-0.4px]')}>{v.id}{compact && ` · ${v.driver}`}</span>
-              <StatusChip status={statusOf(v)} />
-              {t?.cargo && (t.on_time ? <Badge tone="good">Arrives on time</Badge> : <Badge tone="watch">Late by {t.late_min} min</Badge>)}
+              <StatusChip status={statusOf(v)} label={statusOf(v) === 'nosignal' ? signalText(v) : null} />
+              {!v.gps ? <Badge>Simulation</Badge> : v.gps.state === 'ok' && (
+                <Badge tone="good" title={`Last position ${v.gps.since}`}>Live GPS{v.gps.source ? ` · ${v.gps.source}` : ''}</Badge>)}
+              {t?.cargo && !t.counted_from && (t.on_time ? <Badge tone="good">Arrives on time</Badge> : <Badge tone="watch">Late by {t.late_min} min</Badge>)}
               {t?.priority === 'urgent' && <Badge tone="act">Urgent</Badge>}
             </div>
             <div className={cn('mt-1 text-muted-ink', compact ? 'text-[13px]' : 'text-[14px]')}>
@@ -55,6 +57,17 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
               {v.hours ? ` · ${hmin(v.hours.drive_left_today_min)} driving left today, ${hmin(v.hours.drive_left_week_min)} this week`
                 : ` · ${Math.max(0, 9 - v.drive_today_h).toFixed(1)} h driving left today`}
             </div>
+            {v.gps && (v.gps.state !== 'ok' ? (
+              <div className="mt-1 text-[13px] font-semibold text-watch-text">
+                {signalText(v)}.{v.gps.state === 'never' ? ' It shows on the map after its tracker reports.' : ' The map shows its last known place.'}
+                {t?.counted_from && ` Arrival is an estimate, counted from ${t.counted_from === 'depot' ? 'its depot' : 'that place'}.`}
+              </div>
+            ) : (
+              <div className="mt-1 text-[13px] text-muted-ink">
+                {v.gps.at_stop ? `GPS: at ${v.gps.at_stop}. The driver hasn’t confirmed the arrival yet.`
+                  : `GPS ${v.gps.since}: ${v.gps.parked ? 'parked, ignition off' : v.gps.speed_kmh == null ? 'speed not known' : `${Math.round(v.gps.speed_kmh)} km/h`}`}
+              </div>
+            ))}
             {v.route_source && (
               <div className={cn('mt-1 text-[13px]', v.route_source === 'fallback' ? 'font-semibold text-watch-text' : 'text-muted-ink')}>
                 Route: {ROUTE_LABEL[v.route_source]}
@@ -66,7 +79,7 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
               </div>
             )}
             <div className={cn('mt-1 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-ink', compact ? 'hidden' : 'flex')}>
-              <span>{v.unit === 'kWh' ? 'Battery' : 'Fuel'} <b className={cn('text-ink', v.energy_pct < 20 && 'text-act-text')}>{v.energy_pct}%</b> · {v.range_km} km</span>
+              <span>{v.unit === 'kWh' ? 'Battery' : 'Fuel'} {v.energy_pct == null ? 'not known' : <><b className={cn('text-ink', v.energy_pct < 20 && 'text-act-text')}>{v.energy_pct}%</b> · {v.range_km} km</>}</span>
               <span>Health <b className="text-ink">{v.health}%</b></span>
               {t?.cargo && <span>{t.cargo} · {t.weight?.toLocaleString()} kg</span>}
               {v.fault && <span className="font-semibold text-act-text">{v.fault}</span>}
