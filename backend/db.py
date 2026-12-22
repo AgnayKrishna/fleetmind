@@ -1,17 +1,22 @@
-"""Storage (SQLAlchemy: PostgreSQL, or SQLite locally and in tests) so orders, approvals, agent decisions and GTM leads survive restarts.
+"""Storage (SQLAlchemy: PostgreSQL, or SQLite locally and in tests).
 
-The simulation itself is unchanged: it keeps running in memory. A background thread copies
-new and changed orders, approvals and decision log lines into the database every couple of
-seconds (Store.sync). After a restart the live sim starts fresh as before, but the history is
-kept, order / approval numbers carry on where they stopped, and approvals that were still
-pending are marked "expired" (their actions belonged to the old run and can't be applied).
+Each company's World runs in memory. A background thread copies what changed (orders, approvals, decision log lines and
+the rest of the running day, see snapshot.py) into the database every couple of seconds, in one transaction
+(Store.sync). After a restart tenants.Tenant builds the World again from it and the day goes on.
+
+Only one process saves a company: the one that called take_over() last. It raises the epoch in world_runs, and every
+save checks that number in its own transaction, so an older process that still runs during a deploy can't overwrite
+newer data (it stops saving, and app.py refuses its changes). A Store without take_over() (tests, scripts) saves the
+orders, approvals and log only.
 
 DATABASE_URL picks the database (postgresql://... on the live site). Default: the SQLite file backend/fleetmind.db,
 not in git. The tables are made and changed by migrations: see backend/migrate.py.
 """
 import json
+import logging
 import os
 import re
+import signal
 import threading
 import time
 from datetime import datetime, timezone
@@ -22,8 +27,12 @@ from sqlalchemy import String as _String
 from sqlalchemy import Text as _Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from . import migrate
+from . import migrate, snapshot
+from .sim import is_task
 
+log = logging.getLogger(__name__)
+BEAT_S = 20            # a sign of life is saved this often when nothing changes
+OWNER_GONE_S = 90      # a replaced process that sees no sign of life of the new one for this long stops itself
 DEFAULT_URL = f"sqlite:///{Path(__file__).resolve().parent / 'fleetmind.db'}"
 DEFAULT_COMPANY = "default"        # the first company (the demo): everything from before companies existed
 DECISION_KINDS = ("decision", "llm", "approval", "alert", "gtm")   # log lines worth keeping
@@ -50,7 +59,8 @@ class Text(TypeDecorator):
 
 
 def _to_json(value):
-    return json.dumps(value).replace("\\u0000", "")
+    """Without NUL characters. A backslash someone typed (saved as two) is not the start of one."""
+    return re.sub(r"(?<!\\)((?:\\\\)*)(?:\\u0000)+", r"\1", json.dumps(value))
 
 
 class Base(DeclarativeBase):
@@ -111,8 +121,31 @@ class Approval(Base):
     created_sim: Mapped[str] = mapped_column(String(16))
     decided_sim: Mapped[str | None] = mapped_column(String(16), nullable=True)
     decided_by: Mapped[str | None] = mapped_column(String(200), nullable=True)   # "name (username, role)"
-    data: Mapped[dict] = mapped_column(JSON)          # options, notes, fallback
+    data: Mapped[dict] = mapped_column(JSON)          # options, notes, fallback, what it will do (apply), ...
     updated_at: Mapped[str] = mapped_column(String(32))
+
+
+APPROVAL_DATA = ("options", "notes", "fallback", "apply", "cost_eur", "ask_first", "kind")
+
+
+class WorldRun(Base):
+    """A company's running day: which process saves it (epoch) and its clock. The rest is in world_parts."""
+    __tablename__ = "world_runs"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    epoch: Mapped[int] = mapped_column(Integer)          # one higher at every start of the app
+    run: Mapped[str] = mapped_column(String(32))         # the same as orders.run; goes on after a restart
+    format: Mapped[int] = mapped_column(Integer)         # snapshot.FORMAT; 0: nothing saved yet
+    sim: Mapped[float] = mapped_column(Float)
+    saved_at: Mapped[str] = mapped_column(String(32))
+
+
+class WorldPart(Base):
+    """See snapshot.pack. Text, not JSON: a damaged part must not stop the others from loading. A part that can't be
+    read is kept as "unread<epoch>:<part>"."""
+    __tablename__ = "world_parts"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    part: Mapped[str] = mapped_column(String(64), primary_key=True)
+    data: Mapped[str] = mapped_column(Text)
 
 
 class Decision(Base):
@@ -256,6 +289,10 @@ def _fingerprint(d):
     return json.dumps(d, sort_keys=True, default=str)
 
 
+class Replaced(Exception):
+    """A newer process saves this company now."""
+
+
 class Store:
     """One company's data. Everything here reads and writes only rows of self.company, except the methods under
     "platform" (companies, logins by username, FleetMind's sales list), which app.py uses with care."""
@@ -271,15 +308,21 @@ class Store:
             self.engine, self.wlock, self.logins = shared.engine, shared.wlock, shared.logins
         self.run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         self.slock = threading.Lock()    # one sync at a time (background thread + API)
-        self._seen_orders, self._seen_appr, self._final = {}, {}, set()
+        self._seen_orders, self._seen_appr = {}, {}
+        self._final = {}                 # delivered orders already saved: {id: number of photos}
+        self._open_appr = set()          # approvals that are "pending" in the database
         self._last_log = 0
         self._last_aut = 0
         self._last_rep = 0
         self._thread = None
+        self.epoch, self.replaced = None, False       # see take_over
+        self._parts, self._routes, self._sim, self._beat = {}, {}, None, 0.0
+        self._owner = None               # (epoch, saved_at) of the process that replaced this one, and since when
         with Session(self.engine) as s, s.begin():
-            # approvals left pending by the previous run can't be applied any more
-            for a in s.scalars(select(Approval).where(Approval.company == company, Approval.state == "pending")):
-                a.state, a.updated_at = "expired", _now()
+            # no saved day to go on with: approvals left pending by an earlier run can't be applied any more
+            if s.get(WorldRun, company) is None:
+                for a in s.scalars(select(Approval).where(Approval.company == company, Approval.state == "pending")):
+                    a.state, a.updated_at = "expired", _now()
 
     def for_company(self, company):
         """The same database, another company's data."""
@@ -538,34 +581,136 @@ class Store:
                 setattr(row, k, v)
             row.updated_at = _now()
 
-    # ---------- world sync ----------
-    def sync(self, world):
-        """Copy new / changed orders, approvals and decision log lines from the live world."""
-        with self.slock:
-            return self._sync(world)
+    # ---------- the running day: taking over and loading (see tenants.Tenant) ----------
+    def take_over(self):
+        """This process saves the company from now on; an older one can't any more. Returns what was saved last:
+        {"run", "format" (0: nothing), "sim", "parts"}."""
+        mine = WorldRun.company == self.company
+        with self.wlock, Session(self.engine) as s, s.begin():
+            # one UPDATE, not read + write: waits for a save in progress, and two starting servers get two numbers
+            if not s.execute(update(WorldRun).where(mine).values(epoch=WorldRun.epoch + 1)).rowcount:
+                s.add(WorldRun(company=self.company, epoch=1, run=self.run, format=0, sim=0.0, saved_at=_now()))
+                s.flush()
+            r = s.scalars(select(WorldRun).where(mine)).one()
+            parts = {p.part: p.data for p in s.scalars(select(WorldPart).where(WorldPart.company == self.company))
+                     if not p.part.startswith("unread")}
+            self._parts = {k: None for k in parts if k.startswith("route:")}      # so old ones are cleaned up
+            self._open_appr = set(s.scalars(select(Approval.id).where(Approval.company == self.company,
+                                                                      Approval.state == "pending")))
+            self.epoch = r.epoch
+            return {"run": r.run, "format": r.format, "sim": r.sim, "parts": parts}
 
-    def _sync(self, world):
+    def set_aside(self, parts):
+        """Keep parts that can't be read under another name, so the next save doesn't overwrite them."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            for p in s.scalars(select(WorldPart).where(WorldPart.company == self.company, WorldPart.part.in_(list(parts)))).all():
+                s.add(WorldPart(company=self.company, part=f"unread{self.epoch}:{p.part}", data=p.data))
+                s.delete(p)
+
+    def load_orders(self, ids):
+        """{id: the full order}, in the order they were made."""
+        with Session(self.engine) as s:
+            return {r.id: r.data for r in s.scalars(select(Order).where(Order.company == self.company, Order.id.in_(list(ids)))
+                                                    .order_by(Order.seq))}
+
+    def run_orders(self, run=None, since=None):
+        """The open orders of a run (None: the newest one) and those delivered after `since`: the fallback when the
+        saved day can't be read."""
+        with Session(self.engine) as s:
+            mine = Order.company == self.company
+            run = run or s.scalar(select(Order.run).where(mine).order_by(Order.seq.desc()).limit(1))
+            q = select(Order.id).where(mine, Order.run == run, (Order.status != "delivered") | (Order.delivered_sim >= since))
+            return self.load_orders(s.scalars(q))
+
+    def pending_approvals(self):
+        """Those that can still be applied, as World.approvals has them."""
+        with Session(self.engine) as s:
+            rows = s.scalars(select(Approval).where(Approval.company == self.company, Approval.state == "pending")
+                             .order_by(Approval.seq))
+            return [{"id": r.id, "event": r.event, "title": r.title, "summary": r.summary, "state": r.state,
+                     "recommended": r.recommended, "created": r.created_sim} | {k: r.data.get(k) for k in APPROVAL_DATA}
+                    for r in rows if is_task(r.data.get("apply"))]
+
+    def go_on(self, run, world):
+        """`world` continues this run: what it has now is already saved."""
+        self.run = run["run"]
+        self._last_log, self._last_aut, self._last_rep = (world.seq.get(k, 0) for k in ("log", "aut", "rep"))
+        self._final = {jid: len(j.get("photos") or []) for jid, j in world.jobs.items() if j["status"] == "delivered"}
+
+    def still_mine(self):
+        """False once a newer process has taken over this company."""
+        if self.epoch and not self.replaced:
+            with Session(self.engine) as s:
+                self._check(s.scalar(select(WorldRun.epoch).where(WorldRun.company == self.company)) == self.epoch)
+        return not self.replaced
+
+    def _check(self, mine):
+        if not mine and not self.replaced:
+            self.replaced = True
+            log.warning("company %s: a newer FleetMind process has taken over; this one saves nothing more and refuses "
+                        "changes", self.company)
+
+    # ---------- world sync ----------
+    def sync(self, world, forget=(), settings=None, by=None):
+        """Copy what is new or changed in the live world. forget: orders to delete and settings: {key: value} to save in
+        the same transaction, so the saved day and they never disagree. Returns how many rows; 0 if replaced."""
+        with self.slock:
+            try:
+                return 0 if self.replaced else self._sync(world, list(forget), settings or {}, by)
+            except Replaced:
+                self._check(False)
+                return 0
+
+    def _sync(self, world, forget, settings, by):
         with world.lock:
             orders = []
             for jid, j in world.jobs.items():
-                if jid in self._final:
+                if jid in self._final and self._final[jid] == len(j.get("photos") or []):
                     continue
                 fp = _fingerprint(j)
                 if self._seen_orders.get(jid) != fp:
                     orders.append((jid, dict(j), fp))
             apprs = []
             for aid, a in world.approvals.items():
-                clean = {k: v for k, v in a.items() if k != "apply"}
+                clean = snapshot.plain(a, "apply")
                 fp = _fingerprint(clean)
                 if self._seen_appr.get(aid) != fp:
                     apprs.append((aid, clean, fp))
             logs = [dict(e) for e in world.log if e["id"] > self._last_log]
             auton = [dict(e) for e in getattr(world, "autonomy_events", ()) if e["id"] > self._last_aut]
             reps = [dict(e) for e in getattr(world, "report_events", ()) if e["id"] > self._last_rep]
-        if not (orders or apprs or logs or auton or reps):
+            dropped = self._open_appr - world.approvals.keys()       # taken off the list with their order or vehicle
+            sim, parts, routes = world.sim, {}, {}
+            if self.epoch:
+                parts = {k: t for k, t in snapshot.pack(world).items() if self._parts.get(k) != t}
+                routes = {f"route:{vid}": v["route"] for vid, v in world.vehicles.items() if v["route"]}
+        # a route is never changed in place, so "the same list" means unchanged
+        new_routes = {k: r for k, r in routes.items() if self._routes.get(k) is not r}
+        old_routes = [k for k in self._parts if k.startswith("route:") and k not in routes]
+        moved = parts or new_routes or old_routes or (world.SIMULATED and sim != self._sim) \
+            or time.monotonic() - self._beat > BEAT_S
+        if not (orders or apprs or logs or auton or reps or dropped or forget or settings or (self.epoch and moved)):
+            self.still_mine()
             return 0
+        parts |= {k: json.dumps(r) for k, r in new_routes.items()}
         now = _now()
         with self.wlock, Session(self.engine) as s, s.begin():
+            if self.epoch:             # first of all: is this still the process that saves this company?
+                mine = (WorldRun.company == self.company, WorldRun.epoch == self.epoch)
+                if not s.execute(update(WorldRun).where(*mine).values(run=self.run, format=snapshot.FORMAT, sim=sim,
+                                                                      saved_at=now)).rowcount:
+                    raise Replaced
+                for k, t in parts.items():
+                    s.merge(WorldPart(company=self.company, part=k, data=t))
+                if old_routes:
+                    s.execute(delete(WorldPart).where(WorldPart.company == self.company, WorldPart.part.in_(old_routes)))
+            if forget:
+                s.execute(delete(Order).where(Order.company == self.company, Order.id.in_(forget)))
+            if dropped:
+                s.execute(update(Approval).where(Approval.company == self.company, Approval.id.in_(list(dropped)))
+                          .values(state="expired", updated_at=now))
+            for k, v in settings.items():
+                s.merge(Setting(company=self.company, key=k, value={"v": v}, updated_by=by, updated_at=now))
             for jid, j, _ in orders:
                 row = s.get(Order, (self.company, jid)) or Order(company=self.company, id=jid, seq=_seq(jid), run=self.run)
                 row.pickup, row.dropoff = j["pickup"]["name"], j["dropoff"]["name"]
@@ -582,7 +727,7 @@ class Store:
                 row.decision, row.decided_sim = a.get("decision"), a.get("decided_at")
                 row.decided_by = a.get("decided_by")
                 row.created_sim = a.get("created", "")
-                row.data = json.loads(_fingerprint({k: a.get(k) for k in ("options", "notes", "fallback")}))
+                row.data = json.loads(_fingerprint({k: a.get(k) for k in APPROVAL_DATA}))
                 row.updated_at = now
                 s.merge(row)
             for e in logs:
@@ -597,6 +742,14 @@ class Store:
                 s.add(ReportEvent(company=self.company, run=self.run, week=week, metric=e["metric"], value=float(e["value"]),
                                   detail=json.loads(_fingerprint(e.get("detail") or {})), sample=bool(e.get("sample", True)),
                                   sim_time=e.get("sim", ""), created_at=now))
+        self._parts |= parts
+        for k in old_routes:
+            del self._parts[k]
+        self._routes, self._sim, self._beat = routes, sim, time.monotonic()
+        for jid in forget:
+            self._seen_orders.pop(jid, None)
+            self._final.pop(jid, None)
+        self._open_appr -= dropped
         if auton:
             self._last_aut = auton[-1]["id"]
         if reps:
@@ -604,38 +757,41 @@ class Store:
         for jid, j, fp in orders:
             self._seen_orders[jid] = fp
             if j["status"] == "delivered":
-                self._final.add(jid)
+                self._final[jid] = len(j.get("photos") or [])
                 self._seen_orders.pop(jid, None)
-        for aid, _, fp in apprs:
+        for aid, a, fp in apprs:
             self._seen_appr[aid] = fp
+            (self._open_appr.add if a.get("state", "pending") == "pending" else self._open_appr.discard)(aid)
         if logs:
             self._last_log = logs[-1]["id"]
         return len(orders) + len(apprs) + len(logs)
 
-    def delete_orders(self, ids):
-        """Forget orders completely (the demo tour's sample orders when the tour ends). Call after they are
-        gone from the world; holding the sync lock means a sync that already read them can't write them back."""
-        ids = list(ids)
-        if not ids:
-            return
-        with self.slock, self.wlock, Session(self.engine) as s, s.begin():
-            for row in s.scalars(select(Order).where(Order.company == self.company, Order.id.in_(ids))):
-                s.delete(row)
-            for jid in ids:
-                self._seen_orders.pop(jid, None)
-                self._final.discard(jid)
-
     def start(self, world, every_s=2.0):
         def loop():
-            while True:
+            while not world.stopped:
                 time.sleep(every_s)
                 try:
-                    self.sync(world)
+                    self._watch_owner() if self.replaced else self.sync(world)
                 except Exception as e:  # noqa: BLE001 - never let storage stop the sim
-                    world.add_log("Orchestrator", f"Database sync failed: {e}", "alert")
+                    log.exception("company %s: saving failed", self.company)
+                    world.add_log("Orchestrator", f"Database sync failed: {type(e).__name__}", "alert")
                     time.sleep(10)
         self._thread = threading.Thread(target=loop, daemon=True)
         self._thread.start()
+
+    def _watch_owner(self):
+        """Replaced, but the new process shows no sign of life (its deploy failed)? Then stop, so the host starts the app
+        again and it goes on with the saved data. This one's own world may be older, so it must not just save again."""
+        with Session(self.engine) as s:
+            now = s.execute(select(WorldRun.epoch, WorldRun.saved_at).where(WorldRun.company == self.company)).first()
+        if self._owner is None or self._owner[0] != now:
+            self._owner = (now, time.monotonic())
+        elif time.monotonic() - self._owner[1] > OWNER_GONE_S:
+            log.error("the process that took over company %s is gone: stopping, start the app again", self.company)
+            self._give_up()
+
+    def _give_up(self):
+        os.kill(os.getpid(), signal.SIGTERM)
 
     # ---------- autonomy metrics ----------
     def autonomy_counts(self, weeks):
@@ -699,4 +855,7 @@ class Store:
             q = q.where(model.status == status if what == "orders" else model.state == status)
         q = q.order_by((model.id if what == "decisions" else model.seq).desc()).limit(limit)
         with Session(self.engine) as s:
-            return [{c.name: getattr(r, c.name) for c in model.__table__.columns} for r in s.scalars(q)]
+            rows = [{c.name: getattr(r, c.name) for c in model.__table__.columns} for r in s.scalars(q)]
+        if what == "approvals":          # what it will do inside is not for the screen
+            rows = [r | {"data": {k: v for k, v in r["data"].items() if k != "apply"}} for r in rows]
+        return rows

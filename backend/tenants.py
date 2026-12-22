@@ -1,15 +1,17 @@
 """One Tenant per company: its world (live fleet or simulation), agent team, Telegram bot and its own view of the
 database. An endpoint only ever gets the Tenant of the signed-in user (app.require_role), so an order or vehicle id
 from another company simply isn't there."""
+import logging
 import os
 import re
 import threading
 
-from . import auth, quotes, setup_import
+from . import auth, quotes, setup_import, snapshot
 from .agents import AgentTeam
 from .db import DEFAULT_COMPANY
 from .sim import World
 
+log = logging.getLogger(__name__)
 MODES = ("simulation", "live")
 SETUP_KEYS = {k: f"setup_{k}" for k in setup_import.KINDS}
 REPLACE_KEY = "setup_replace_sample"
@@ -18,17 +20,73 @@ REPLACE_KEY = "setup_replace_sample"
 class Tenant:
     def __init__(self, info, store):
         self.id, self.info, self.store = info["id"], info, store
-        job_seq, appr_seq = store.next_seq()
-        self.world = World(seed=int(os.getenv("SEED", "7")), job_seq=job_seq, appr_seq=appr_seq, mode=info["mode"])
+        self.world = self._go_on(store.take_over())
         self.team = AgentTeam(self.world)
+        scan, anomaly = getattr(self.world, "saved_scan", (None, None))
+        self.team.next_scan, self.team.anomaly_at = scan or self.team.next_scan, anomaly or self.team.anomaly_at
         self.bot = None
         self.world.ask_first_kinds = set(self.settings()["ask_first"]) & set(self.world.ACTION_KINDS)
         self.world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
-        self.apply_saved_setup()
+
+    def _go_on(self, run):
+        """The company's world as it was when the app stopped. If that can't be read: a new one, with the orders and
+        approvals from their own tables. The first time: a new one."""
+        store, mode, seed = self.store, self.info["mode"], int(os.getenv("SEED", "7"))
+        job_seq, appr_seq = store.next_seq()
+        problem = None
+        if run["format"]:
+            try:
+                w, bad = snapshot.restore(run, store.load_orders, store.pending_approvals(), mode, seed)
+                w.seq["job"], w.seq["appr"] = max(w.seq["job"], job_seq), max(w.seq["appr"], appr_seq)
+                self.finish_setup(w)
+                store.go_on(run, w)
+                w.add_log("Orchestrator", snapshot.summary(w, None if w.SIMULATED else w.sim - run["sim"]))
+                if bad:
+                    log.error("company %s: saved parts that can't be read: %s", self.id, ", ".join(bad))
+                    store.set_aside(bad)
+                    w.add_log("Orchestrator", f"Some saved data could not be read after the restart ({', '.join(bad)}). "
+                              "It is kept in the database.", "alert")
+                return w
+            except Exception as e:  # noqa: BLE001 - whatever is wrong with the saved day, the app must start
+                problem = f"{type(e).__name__}: {e}"
+                log.exception("company %s: the saved day can't be read; it is kept, and the orders table is used", self.id)
+                store.set_aside(run["parts"])
+        w = World(seed=seed, job_seq=job_seq, appr_seq=appr_seq, mode=mode,
+                  start=run["sim"] if problem and mode == "simulation" else None)
+        self.apply_saved_setup(w)
+        if problem or mode == "live":     # live, first start with this version: the orders of the last run
+            try:
+                orders = store.run_orders(run["run"] if problem else None, w.sim - snapshot.KEEP_DELIVERED_MIN)
+                lost = snapshot.start_over(w, orders, store.pending_approvals())
+                if problem:
+                    store.run = run["run"]
+                    w.add_log("Orchestrator", "The saved day could not be read after a restart. Orders and approvals are "
+                              "back, but vehicle positions, fuel, driving hours and today's figures start again: check "
+                              "them." + (f" Back in the queue: {', '.join(lost)}." if lost else ""), "alert")
+            except Exception:  # noqa: BLE001
+                log.exception("company %s: the saved orders can't be read either", self.id)
+                w.add_log("Orchestrator", "The saved orders could not be read after a restart. They are still in the "
+                          "database: ask FleetMind support.", "alert")
+        return w
 
     def start(self):
         threading.Thread(target=self.world.run_forever, daemon=True).start()
         self.store.start(self.world)
+
+    def save(self):
+        """Save now, without waiting for the next sync. False if a newer process has taken over this company. If the
+        database can't be reached the change stays in memory and the next sync tries again."""
+        try:
+            self.store.sync(self.world)
+        except Exception:  # noqa: BLE001
+            log.exception("company %s: saving failed", self.id)
+        return not self.store.replaced
+
+    def stop(self):
+        """The app shuts down: the last save."""
+        with self.world.lock:
+            self.world.stopped = True
+        self.save()
 
     # ---------- settings ----------
     def settings(self):
@@ -54,19 +112,28 @@ class Tenant:
     def saved_setup(self):
         return self.store.get_settings({v: [] for v in SETUP_KEYS.values()} | {REPLACE_KEY: False})
 
-    def remove_sample_fleet(self, keep, by=None):
+    def remove_sample_fleet(self, keep, by=None, world=None):
         """Take the sample vehicles off the fleet, except any whose id the company imported as its own."""
-        return self.world.remove_vehicles([vid for vid in self.world.sample_vehicle_ids() if vid not in keep], by=by)
+        w = world or self.world
+        return w.remove_vehicles([vid for vid in w.sample_vehicle_ids() if vid not in keep], by=by)
 
-    def apply_saved_setup(self):
-        """After a restart: put the company's imported depots, vehicles and drivers back (in that order), and take
-        the sample fleet off again if the company replaced it."""
-        saved = self.saved_setup()
+    def apply_saved_setup(self, world=None):
+        """A new world: put the company's imported depots, vehicles and drivers in (in that order), and take the
+        sample fleet off if the company replaced it."""
+        w, saved = world or self.world, self.saved_setup()
         for kind in setup_import.KINDS:
             if saved[SETUP_KEYS[kind]]:
-                setup_import.apply(self.world, kind, saved[SETUP_KEYS[kind]])
+                setup_import.apply(w, kind, saved[SETUP_KEYS[kind]])
         if saved[REPLACE_KEY] and saved[SETUP_KEYS["vehicles"]]:
-            self.remove_sample_fleet({r["id"] for r in saved[SETUP_KEYS["vehicles"]]}, by="Saved company setup")
+            self.remove_sample_fleet({r["id"] for r in saved[SETUP_KEYS["vehicles"]]}, by="Saved company setup", world=w)
+
+    def finish_setup(self, w):
+        """A world that goes on has the setup already, except a new type or depot of a vehicle that was on a job when
+        the file was imported: that applies once it is free (see setup_import)."""
+        rows = [{k: x for k, x in r.items() if k not in ("odometer_km", "driver")}
+                for r in self.saved_setup()[SETUP_KEYS["vehicles"]] if r["id"] in w.vehicles]
+        setup_import.apply(w, "vehicles", [r for r in rows if (r["type"], r["home_depot"])
+                                           != (w.vehicles[r["id"]]["type"], w.vehicles[r["id"]]["home"])])
 
 
 class Tenants:
@@ -85,6 +152,10 @@ class Tenants:
 
     def all(self):
         return list(self._t.values())
+
+    def stop(self):
+        for t in self.all():
+            t.stop()
 
     def create(self, name, mode):
         """A new company, started. The id comes from the name: "SIA Ātrais Ceļš" -> sia-atrais-cels."""

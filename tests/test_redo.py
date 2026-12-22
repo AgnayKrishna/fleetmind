@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from backend import app as app_module, auth, services  # noqa: E402
 from backend.agents import AgentTeam  # noqa: E402
-from backend.sim import MOVING, World  # noqa: E402
+from backend.sim import MOVING, World, task  # noqa: E402
 
 PW = {u["username"]: u["password"] for u in auth.DEMO_USERS}
 
@@ -94,7 +94,8 @@ def test_reroute_redo_while_the_incident_lasts():
     w.zones.append(zone)
     v["avoid_zones"].add("Z77")
     aid = w.record_action("Route Agent", f"Rerouted {v['id']}", [v["id"]], kind="reroute",
-                          undo=AgentTeam._undo_reroute([v["id"]], "Z77"), redo=AgentTeam._redo_reroute([v["id"]], "Z77"))
+                          undo=task("undo_reroute", vids=[v["id"]], zone_id="Z77"),
+                          redo=task("redo_reroute", vids=[v["id"]], zone_id="Z77"))
     assert w.undo_action(aid)["ok"] and "Z77" not in v["avoid_zones"]
     r = w.redo_action(aid)
     assert r["ok"] and "drive around Test accident again" in r["done"] and "Z77" in v["avoid_zones"]

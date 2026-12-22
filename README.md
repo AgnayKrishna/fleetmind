@@ -72,7 +72,7 @@ The approval log and database record who approved each decision.
 
 **Truck routing and live traffic (powered by TomTom).** Put `TOMTOM_API_KEY` and, optionally, `HERE_API_KEY` in `.env`. Never commit them. Routes are planned as truck routes using each vehicle's height, width, length, weight (empty plus load), axle count and hazmat flag (fertiliser loads count as hazmat), with live traffic in the ETA. `ROUTING_PROVIDER` = `tomtom` / `here` / `osrm` picks the first provider. TomTom is the main one, HERE the automatic backup and OSRM the last fallback; with no keys everything runs on OSRM as before. With a TomTom key, the map uses TomTom tiles with a live traffic layer, proxied through `/api/map/tile/...` so the key stays on the server. Without one, it uses OpenFreeMap. The vehicle popup shows which service planned each route.
 
-**Saved history.** Orders, approvals, agent decisions and GTM leads are copied to SQLite every 2 seconds and survive a restart. The live simulation itself starts fresh each time. Order and approval numbers continue from where they stopped, and approvals still pending at shutdown are marked `expired`. Read the history at `/api/history/orders`, `/api/history/approvals` or `/api/history/decisions` (`?limit=100&status=...`). On the first start the GTM leads, drafts and statuses are seeded from `docs/leads.json`, `backend/gtm_drafts.json` and `backend/gtm_state.json`.
+**Saved history.** Orders, approvals, agent decisions and GTM leads are copied to the database every 2 seconds, together with the running day: vehicles, trips, driver hours, traffic, KPIs, messages and what can be undone (`backend/snapshot.py`). After a restart the same day goes on and waiting approvals can still be decided. A clean stop saves one last time; a crash loses at most a few seconds. A simulation continues where it stopped. A live company runs on the real clock, so the time it was off has passed, but no driving is made up for it. If the saved day can't be read, it is kept in the database (`world_parts`, names starting with `unread`), the orders and approvals come back from their own tables, and an alert in the log says what to check. Only the newest server process saves: during a deploy the old one refuses changes. Read the history at `/api/history/orders`, `/api/history/approvals` or `/api/history/decisions` (`?limit=100&status=...`). On the first start the GTM leads, drafts and statuses are seeded from `docs/leads.json`, `backend/gtm_drafts.json` and `backend/gtm_state.json`.
 
 ## Presenting from another computer (e.g. the university PC)
 
@@ -136,6 +136,7 @@ backend/
   app.py       FastAPI server, also serves the dashboard locally
   sim.py       Live simulation: vehicles, jobs, driver hours, energy, costs
   agents.py    Orchestrator + 4 specialists, risk policy, approvals, chat
+  snapshot.py  The running day as JSON, so a restart goes on where it stopped (saved by db.py)
   llm.py       Claude Code CLI wrapper (subscription login, no API key)
   services.py  OSRM routing and Open-Meteo weather, with offline fallbacks
   data.py      Latvian locations, vehicle types, prices

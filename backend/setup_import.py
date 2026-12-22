@@ -1,6 +1,7 @@
 """Company setup from a file: the company admin imports their own vehicles, drivers and depots from a CSV or
 Excel (.xlsx) file. preview() reads and checks the file and saves nothing; the app saves only a file with no
-errors (see app.py /api/setup/...). Saved rows are applied to the live fleet again after a restart.
+errors (see app.py /api/setup/...). After a restart the saved rows finish what had to wait (see
+Tenant.finish_setup).
 
 What each import does:
   depots    adds the places (or renames / moves a depot with the same key). New vehicles can be based there.

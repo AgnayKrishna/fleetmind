@@ -43,7 +43,8 @@ For your employer, FleetMind stores:
 - your name, username, role and vehicle, and your password only as a hash;
 - your sessions, for up to 12 hours each;
 - what you do in the app: orders created, approvals, undone AI actions with your reason, settings changed;
-- messages you send to drivers, until the server restarts;
+- if you drive: your vehicle's latest position and route, and your current driving and rest times;
+- messages you send to drivers: your company's last 300;
 - your Telegram chat number, if you link Telegram. The bot is off by default.
 
 Today this data is not deleted automatically, except sessions. Deletion periods, export and erasure are [planned].

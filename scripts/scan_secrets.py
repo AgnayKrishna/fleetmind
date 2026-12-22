@@ -51,6 +51,7 @@ def patterns_for(text):
 # Values that look like secrets but are fine: placeholders, env lookups and the public local demo defaults.
 ALLOW = [
     re.compile(r"^fleetmind-(?:super|admin|employee|driver)$"),     # local demo defaults, public on purpose
+    re.compile(r"^(?:deploy-pass-1|secret-pass-9)$"),     # made up, in an old version of tests/test_restart.py; only these two
     re.compile(r"(?i)^(?:x+|\*+|\.+|<[^>]*>|\$\{?[\w.]+\}?|your[_\-].*|changeme|example.*|placeholder.*|dummy.*|test.*|fake.*)$"),
     re.compile(r"(?i)(?:os\.getenv|os\.environ|process\.env|import\.meta\.env)"),
     re.compile(r"^(?:current-password|new-password|password|username)$"),
