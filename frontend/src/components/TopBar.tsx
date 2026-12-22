@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { FlaskConical, LogOut, Moon, Search, Sparkles, Sun, Pause, Play, Gauge, Presentation } from 'lucide-react'
+import { FlaskConical, LogOut, MonitorX, Moon, Search, Sparkles, Sun, Pause, Play, Gauge, Presentation } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
@@ -44,7 +44,7 @@ function StatusPills({ state }: { state: FleetState }) {
   )
 }
 
-export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEvent, onWhatIf, onControl, theme, onTheme, onLogout, extra,
+export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEvent, onWhatIf, onControl, theme, onTheme, onLogout, onLogoutAll, extra,
   lite, liteAuto, liteReason, onLite, onLiteReset, onTour }: {
   onTour?: () => void
   state: FleetState | null
@@ -59,6 +59,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
   theme: 'light' | 'dark'
   onTheme: () => void
   onLogout: () => void
+  onLogoutAll?: () => void
   extra?: ReactNode
   lite: boolean
   liteAuto: boolean
@@ -250,6 +251,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
           {!liteAuto && <DropdownMenuItem onSelect={onLiteReset} className="rounded-[10px]"><Gauge className="size-4" />Lite mode: let FleetMind decide</DropdownMenuItem>}
           {onTour && <DropdownMenuItem onSelect={onTour} className="rounded-[10px]"><Presentation className="size-4" />Demo tour (5 min)</DropdownMenuItem>}
           <DropdownMenuItem onSelect={onLogout} className="rounded-[10px]"><LogOut className="size-4" />Sign out</DropdownMenuItem>
+          {onLogoutAll && <DropdownMenuItem onSelect={onLogoutAll} className="rounded-[10px]"><MonitorX className="size-4" />Log out on all devices</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
     </Panel>

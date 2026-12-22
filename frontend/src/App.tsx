@@ -3,7 +3,7 @@ import { AnimatePresence } from 'motion/react'
 import { toast } from 'sonner'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { api, ApiError, logout, me, onLoginRequired } from '@/lib/api'
+import { api, ApiError, logout, logoutAll, me, onLoginRequired } from '@/lib/api'
 import { EmptyFleet, LoadError, OfflineBanner, ServiceAlerts, serviceAlerts, type QueuedChange } from '@/components/States'
 import { can, hhmm, type AttentionItem } from '@/lib/fleet'
 import type { AiAction, Approval, User } from '@/lib/types'
@@ -18,7 +18,7 @@ import { AiTeam } from '@/components/AiTeam'
 import { VehicleSheet } from '@/components/VehicleSheet'
 import { WhatIfDialog, type WhatIfStart } from '@/components/WhatIf'
 import { Tour } from '@/components/Tour'
-import { ApprovalDialog, MessageDialog } from '@/components/Dialogs'
+import { ApprovalDialog, LogoutAllDialog, MessageDialog } from '@/components/Dialogs'
 import { Chat } from '@/components/Chat'
 import { VehicleSymbols } from '@/components/VehicleSymbols'
 import { Btn } from '@/components/fm'
@@ -79,6 +79,7 @@ export default function App() {
   const tourAsked = useRef(new URLSearchParams(location.search).get('tour') === '1')
   const [chat, setChat] = useState<{ open: boolean; q: { text: string; key: number } | null }>({ open: false, q: null })
   const [newOrder, setNewOrder] = useState(false)
+  const [askLogoutAll, setAskLogoutAll] = useState(false)
   const liteMode = useLite()
   const lite = liteMode.lite
   const top = useRef<HTMLDivElement>(null)
@@ -87,7 +88,7 @@ export default function App() {
   // ---- sign-in ----
   useEffect(() => {
     me().then(u => { setUser(u); setBooting(false) })
-    return onLoginRequired(() => setUser(null))
+    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false) })
   }, [])
   useEffect(() => {
     if (user?.role === 'driver') location.replace('driver.html' + location.search)   // drivers get the phone page
@@ -258,7 +259,8 @@ export default function App() {
             onEvent={type => write('/api/event', { type, vehicle_id: selected }, 'Event started. Watch the AI team.')}
             onWhatIf={() => setWhatIf(selected ? { kind: 'breakdown', vehicle: selected } : { kind: 'breakdown' })}
             onControl={(action, value) => write('/api/control', { action, value })}
-            theme={theme} onTheme={toggle} onLogout={async () => { await logout(); setUser(null) }} />
+            theme={theme} onTheme={toggle} onLogout={async () => { await logout(); setUser(null) }}
+            onLogoutAll={user.role === 'guest' ? undefined : () => setAskLogoutAll(true)} />
           {(feed.offline || alerts.length > 0) && (
             <div className={cn('mx-auto mt-2 flex w-[min(640px,calc(100%-24px))] flex-col gap-2', lite && 'mt-3')}>
               {feed.offline && <OfflineBanner since={s ? hhmm(s.clock) : null} queued={queued} onRetry={feed.refresh} />}
@@ -338,6 +340,11 @@ export default function App() {
       <MessageDialog vehicle={msgFor} driver={s?.vehicles.find(v => v.id === msgFor)?.driver ?? 'the driver'}
         onClose={() => setMsgFor(null)}
         onSend={async text => { const r = await write(`/api/vehicles/${encodeURIComponent(msgFor!)}/message`, { text }, 'Message sent'); if (r) setMsgFor(null) }} />
+      {askLogoutAll && <LogoutAllDialog onClose={() => setAskLogoutAll(false)}
+        onConfirm={async () => {
+          try { await logoutAll(); setAskLogoutAll(false); setUser(null) }
+          catch (e) { toast.error(e instanceof ApiError ? e.message : 'No connection. You are still logged in. Try again.') }
+        }} />}
       {canWrite && <Chat open={chat.open} question={chat.q} onClose={() => setChat(c => ({ ...c, open: false }))} />}
       <Toaster position="bottom-center" />
     </TooltipProvider>

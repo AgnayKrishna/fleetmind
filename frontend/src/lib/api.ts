@@ -91,4 +91,10 @@ export async function logout() {
   setToken('')
 }
 
+/** Ends every session of this user, on all devices. Throws if the server didn't do it, so nobody thinks it worked. */
+export async function logoutAll() {
+  await api('/api/auth/logout-all', {})
+  setToken('')
+}
+
 export const tileUrl = (layer: string) => `${API}/api/map/tile/${layer}/{z}/{x}/{y}.png`
