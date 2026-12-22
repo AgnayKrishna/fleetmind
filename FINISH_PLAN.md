@@ -90,7 +90,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Companies: every table, route, live feed, file, report, setting and simulation belongs to one company.
 - [x] Separation tests: for every route, a user of company A cannot read or change anything of company B, also by guessing ids.
 - [x] Sessions in the database, so a restart does not log people out. Log out everywhere.
-- [ ] User management: create, disable, change role, temporary password, forced change at first login.
+- [x] User management: create, disable, change role, temporary password, forced change at first login.
 - [ ] The app restarts mid-day without losing orders, trips, approvals or settings.
 
 ## Block 2: real operations
@@ -105,6 +105,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [ ] Each company uses live GPS or the simulation, never mixed, always labelled on screen. Show "No signal since ..." for silent trucks.
 - [x] TomTom and HERE: timeouts, caching, a daily request limit, fallback to OSRM. Show which source made the route.
 - [ ] Fuel card and mileage import from CSV or Excel, and service reminders by km or date.
+  Built in `backend/fuel_import.py` and `backend/service_due.py`, not connected yet: needs tables, routes and screens.
 
 ## Block 3: AI and drivers
 
@@ -122,7 +123,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [ ] Security review by a fresh session that did not write the code: logins, roles, separation, uploads, CSRF, headers, outdated packages, secrets. Fix what it finds and add tests.
 - [ ] Error logging without personal data, a health check that tests the database, and an admin status page.
 - [ ] Load test: 5 companies with 100 vehicles each for 10 minutes. Record speed and memory, fix the worst problem.
-- [ ] Drafts of a privacy notice, driver information sheet and data processing agreement, marked "Draft, needs a lawyer".
+- [x] Drafts of a privacy notice, driver information sheet and data processing agreement, marked "Draft, needs a lawyer".
 
 ## Block 5: finish the product
 

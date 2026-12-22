@@ -1040,3 +1040,17 @@ Newest at the bottom.
 - HERE's free monthly amount (5,000) comes from third-party pages. Check it in the HERE account.
 - Mapon and Teltonika are not verified with a real account or device. Some Mapon units (km, km/h) are assumed.
 - A native speaker should check the new LV and RU texts in the driver app.
+
+## 2026-12-22, finish plan: third run
+
+**Done and in `nightly`**
+- User management: the company admin adds, edits, disables and enables users and resets passwords (Settings). Temporary
+  passwords are shown once and must be changed at the first sign-in. FleetMind staff create a company and its first admin
+  on the new Companies page.
+- Privacy drafts in `legal/`, all marked "needs a lawyer".
+- Fuel card and mileage import, and service reminders: modules with tests, not connected to the app yet.
+- A setup test failed when the tests ran in another order: it relied on a truck another test had left on a job. Fixed.
+
+**For the owner**
+- The fuel import was only tested with made-up files. Please send one real export of your card company (without driver
+  names) before relying on it. Two-digit years and fuel sold in kg are refused with a clear message.

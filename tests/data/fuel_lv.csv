@@ -1,0 +1,8 @@
+Degvielas karšu pārskats (izdomāti dati);;;;;;;;;;
+Datums;Laiks;Valsts numurs;Produkts;Daudzums, l;Summa ar PVN, EUR;PVN summa;Uzpildes stacija;Odometra rādījums;Kartes numurs;Čeka nr.
+01.12.2026;08:15;ab 1234;Dīzeļdegviela;412,50;668,25;115,98;Rīga, Krasta iela;184 230;7002 0000 0000 1234;T-1
+03.12.2026;17:40;AB-1234;Dīzeļdegviela;1 050,00;1 701,00;295,21;Jēkabpils;187.330;7002 0000 0000 1234;T-2
+03.12.2026;17:42;AB-1234;AdBlue;20,00;18,00;3,12;Jēkabpils;187.330;7002 0000 0000 1234;T-2
+05.12.2026;09:05;CD-5678;Automazgāšana;;12,10;2,10;Šķirotava;;7002 0000 0000 5678;T-3
+06.12.2026;10:00;AB-1234;Dīzeļdegviela;-10,00;-16,20;-2,81;Jēkabpils;;7002 0000 0000 1234;T-4
+Kopā;;;;1472,50;2383,15;;;;;
