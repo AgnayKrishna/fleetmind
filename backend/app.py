@@ -311,14 +311,9 @@ class PhotoIn(BaseModel):
     job_id: str | None = None       # default: the vehicle's current order (or one it just delivered, from the queue)
 
 
-@app.exception_handler(photos.PhotoStoreError)
-def photo_store_down(_request, e):
-    return JSONResponse({"ok": False, "error": e.detail}, status_code=e.status_code)
-
-
 @app.post("/api/driver/photo")
 def driver_photo(p: PhotoIn, request: Request):
-    """A delivery photo from the driver's phone: checked (size, really an image) and kept in the photo store."""
+    """A delivery photo from the driver's phone: checked (size, really an image) and kept on the server's disk."""
     t = request.state.tenant
     vid = _driver_vehicle(t, request)
     if not vid:
@@ -337,9 +332,8 @@ def driver_photo(p: PhotoIn, request: Request):
 
 
 @app.get("/api/orders/{jid}/photos/{pid}")
-def order_photo(request: Request, jid: str, pid: str, link: bool = False):
-    """One delivery photo, for the company admin and dispatchers: the image itself. With ?link=1 a photo in the bucket is
-    answered with {"url"}, an address that opens it for a few minutes; a photo on the disk is still sent itself."""
+def order_photo(request: Request, jid: str, pid: str):
+    """One delivery photo, for the company admin and dispatchers."""
     t = request.state.tenant
     with t.world.lock:
         job = t.world.jobs.get(jid)
@@ -347,11 +341,10 @@ def order_photo(request: Request, jid: str, pid: str, link: bool = False):
     if not meta:
         saved = t.store.get_order(jid)                    # delivered before yesterday: only in the database
         meta = next((m for m in ((saved or {}).get("data") or {}).get("photos") or [] if m["id"] == pid), None)
-    if meta and link and (url := photos.link(t.id, jid, pid, meta["kind"])):      # only after every check above
-        return JSONResponse({"ok": True, "url": url}, headers={"Cache-Control": "no-store"})
     hit = photos.load(t.id, jid, pid, meta["kind"]) if meta else None
     if not hit:
-        return JSONResponse({"ok": False, "error": "photo not found"}, status_code=404)
+        return JSONResponse({"ok": False, "error": "photo not found (on Render, the disk is wiped on redeploy)"},
+                            status_code=404)
     return Response(hit[0], media_type=hit[1], headers={"Cache-Control": "private, max-age=3600",
                                                         "X-Content-Type-Options": "nosniff"})
 
