@@ -116,6 +116,8 @@ class World:
         self.messages = deque(maxlen=300)   # dispatcher -> driver messages
         self.ask_first_kinds = set()        # company setting ask_first, kept in sync by the app
         self.memory = []                    # company memory (reasons people gave for undoing), newest last
+        self.service_plans = {}             # id -> plan of one vehicle (service_due.py); its own table, saved by Store.sync
+        self.readings = {}                  # vehicle -> imported odometer readings of the last 90 days (fuel_service.py)
         # Autonomy metrics: per action kind, AI decisions made on its own ("auto"), sent for approval
         # ("approval") and automatic ones a person undid ("undone"). The database keeps them by week.
         self.autonomy_events = deque(maxlen=5000)
