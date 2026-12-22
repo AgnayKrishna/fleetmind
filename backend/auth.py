@@ -57,6 +57,7 @@ PERMISSIONS = [
     ("POST", r"/api/auth/logout-all", OPEN),   # any role; the endpoint itself asks for a session
     ("POST", r"/api/auth/guest", OPEN),
     ("GET", r"/api/auth/me", ANY),
+    ("POST", r"/api/auth/password", ANY - {"guest"}),     # change your own password
     ("POST", r"/api/gtm/open", OPEN),          # prospects from an outreach email have no login
     ("GET", r"/api/map/tile/[^/]+/\d+/\d+/\d+\.png", OPEN),   # map images can't send a bearer header
     ("GET", r"/api/state", STAFF),
@@ -67,12 +68,16 @@ PERMISSIONS = [
     ("GET", r"/api/companies", SUPER),                    # every carrier on this server
     ("POST", r"/api/companies", SUPER),                   # create one
     ("POST", r"/api/companies/[^/]+/view", SUPER),        # which company support is looking at (read only)
+    ("POST", r"/api/companies/[^/]+/admin", SUPER),       # a new company's first admin, or a locked-out admin's password
     ("GET", r"/api/settings", OPS | {"guest"}),   # superadmin: read only, for support
     ("POST", r"/api/settings", ADMIN),
     ("GET", r"/api/users", OPS),
     ("GET", r"/api/setup", ADMIN),                        # company setup from a file: what the file needs
     ("POST", r"/api/setup/preview", ADMIN),               # reads and checks a file, saves nothing
     ("POST", r"/api/setup/import", ADMIN),                # saves a file with no errors
+    ("POST", r"/api/users", ADMIN),                       # create one, with a temporary password
+    ("POST", r"/api/users/[^/]+", ADMIN),                 # name, role, a driver's vehicle
+    ("POST", r"/api/users/[^/]+/(?:disable|enable|reset-password)", ADMIN),
     ("POST", r"/api/users/[^/]+/trucks", ADMIN),
     ("POST", r"/api/event", ADMIN),
     ("POST", r"/api/approvals/[^/]+", DISPATCH),          # employee: up to the approval limit
@@ -105,6 +110,10 @@ PERMISSIONS = [
     ("POST", r"/api/driver/photo", DRIVER),               # delivery photo (checked, kept on the server's disk)
     ("GET", r"/api/orders/[^/]+/photos/[0-9a-f]+", DISPATCH),   # the photos on an order: admin and dispatchers
 ]
+
+# All a user on a temporary password can reach (besides the routes that need no login); the rest answers 403 with this code.
+WITH_TEMPORARY_PASSWORD = {"/api/auth/me", "/api/auth/password"}
+PASSWORD_CHANGE_REQUIRED = "password_change_required"
 
 # What each role must not see in /api/state (stripped by the server, not only hidden in the UI).
 PRICE_FIELDS = ("price_eur",)                         # customer price on each order
@@ -236,6 +245,36 @@ def verify_password(pw, stored):
         return False
 
 
+# ---------- accounts made by people (User management) ----------
+COMPANY_ROLES = ("logistics_admin", "employee", "driver")      # what a company admin can give
+PASSWORD_MIN, PASSWORD_MAX = 10, 200
+_USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]*(?:@[a-z0-9-]+(?:\.[a-z0-9-]+)+)?")
+_READABLE = "abcdefghjkmnpqrstuvwxyz23456789"     # no i l o 0 1
+
+
+def clean_username(name):
+    """(username in lower case, error)."""
+    name = name.strip().lower()
+    if not 3 <= len(name) <= 64 or not _USERNAME.fullmatch(name):
+        return None, "username: 3-64 characters, a-z, 0-9, dot, dash or underscore, or an e-mail address"
+    return name, None
+
+
+def temporary_password():
+    """Easy to read out or type, like abcd-efgh-jkmn: 12 random characters, about 59 bits."""
+    return "-".join("".join(secrets.choice(_READABLE) for _ in range(4)) for _ in range(3))
+
+
+def new_password_error(new, current, username):
+    if not PASSWORD_MIN <= len(new) <= PASSWORD_MAX:
+        return f"the new password needs at least {PASSWORD_MIN} characters (at most {PASSWORD_MAX})"
+    if new == current:
+        return "choose a password that is different from the old one"
+    if new.strip().lower() == username:
+        return "the password can't be your username"
+    return None
+
+
 # ---------- the guest view hides money ----------
 # Field names that hold money: prices, costs, quotes, margins, savings, revenue, profit, rates.
 _MONEY_NAMES = {"cost", "price", "prices", "revenue", "profit", "fuel_cost", "energy_cost", "repairs", "penalties",
@@ -283,19 +322,20 @@ def _hash(token):
 
 class Sessions:
     """Who is signed in, kept in the database (db.Login). The account itself is read from the users table, so a new role
-    or a deleted account counts at once. Every client polls, so answers are cached for a few seconds; the cache is
+    or a disabled or deleted account counts at once. Every client polls, so answers are cached for a few seconds; the cache is
     dropped as soon as anything calls Store.logins_changed() in this process."""
     def __init__(self, store):
         self.store, self._cache = store, {}      # token hash -> (logins version, read at, expires at, user)
 
     def create(self, user):
+        """A new session's token, or None if the account was disabled or got another password in the meantime."""
         token, now = secrets.token_urlsafe(32), time.time()
-        self.store.add_login(_hash(token), None if user["role"] == "guest" else user["username"], user["company"], now,
-                             now + SESSION_TTL_S)
-        return token
+        ok = self.store.add_login(_hash(token), None if user["role"] == "guest" else user["username"], user["company"], now,
+                                  now + SESSION_TTL_S, user.get("password_hash"))
+        return token if ok else None
 
     def get(self, token):
-        """The signed-in user as in the users table (or GUEST_USER), or None."""
+        """The signed-in user as in the users table (or GUEST_USER), or None. must_change_password is only there when set."""
         if not token:
             return None
         h, now = _hash(token), time.time()
@@ -304,9 +344,11 @@ class Sessions:
         if not hit or hit[0] is not version or now - hit[1] > SESSION_CACHE_S:
             row = self.store.get_login(h)
             user = None if row is None else dict(GUEST_USER) if row["username"] is None else row["user"]
-            if user is None:
+            if user is None or user.pop("status", "active") != "active":
                 self._cache.pop(h, None)
                 return None
+            if not user.get("must_change_password"):
+                user.pop("must_change_password", None)
             if user["role"] == "superadmin":
                 user["company"] = row["company"]
             if now - row["seen_at"] > SESSION_SEEN_S and now < row["expires_at"]:

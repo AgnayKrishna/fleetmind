@@ -65,7 +65,7 @@ def seed_demo_users(st, env=None):
 
 seed_demo_users(demo.store)
 for _u in auth.DEMO_USERS:
-    if _u["role"] == "employee":
+    if (demo.store.company_user(_u["username"]) or {}).get("role") == "employee":      # still a dispatcher
         demo.store.seed_trucks(_u["username"], sorted(demo.world.vehicles)[:auth.EMPLOYEE_DEFAULT_TRUCKS])
 sessions = auth.Sessions(demo.store)
 login_limiter = auth.LoginLimiter()
@@ -114,6 +114,9 @@ async def require_role(request: Request, call_next):
         return await call_next(request)
     if not user:
         return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
+    if user.get("must_change_password") and path.rstrip("/") not in auth.WITH_TEMPORARY_PASSWORD:
+        return JSONResponse({"ok": False, "error": "choose your own password first", "code": auth.PASSWORD_CHANGE_REQUIRED},
+                            status_code=403)
     if user["role"] not in roles:
         return JSONResponse({"ok": False, "error": f"your role ({user['role']}) can't do this"}, status_code=403)
     request.state.tenant = tenants.get(user["company"])       # the only company this request can reach
@@ -159,14 +162,26 @@ def demo_accounts():
     return {"accounts": accounts, "guest": True, "passwords_shown": any("password" in a for a in accounts)}
 
 
-@app.post("/api/auth/guest")
-def login_guest(request: Request):
-    """'View as guest': a read-only company admin view for the public demo. No password."""
-    token = sessions.create(auth.GUEST_USER)
-    r = JSONResponse({"ok": True, "token": token, "user": dict(auth.GUEST_USER)})
+def _signed_in(request, token):
+    """The answer to a sign-in: the token, also as a cookie, and who you are."""
+    r = JSONResponse({"ok": True, "token": token, "user": sessions.get(token)})
     https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     r.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_TTL_S, httponly=True, samesite="lax", secure=https)
     return r
+
+
+def _too_many(wait):
+    return JSONResponse({"ok": False, "error": f"too many failed sign-ins: try again in {wait} s"},
+                        status_code=429, headers={"Retry-After": str(wait)})
+
+
+WRONG_LOGIN = {"ok": False, "error": "wrong username or password"}       # a disabled account gets the same answer
+
+
+@app.post("/api/auth/guest")
+def login_guest(request: Request):
+    """'View as guest': a read-only company admin view for the public demo. No password."""
+    return _signed_in(request, sessions.create(auth.GUEST_USER))
 
 
 @app.post("/api/auth/login")
@@ -174,22 +189,46 @@ def login(body: LoginIn, request: Request):
     ip, name = client_ip(request), body.username[:64]
     wait = login_limiter.retry_after(ip, name)
     if wait:
-        return JSONResponse({"ok": False, "error": f"too many failed sign-ins: try again in {wait} s"},
-                            status_code=429, headers={"Retry-After": str(wait)})
+        return _too_many(wait)
     u = demo.store.get_user(name)
-    if not u or not auth.verify_password(body.password[:200], u["password_hash"]):
+    if not u or not auth.verify_password(body.password[:auth.PASSWORD_MAX], u["password_hash"]) or u["status"] != "active":
         login_limiter.failed(ip, name)
-        return JSONResponse({"ok": False, "error": "wrong username or password"}, status_code=401)
+        return JSONResponse(WRONG_LOGIN, status_code=401)
     t = tenants.get(u["company"] or DEFAULT_COMPANY)
     if t is None:
         return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
     token = sessions.create(u | {"company": t.id})
-    user = {k: u[k] for k in ("username", "name", "role", "vehicle_id")} | {"company": t.id}
+    if token is None:                      # disabled or reset in this very moment
+        return JSONResponse(WRONG_LOGIN, status_code=401)
     t.world.add_log("Orchestrator", f"{u['name']} signed in ({u['role']}).", "info")
-    r = JSONResponse({"ok": True, "token": token, "user": user})
-    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-    r.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_TTL_S, httponly=True, samesite="lax", secure=https)
-    return r
+    return _signed_in(request, token)
+
+
+class PasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/api/auth/password")
+def change_password(body: PasswordIn, request: Request):
+    """Change your own password. Ends your sessions everywhere and starts a fresh one here."""
+    me_, ip = request.state.user, client_ip(request)
+    wait = login_limiter.retry_after(ip, me_["username"])
+    if wait:
+        return _too_many(wait)
+    old = sessions.store.get_user(me_["username"])
+    if not old or not auth.verify_password(body.current_password[:auth.PASSWORD_MAX], old["password_hash"]):
+        login_limiter.failed(ip, me_["username"])
+        return JSONResponse({"ok": False, "error": "the current password is wrong"}, status_code=403)
+    if err := auth.new_password_error(body.new_password, body.current_password, me_["username"]):
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    new = auth.hash_password(body.new_password)
+    token = None
+    if sessions.store.set_password(me_["username"], new, instead_of=old["password_hash"]):
+        token = sessions.create(me_ | {"password_hash": new})
+    if token is None:                      # disabled or reset in this very moment
+        return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
+    return _signed_in(request, token)
 
 
 @app.post("/api/auth/logout")
@@ -324,8 +363,12 @@ class CompanyIn(BaseModel):
 
 @app.get("/api/companies")
 def companies(request: Request):
-    """Every carrier on this server, and which one you are looking at now."""
-    return {"ok": True, "companies": demo.store.companies(), "viewing": request.state.tenant.id}
+    """Every carrier on this server with its admins, and which one you are looking at now."""
+    people = demo.store.people()
+    return {"ok": True, "viewing": request.state.tenant.id, "companies": [
+        c | {"users": len(people.get(c["id"], [])),
+             "admins": [{k: u[k] for k in ("username", "name", "status")} for u in people.get(c["id"], [])
+                        if u["role"] == "logistics_admin"]} for c in demo.store.companies()]}
 
 
 @app.post("/api/companies")
@@ -345,6 +388,34 @@ def company_view(cid: str, request: Request):
         return JSONResponse({"ok": False, "error": "unknown or inactive company"}, status_code=404)
     sessions.set_company(auth.token_from(request), cid)
     return {"ok": True, "viewing": cid}
+
+
+class CompanyAdminIn(BaseModel):
+    username: str
+    name: str = ""           # only for a new account
+
+
+@app.post("/api/companies/{cid}/admin")
+def company_admin(cid: str, body: CompanyAdminIn, request: Request):
+    """The only thing FleetMind staff can do to a company's accounts: create the first admin of a company that has no
+    users yet, or give an admin who is locked out a new temporary password."""
+    t = tenants.get(cid)
+    if t is None:
+        return JSONResponse({"ok": False, "error": "unknown or inactive company"}, status_code=404)
+    username, err = auth.clean_username(body.username)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    u = t.store.company_user(username)
+    if u:
+        if (u["role"], u["status"]) != ("logistics_admin", "active"):
+            return JSONResponse({"ok": False, "error": "only an active company admin's password can be reset here"}, status_code=409)
+        return _reset_password(t, u, "FleetMind support")
+    if t.store.list_users():
+        return JSONResponse({"ok": False, "error": "this company already has users: its own admin adds more"}, status_code=409)
+    name = _person_name(body.name)
+    if not name:
+        return JSONResponse({"ok": False, "error": "give the person's name"}, status_code=422)
+    return _create_user(t, "FleetMind support", username, name, "logistics_admin", first=True)
 
 
 class EventIn(BaseModel):
@@ -845,7 +916,7 @@ def telegram_link_code(request: Request, body: LinkCodeIn):
         return JSONResponse({"ok": False, "error": "the Telegram bot is off (TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN)"},
                             status_code=409)
     u = t.store.company_user(body.username[:64])
-    if not u or u["role"] not in ("driver", "logistics_admin"):
+    if not u or u["role"] not in ("driver", "logistics_admin") or u["status"] != "active":
         return JSONResponse({"ok": False, "error": "codes are for driver and company admin accounts"}, status_code=404)
     return {"ok": True, "code": t.bot.make_code(u["username"]), "valid_min": telegram_bot.LINK_TTL_S // 60}
 
@@ -995,11 +1066,151 @@ def get_quote(request: Request, pickup: str, dropoff: str, weight: int, urgent: 
             "rates": rates, "note": "Empty drive to the pickup isn't known until a vehicle is chosen."}
 
 
+# ---------- users (company admin) ----------
+def _user_view(t, u):
+    """temporary: still on a temporary password (hasn't chosen their own yet)."""
+    return {k: u[k] for k in ("username", "name", "role", "vehicle_id", "company", "status")} | {
+        "temporary": u["must_change_password"], "trucks": t.store.trucks_for(u["username"]) if u["role"] == "employee" else None}
+
+
+def _person_name(name):
+    return " ".join(name.split())[:120]
+
+
+def _no_such_user():
+    """Also for a user of another company: the answer must not tell the difference."""
+    return JSONResponse({"ok": False, "error": "no such user in your company"}, status_code=404)
+
+
+def _temporary(t, username, password, status_code=200):
+    """The one answer that carries the temporary password. It is saved only as a hash and never logged."""
+    return JSONResponse({"ok": True, "user": _user_view(t, t.store.company_user(username)), "temporary_password": password},
+                        status_code=status_code, headers={"Cache-Control": "no-store"})
+
+
+def _create_user(t, by, username, name, role, vehicle_id=None, first=False):
+    if username == auth.GUEST_USER["username"]:
+        return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
+    password = auth.temporary_password()
+    if not t.store.add_user(username, name, role, auth.hash_password(password), vehicle_id, first=first):
+        return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
+    t.world.add_log("Fleet manager", f"{by} added the user {name} ({role}).", "approval")
+    return _temporary(t, username, password, status_code=201)
+
+
+def _reset_password(t, u, by):
+    password = auth.temporary_password()
+    t.store.set_password(u["username"], auth.hash_password(password), temporary=True)
+    t.world.add_log("Fleet manager", f"{by} set a temporary password for {u['name']}.", "approval")
+    return _temporary(t, u["username"], password)
+
+
+def _check_role(t, role, vehicle_id):
+    if role not in auth.COMPANY_ROLES:
+        return f"role must be one of: {', '.join(auth.COMPANY_ROLES)}"
+    if role == "driver" and vehicle_id not in t.world.vehicles:
+        return "a driver needs a vehicle from your fleet"
+    return None
+
+
+class UserIn(BaseModel):
+    username: str
+    name: str
+    role: str
+    vehicle_id: str | None = None      # drivers only
+
+
+class UserEditIn(BaseModel):
+    name: str | None = None
+    role: str | None = None
+    vehicle_id: str | None = None      # drivers only
+
+
 @app.get("/api/users")
 def users(request: Request):
     t = request.state.tenant
-    return {"ok": True, "users": [u | {"trucks": t.store.trucks_for(u["username"]) if u["role"] == "employee" else None}
-                                  for u in t.store.list_users()]}
+    return {"ok": True, "users": [_user_view(t, u) for u in t.store.list_users()]}
+
+
+@app.post("/api/users")
+def user_create(body: UserIn, request: Request):
+    """A new account. The temporary password is in this answer and nowhere else."""
+    t = request.state.tenant
+    username, err = auth.clean_username(body.username)
+    name = _person_name(body.name)
+    err = err or (None if name else "give the person's name") or _check_role(t, body.role, body.vehicle_id)
+    if err:
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    return _create_user(t, request.state.user["name"], username, name, body.role, body.vehicle_id)
+
+
+@app.post("/api/users/{username}")
+def user_edit(username: str, body: UserEditIn, request: Request):
+    """Name, role and a driver's vehicle. Another role takes the old role's trucks or vehicle away."""
+    t, who = request.state.tenant, request.state.user
+    u = t.store.company_user(username)
+    if not u:
+        return _no_such_user()
+    name = u["name"] if body.name is None else _person_name(body.name)
+    role = body.role or u["role"]
+    vehicle = (body.vehicle_id or u["vehicle_id"]) if role == "driver" else None
+    moved = (role, vehicle) != (u["role"], u["vehicle_id"])
+    if not name:
+        return JSONResponse({"ok": False, "error": "give the person's name"}, status_code=422)
+    if moved and (err := _check_role(t, role, vehicle)):
+        return JSONResponse({"ok": False, "error": err}, status_code=422)
+    if u["username"] == who["username"] and role != u["role"]:
+        return JSONResponse({"ok": False, "error": "you can't change your own role: ask another admin"}, status_code=409)
+    try:
+        t.store.change_user(u["username"], name=name, role=role, vehicle_id=vehicle)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+    if moved:
+        telegram_bot.forget(t.store, t.bot, u["username"])
+        t.world.add_log("Fleet manager", f"{who['name']} changed {name} to {role}" + (f" on {vehicle}." if vehicle else "."),
+                        "approval")
+    return {"ok": True, "user": _user_view(t, t.store.company_user(u["username"]))}
+
+
+def _set_status(request, username, status):
+    t, who = request.state.tenant, request.state.user
+    u = t.store.company_user(username)
+    if not u:
+        return _no_such_user()
+    if u["username"] == who["username"]:
+        return JSONResponse({"ok": False, "error": "you can't disable or enable yourself"}, status_code=409)
+    if u["status"] != status:
+        try:
+            t.store.change_user(u["username"], status=status)
+        except ValueError as e:
+            return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
+        telegram_bot.forget(t.store, t.bot, u["username"])
+        t.world.add_log("Fleet manager", f"{who['name']} {'enabled' if status == 'active' else 'disabled'} the account of "
+                        f"{u['name']}.", "approval")
+    return {"ok": True, "user": _user_view(t, t.store.company_user(u["username"]))}
+
+
+@app.post("/api/users/{username}/disable")
+def user_disable(username: str, request: Request):
+    """They are signed out everywhere at once and can't sign in. Nothing is deleted."""
+    return _set_status(request, username, "disabled")
+
+
+@app.post("/api/users/{username}/enable")
+def user_enable(username: str, request: Request):
+    return _set_status(request, username, "active")
+
+
+@app.post("/api/users/{username}/reset-password")
+def user_reset_password(username: str, request: Request):
+    """A new temporary password, which they must change when they sign in. Ends their sessions."""
+    t, who = request.state.tenant, request.state.user
+    u = t.store.company_user(username)
+    if not u:
+        return _no_such_user()
+    if u["username"] == who["username"]:          # that would skip the check of your current password
+        return JSONResponse({"ok": False, "error": "use Change password for your own account"}, status_code=409)
+    return _reset_password(t, u, who["name"])
 
 
 class TrucksIn(BaseModel):

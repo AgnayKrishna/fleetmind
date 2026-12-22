@@ -7,6 +7,7 @@ export interface User {
   name: string
   role: Role
   vehicle_id?: string | null
+  must_change_password?: boolean     // signed in with a temporary password: only the change-password screen works
 }
 
 export interface Place { key?: string; name: string; lat: number; lon: number }
