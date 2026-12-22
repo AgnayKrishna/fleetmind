@@ -1,10 +1,15 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
 import { doing, hmin, statusOf } from '@/lib/fleet'
-import type { Approval, Vehicle } from '@/lib/types'
+import type { Approval, RouteSource, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, Panel, SampleTag, StatusChip } from './fm'
 import { VehicleGlyph } from './VehicleSymbols'
+
+const ROUTE_LABEL: Record<RouteSource, string> = {
+  tomtom: 'TomTom, live traffic', here: 'HERE, live traffic', osrm: 'OpenStreetMap roads (no traffic)',
+  fallback: 'straight-line estimate',
+}
 
 /** Bolt-style bottom sheet for the selected vehicle, with one full-width amber primary action. */
 export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessage, onEnergy, onReview, onWhatIf, className }: {
@@ -50,6 +55,11 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
               {v.hours ? ` · ${hmin(v.hours.drive_left_today_min)} driving left today, ${hmin(v.hours.drive_left_week_min)} this week`
                 : ` · ${Math.max(0, 9 - v.drive_today_h).toFixed(1)} h driving left today`}
             </div>
+            {v.route_source && (
+              <div className={cn('mt-1 text-[13px]', v.route_source === 'fallback' ? 'font-semibold text-watch-text' : 'text-muted-ink')}>
+                Route: {ROUTE_LABEL[v.route_source]}
+              </div>
+            )}
             {v.hours && v.hours.level !== 'ok' && v.hours.warning && (
               <div className={cn('mt-1 text-[13px] font-bold', v.hours.level === 'soon' ? 'text-watch-text' : 'text-act-text')}>
                 {v.hours.warning.text}
