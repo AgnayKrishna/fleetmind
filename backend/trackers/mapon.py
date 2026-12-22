@@ -3,6 +3,7 @@
 Docs: https://mapon.com/api/ (read 2026-12-22). NOT VERIFIED WITH A REAL ACCOUNT. What the docs leave open:
 - unit/list gives no unit for mileage. Its example (113746523 beside a CAN odometer of 115224.965) only fits metres.
 - the format of include=ignition is not shown, so the usual forms are read and anything else counts as "not said".
+- requests: only "5 concurrent requests" is stated, so tracking.py asks one at a time, once a minute.
 - speed has no unit; km/h is assumed. No waiting time is given for "Request limit reached" either.
 The key goes in the "key" request header, which the docs allow, so it never appears in a URL or a log.
 """
@@ -40,15 +41,17 @@ class MaponAdapter(TrackerAdapter):
         return [Unit(str(u["unit_id"]), str(u.get("number") or ""), str(u.get("label") or u.get("vehicle_title") or ""))
                 for u in self._units({})]
 
-    def readings(self, since, unit_ids=None):
-        """The newest reading of every vehicle, plus its stored route when it was heard again after a longer gap."""
+    def latest(self, unit_ids=None):
         params = {"include[]": ["fuel", "ignition"]}
         if unit_ids:
             params["unit_id[]"] = [str(i) for i in unit_ids]
+        return [r for r in map(_current, self._units(params)) if r]
+
+    def readings(self, since, unit_ids=None):
+        """The newest reading of every vehicle, plus its stored route when it was heard again after a longer gap."""
         out = []
-        for u in self._units(params):
-            r = _current(u)
-            if r is None or r.at <= since:
+        for r in self.latest(unit_ids):
+            if r.at <= since:
                 continue
             if r.at - since > HISTORY_FROM:
                 out += [p for p in self.history(r.device_id, since, r.at) if since < p.at < r.at]

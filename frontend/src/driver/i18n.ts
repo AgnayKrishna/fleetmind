@@ -25,6 +25,8 @@ const EN = {
   signOutAll: 'Log out on all devices', signOutAllFailed: 'No signal. You are still logged in. Try again.',
   signOutAllAsk: 'Log out on every phone and computer, including this one? You will need your password to sign in again.',
   offline: 'No signal. Showing the last known job.', loading: 'Loading your day…', hoursUnit: 'h', minUnit: 'min',
+  simulation: 'Simulation', liveGps: 'Live GPS', noSignalSince: 'No GPS signal since', noPosition: 'No GPS position yet',
+  atStop: 'Looks like you are there. Tap "I\'ve arrived".',
   // driving-time co-pilot (EU 561/2006); {t} is a time like "1 h 05"
   thisWeek: 'This week', left: 'left', dailyRestIn: 'Daily rest in', weeklyRestIn: 'Weekly rest in',
   weeklyRestBy: 'Weekly rest by', extendedDay: '10 h day',
@@ -62,6 +64,8 @@ const LV: Strings = {
   signOutAll: 'Iziet visās ierīcēs', signOutAllFailed: 'Nav signāla. Tu vēl neesi izgājis. Mēģini vēlreiz.',
   signOutAllAsk: 'Iziet visos telefonos un datoros, arī šajā? Lai pieslēgtos no jauna, vajadzēs paroli.',
   offline: 'Nav signāla. Rāda pēdējo zināmo darbu.', loading: 'Ielādē tavu dienu…', hoursUnit: 'h', minUnit: 'min',
+  simulation: 'Simulācija', liveGps: 'GPS tiešraidē', noSignalSince: 'Nav GPS signāla kopš', noPosition: 'Vēl nav GPS pozīcijas',
+  atStop: 'Izskatās, ka esi klāt. Nospied "Esmu ieradies".',
   thisWeek: 'Šonedēļ', left: 'atlicis', dailyRestIn: 'Diennakts atpūta pēc', weeklyRestIn: 'Nedēļas atpūta pēc',
   weeklyRestBy: 'Nedēļas atpūta līdz', extendedDay: '10 h diena',
   hw: {
@@ -107,6 +111,8 @@ const RU: Strings = {
   signOutAll: 'Выйти на всех устройствах', signOutAllFailed: 'Нет связи. Выход не выполнен. Попробуйте ещё раз.',
   signOutAllAsk: 'Выйти на всех телефонах и компьютерах, включая этот? Чтобы войти снова, понадобится пароль.',
   offline: 'Нет связи. Показан последний известный заказ.', loading: 'Загружаем ваш день…', hoursUnit: 'ч', minUnit: 'мин',
+  simulation: 'Симуляция', liveGps: 'GPS в реальном времени', noSignalSince: 'Нет сигнала GPS с', noPosition: 'Позиции GPS ещё нет',
+  atStop: 'Похоже, вы на месте. Нажмите «Я на месте».',
   thisWeek: 'На этой неделе', left: 'осталось', dailyRestIn: 'Ежедневный отдых через', weeklyRestIn: 'Еженедельный отдых через',
   weeklyRestBy: 'Еженедельный отдых до', extendedDay: 'день 10 ч',
   hw: {

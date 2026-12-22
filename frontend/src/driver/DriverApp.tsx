@@ -8,7 +8,7 @@ import { Camera, ChevronLeft, Navigation, WifiOff } from 'lucide-react'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
 import { api, ApiError, logout, logoutAll, me, onLoginRequired } from '@/lib/api'
-import type { DriverHours, User } from '@/lib/types'
+import type { DriverHours, Gps, User } from '@/lib/types'
 import { PasswordForm } from '@/components/ChangePassword'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
@@ -16,7 +16,8 @@ import { readQueue, sendQueue, unsentPhotos, writeQueue, type Pending, type Phot
 import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
 
 interface DriverView {
-  vehicle: { id: string; label: string; driver: string; status: string; energy_pct: number; unit: 'L' | 'kWh'; range_km: number
+  vehicle: { id: string; label: string; driver: string; status: string; energy_pct: number | null; unit: 'L' | 'kWh'; range_km: number | null
+    gps?: Gps | null
     health: number; fault: string | null; drive_today_h: number; hours_left_h: number; since_break_h: number }
   job: { id: string; cargo: string; weight: number; priority: string; status: string; pickup: string; dropoff: string; deadline: string; hazmat: boolean } | null
   next_stop: { action: string; name: string; lat: number; lon: number } | null
@@ -24,6 +25,7 @@ interface DriverView {
   allowed: { arrived: boolean; loaded: boolean; delivered: boolean; break: boolean }
   messages: { id: number; from: string; text: string; t: string }[]
   clock: string
+  mode?: 'simulation' | 'live'
   hours?: DriverHours
 }
 
@@ -232,11 +234,14 @@ export default function DriverApp() {
 
   const later: { what: string; note: string }[] = []
   if (j && ['assigned', 'loading'].includes(j.status) && v.status !== 'unloading') later.push({ what: `${t.deliverTo} ${place(j.dropoff)}`, note: `${t.arriveBy} ${j.deadline} · ${t.photosSignature}` })
-  if (j || v.status === 'to_depot') later.push({ what: t.backToDepot, note: v.energy_pct < 20 ? t.fuelStop : '' })
+  if (j || v.status === 'to_depot') later.push({ what: t.backToDepot, note: v.energy_pct != null && v.energy_pct < 20 ? t.fuelStop : '' })
+  // where distances and times on this page come from
+  const source = d.mode !== 'live' ? t.simulation : v.gps?.state === 'ok' ? t.liveGps
+    : v.gps?.state === 'no_signal' ? `${t.noSignalSince} ${v.gps.since}` : t.noPosition
 
   return (
     <Shell>
-      <Header title={`${t.today}, ${v.id}`} sub={date} right={langBtn} />
+      <Header title={`${t.today}, ${v.id}`} sub={`${date} · ${source}`} right={langBtn} />
       {offline && <OfflineNote t={t} queued={queue.length} />}
       {!offline && unsentPhotos(queue) > 0 && (
         <div role="status" className="mx-4 mb-3 flex items-center gap-3 rounded-[14px] bg-watch-tint px-3.5 py-2.5 text-[14px] font-bold text-watch-text">
@@ -288,6 +293,7 @@ export default function DriverApp() {
                 {d.trip.on_time === false ? `${d.trip.late_min} ${t.late}` : t.onTime}</b></>}
             </p>
           )}
+          {v.gps?.at_stop && d.allowed.arrived && <p className="text-[14px] font-bold text-good-text">{t.atStop}</p>}
           {v.fault && <p className="text-[14px] font-bold text-act-text">{v.fault}</p>}
           <div className="mt-1 flex gap-2">
             {n && (

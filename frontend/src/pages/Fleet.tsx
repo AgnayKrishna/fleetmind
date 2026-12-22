@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Download, FileUp, Search } from 'lucide-react'
 import { SetupImportDialog } from '@/components/SetupImport'
-import { doing, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, statusOf, type StatusKey } from '@/lib/fleet'
+import { doing, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, signalText, sourceLabel, statusOf, type StatusKey } from '@/lib/fleet'
 import type { FleetState, LogEntry, Place, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel, StatusChip } from '@/components/fm'
@@ -28,9 +28,11 @@ export interface FleetRow {
 const LOADED = ['to_dropoff', 'unloading']
 
 function nearest(places: Place[], v: Vehicle) {
+  const { lat, lon } = v
+  if (lat == null || lon == null) return ''
   let best: Place | null = null, d = Infinity
   for (const p of places) {
-    const dd = (p.lat - v.lat) ** 2 + ((p.lon - v.lon) * Math.cos((v.lat * Math.PI) / 180)) ** 2
+    const dd = (p.lat - lat) ** 2 + ((p.lon - lon) * Math.cos((lat * Math.PI) / 180)) ** 2
     if (dd < d) { d = dd; best = p }
   }
   return best && d < 0.0004 ? `at ${best.name}` : best && d < 0.02 ? `near ${best.name}` : ''   // ~2 km / ~15 km
@@ -55,7 +57,7 @@ export function fleetRows(s: FleetState, log: LogEntry[]): FleetRow[] {
       : `${t.destination}, ${t.eta}${t.on_time === false && t.late_min ? ` (+${t.late_min})` : ''}`
     return {
       v, status: statusOf(v),
-      where: [doing(v), near].filter(Boolean).join(', '),
+      where: [signalText(v), doing(v), near && (signalText(v) ? `last ${near}` : near)].filter(Boolean).join(', '),
       next,
       load: t?.weight && LOADED.includes(v.status) ? Math.min(100, Math.round((t.weight / v.capacity) * 100)) : 0,
       driveLeft: v.hours ? v.hours.drive_left_today_min / 60 : Math.max(0, MAX_DRIVE_H - v.drive_today_h),
@@ -66,7 +68,7 @@ export function fleetRows(s: FleetState, log: LogEntry[]): FleetRow[] {
 
 const SORTERS: Record<SortKey, (r: FleetRow) => string | number> = {
   id: r => r.v.id, driver: r => r.v.driver, status: r => STATUS_ORDER.indexOf(r.status), where: r => r.where,
-  next: r => r.next, load: r => r.load, energy: r => r.v.energy_pct, drive: r => r.driveLeft, note: r => r.note,
+  next: r => r.next, load: r => r.load, energy: r => r.v.energy_pct ?? 101, drive: r => r.driveLeft, note: r => r.note,
 }
 
 const HEADERS: [SortKey, string][] = [
@@ -80,9 +82,9 @@ function csvCell(x: string | number) {
 }
 
 export function toCsv(rows: FleetRow[]) {
-  const head = ['Vehicle', 'Type', 'Driver', 'Status', 'Where', 'Next stop, ETA', 'Load %', 'Fuel / charge %', 'Drive left h', 'AI note']
-  const body = rows.map(r => [r.v.id, r.v.label, r.v.driver, STATUS[r.status].label, r.where, r.next, r.load, r.v.energy_pct,
-    r.driveLeft.toFixed(1), r.note])
+  const head = ['Vehicle', 'Type', 'Driver', 'Status', 'Where', 'Next stop, ETA', 'Load %', 'Fuel / charge %', 'Drive left h', 'AI note', 'Position from']
+  const body = rows.map(r => [r.v.id, r.v.label, r.v.driver, STATUS[r.status].label, r.where, r.next, r.load, r.v.energy_pct ?? '',
+    r.driveLeft.toFixed(1), r.note, r.v.gps ? 'Live GPS' : 'Simulation'])
   return [head, ...body].map(line => line.map(csvCell).join(',')).join('\r\n')
 }
 
@@ -158,7 +160,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
         <span className="text-[14px] text-muted-ink">{all.length} vehicles, {rows.length} shown</span>
         {ago != null && (
           <span className="flex items-center gap-2 text-[13px] text-muted-ink">
-            <span className="size-2 rounded-full bg-good shadow-[0_0_0_4px_var(--fm-good-tint)]" />Live, updated {ago} s ago
+            <span className="size-2 rounded-full bg-good shadow-[0_0_0_4px_var(--fm-good-tint)]" />{sourceLabel(state)}, updated {ago} s ago
           </span>
         )}
         <div className="flex-1" />
@@ -230,14 +232,15 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
                     {r.v.id}
                   </span>
                   <span role="cell" className="truncate">{r.v.driver}</span>
-                  <span role="cell"><StatusChip status={r.status} /></span>
-                  <span role="cell" className="truncate text-muted-ink">{r.where}</span>
+                  <span role="cell"><StatusChip status={r.status} label={r.v.gps?.state === 'never' && r.status === 'nosignal' ? 'No position' : null} /></span>
+                  <span role="cell" className="truncate text-muted-ink" title={r.where}>{r.where}</span>
                   <span role="cell" className="truncate">{r.next}</span>
                   <span role="cell" className="flex items-center gap-2" aria-label={`Load ${r.load}%`}>
                     <span className="h-1.5 w-11 overflow-hidden rounded-[3px] bg-chip"><span className="block h-1.5 bg-[var(--fm-park-text)]" style={{ width: `${r.load}%` }} /></span>
                     <span className="text-[12px] text-muted-ink">{r.load}%</span>
                   </span>
-                  <span role="cell" className={cn('font-bold', r.v.energy_pct < LOW_ENERGY_PCT && 'text-act-text')}>{r.v.energy_pct}%</span>
+                  <span role="cell" className={cn('font-bold', r.v.energy_pct != null && r.v.energy_pct < LOW_ENERGY_PCT && 'text-act-text')}
+                    title={r.v.energy_pct == null ? 'The tracker does not say it' : undefined}>{r.v.energy_pct == null ? '—' : `${r.v.energy_pct}%`}</span>
                   <span role="cell" className={cn('font-bold', r.driveLeft < 1 && 'text-watch-text')}>{fmtHours(r.driveLeft)}</span>
                   <span role="cell" className="truncate text-[13px] text-muted-ink" title={r.note}>{r.note || '—'}</span>
                 </div>

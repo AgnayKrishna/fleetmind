@@ -8,6 +8,7 @@ import { RATE_FIELDS } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel } from '@/components/fm'
+import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
 
 type Settings = Record<string, unknown> & {
@@ -147,6 +148,10 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
             Save time</Btn>
         </div>
         {tg && tg.linked.length > 0 && <p className="text-[13px] text-muted-ink">Connected: {tg.linked.join(', ')}</p>}
+      </Section>
+
+      <Section title="GPS trackers" help="Where the positions of your vehicles come from." className="lg:col-span-2">
+        <Trackers state={state} />
       </Section>
 
       <Section title="Users and roles" help="Who can sign in to your company, and with which role." className="lg:col-span-2">

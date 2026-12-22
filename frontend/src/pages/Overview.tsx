@@ -4,7 +4,7 @@
 // Super admins support companies; they never approve or undo a company's decisions.
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
-import { eur } from '@/lib/fleet'
+import { eur, signalText, sourceLabel } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Panel, SampleTag } from '@/components/fm'
@@ -58,19 +58,21 @@ export function OverviewPage({ state }: { state: FleetState }) {
   const usage = state.agents.usage
   const aiCost = state.agents.mode === 'api' && usage ? `$${usage.cost_usd.toFixed(2)}` : '$0'
   const broken = state.vehicles.filter(v => v.status === 'broken').length
+  const silent = state.vehicles.filter(v => signalText(v)).length
   const basicRoutes = state.vehicles.filter(v => v.route_source === 'fallback').length
   const aiDown = state.agents.mode !== 'rules' && state.agents.errors > 0 && !!state.agents.last_error
   const ownHealth: Health = aiDown || basicRoutes > 2 ? 'act' : broken || state.approvals.length > 2 ? 'watch' : 'ok'
 
   const own: CompanyRow = {
     name: state.company.name, city: 'Riga', users: users ? users.filter(u => u.role !== 'superadmin').length : '…', plan: 'Demo',
-    vehicles: state.vehicles.length, monthly: '—', source: 'Simulator', decisions, ai: aiCost, health: ownHealth, sample: false,
+    vehicles: state.vehicles.length, monthly: '—', source: sourceLabel(state), decisions, ai: aiCost, health: ownHealth, sample: false,
   }
   const rows = [own, ...SAMPLE_COMPANIES].filter(c => filter === 'all' || (filter === 'watch' ? c.health === 'watch' || c.health === 'act' : c.health === filter))
 
   const tiles: { label: string; value: string; note: string; tone?: 'good' | 'watch'; sample?: boolean }[] = [
     { label: 'Companies', value: '1', note: `plus ${SAMPLE_COMPANIES.length} sample rows below` },
-    { label: 'Vehicles connected', value: String(state.vehicles.length), note: broken ? `${broken} broken down now` : 'all reporting', tone: broken ? 'watch' : 'good' },
+    { label: 'Vehicles connected', value: String(state.vehicles.length), tone: broken || silent ? 'watch' : 'good',
+      note: broken ? `${broken} broken down now` : silent ? `${silent} without a signal` : state.company.mode === 'live' ? 'all reporting' : 'simulated' },
     { label: 'Monthly revenue', value: '€4,960', note: '+€1,120 vs last month', tone: 'good', sample: true },
     { label: 'AI cost since start', value: aiCost, note: state.agents.mode === 'api' ? `${state.agents.calls} Claude API calls` : state.agents.mode === 'rules' ? 'rules mode, no API cost' : 'Claude Code mode' },
     { label: 'AI decisions today', value: String(decisions), note: `${undone} undone by users` },

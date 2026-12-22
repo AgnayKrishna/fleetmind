@@ -126,7 +126,7 @@ export default function App() {
     if (!id) return
     setPage('map')
     const v = feed.state?.vehicles.find(x => x.id === id)
-    if (v) setFocus({ lon: v.lon, lat: v.lat, zoom: 10, key: Date.now() })
+    if (v && v.lon != null && v.lat != null) setFocus({ lon: v.lon, lat: v.lat, zoom: 10, key: Date.now() })
   }, [feed.state, setPage])
 
   // Demo tour (account menu, or ?tour=1 after signing in). The company admin also gets the sample orders.

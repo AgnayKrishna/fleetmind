@@ -1,7 +1,6 @@
 // Empty, offline and error states (design/reference/states.reference.html). The screen never goes
 // blank: it says what fell back and what to watch out for.
 import { RefreshCw, WifiOff } from 'lucide-react'
-import { toast } from 'sonner'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel } from './fm'
@@ -78,12 +77,11 @@ export function ServiceAlerts({ alerts, onDismiss, className }: { alerts: Servic
   )
 }
 
-/** No vehicles yet: three ways to connect one. */
+/** No vehicles yet: what to do first. */
 export function EmptyFleet({ className }: { className?: string }) {
   const ways: [string, string][] = [
-    ['Tracker in the truck', 'Teltonika or similar, plugs into the FMS port'],
-    ['Your current GPS system', 'Mapon, or the truck maker’s own portal'],
-    ['Driver’s phone', 'The driver page from a Telegram link, nothing to install'],
+    ['1. Add your vehicles', 'Fleet, Import from file: a CSV or Excel list'],
+    ['2. Connect their GPS', 'Settings, GPS trackers: your Mapon account, or Teltonika devices'],
   ]
   return (
     <Panel aria-label="No trucks connected yet" className={cn('flex w-[420px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[22px]', className)}>
@@ -98,12 +96,12 @@ export function EmptyFleet({ className }: { className?: string }) {
       </div>
       <div className="flex flex-col gap-3.5 p-6">
         <h2 className="text-[22px] font-extrabold">Connect your first truck</h2>
-        <p className="text-[15px] leading-[1.5] text-[var(--fm-park-text)]">Your map fills in as soon as one vehicle sends its position. Pick the way that fits your fleet:</p>
+        <p className="text-[15px] leading-[1.5] text-[var(--fm-park-text)]">Your map fills in as soon as one vehicle sends its position. The company admin does this once:</p>
         <ul className="flex flex-col gap-2 text-[14px]">
           {ways.map(([t, d]) => <li key={t} className="rounded-[12px] bg-chip p-3"><b>{t}</b><br /><span className="text-muted-ink">{d}</span></li>)}
         </ul>
         <Btn tone="primary" size="lg" className="text-[16px]"
-          onClick={() => toast('Connecting real trackers isn’t built yet. This demo runs a simulated fleet.')}>Connect a truck</Btn>
+          onClick={() => { location.hash = '#/fleet' }}>Add vehicles</Btn>
       </div>
     </Panel>
   )
