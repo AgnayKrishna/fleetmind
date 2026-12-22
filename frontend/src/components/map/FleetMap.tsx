@@ -12,7 +12,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { STATUS, isMoving, isTruck, statusOf, VEHICLE_COLOR } from '@/lib/fleet'
 import { tileUrl } from '@/lib/api'
-import type { FleetState, Vehicle } from '@/lib/types'
+import type { FleetState, RouteSource, Vehicle } from '@/lib/types'
 import type { Theme } from '@/hooks/useTheme'
 
 maplibregl.setWorkerUrl(workerUrl)
@@ -89,6 +89,14 @@ interface MarkerRec {
 }
 
 const SCALE = 0.72
+
+/** Map credit for the route on screen, by the service that made it. OpenStreetMap is already credited for the map. */
+const ROUTE_CREDIT: Record<RouteSource, string> = {
+  tomtom: 'Route © <a href="https://www.tomtom.com" target="_blank">TomTom</a>',
+  here: 'Route © <a href="https://www.here.com" target="_blank">HERE</a>',
+  osrm: 'Route: <a href="https://project-osrm.org" target="_blank">OSRM</a>',
+  fallback: '',
+}
 
 function markerHtml(v: Vehicle, selected: boolean, lite: boolean) {
   const st = STATUS[statusOf(v)]
@@ -252,17 +260,24 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     }
     for (const [id, rec] of markers.current) if (!seen.has(id)) { rec.m.remove(); markers.current.delete(id) }
     if (!ready.current) return
-    // TomTom live traffic flow under our own layers, only when the server has a TomTom key
+    // TomTom live traffic flow under our own layers, only while the server can get TomTom tiles (key, daily limit)
     if (s.map.tomtom_tiles && !m.getSource('traffic')) {
       m.addSource('traffic', { type: 'raster', tiles: [tileUrl('traffic')], tileSize: 256,
         attribution: 'Live traffic © <a href="https://www.tomtom.com" target="_blank">TomTom</a>' })
       m.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', paint: { 'raster-opacity': 0.8 } }, 'zones-fill')
+    } else if (!s.map.tomtom_tiles && m.getSource('traffic')) {
+      m.removeLayer('traffic')
+      m.removeSource('traffic')
     }
     // selected route: amber, drawn in over 1.6 s when the selection changes
     const v = sel ? s.vehicles.find(x => x.id === sel) : null
     if (reveal.current.id !== sel) reveal.current = { id: sel, t0: now }
     const src = m.getSource('sel-route') as GeoJSONSource | undefined
-    if (src && (!v || v.route.length < 2)) src.setData({ type: 'FeatureCollection', features: [] })
+    if (src && (!v || v.route.length < 2)) {
+      src.attribution = ''
+      src.setData({ type: 'FeatureCollection', features: [] })
+      ;(src as unknown as { _fmSig?: string })._fmSig = undefined
+    }
     ;(m.getSource('zones') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
       features: s.zones.map(z => ({ type: 'Feature', properties: { label: z.label },
@@ -306,9 +321,10 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     const coords = v.route.slice(0, n).map(p => [p[1], p[0]])
     const rec = markers.current.get(v.id)
     if (rec) coords[0] = rec.pos
-    const sig = `${sel}|${n}|${v.route.length}|${v.route[v.route.length - 1]}|${coords[0]}`
+    const sig = `${sel}|${v.route_source}|${n}|${v.route.length}|${v.route[v.route.length - 1]}|${coords[0]}`
     if ((src as unknown as { _fmSig?: string })._fmSig === sig) return
     ;(src as unknown as { _fmSig?: string })._fmSig = sig
+    src.attribution = v.route_source ? ROUTE_CREDIT[v.route_source] : ''     // setData below refreshes the credits
     src.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } })
   }
 

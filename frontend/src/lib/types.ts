@@ -93,12 +93,22 @@ export interface Vehicle {
   energy_stop: EnergyStop | null
   fuel_stop: string | null
   fuel_stop_sample: boolean
-  route_source: string | null
+  route_source: RouteSource | null       // null: no route right now
   traffic_delay_min: number
   dims: { height_m: number; width_m: number; length_m: number; weight_kg: number; axles: number }
   speed_factor: number | null
   mine: boolean
   night_rest?: boolean          // on its 11 h night rest during a two-day order (status is "break")
+}
+
+export type RouteSource = 'tomtom' | 'here' | 'osrm' | 'fallback'
+
+/** A routing or tile service today: requests used, our own daily limit (UTC day) and why it is not answering. */
+export interface ProviderStatus {
+  state: 'ok' | 'paused' | 'limit reached' | 'no key'
+  reason: string
+  used: number
+  limit: number | null
 }
 
 export interface Job {
@@ -261,7 +271,8 @@ export interface FleetState {
   history: { t: string; cost?: number; delivered: number; late: number }[]
   prices: Record<string, number | string>
   routing: Record<string, number>
-  map: { tomtom_tiles: boolean; attribution: string; provider: string; chain?: string[] }
+  map: { tomtom_tiles: boolean; attribution: string; provider: string; chain?: string[]
+    providers?: Record<'tomtom' | 'tomtom_tiles' | 'here' | 'osrm', ProviderStatus> }
   agents: AgentStatus
   agent_roles: Record<string, string>
   key_required: boolean

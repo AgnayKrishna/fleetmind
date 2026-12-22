@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -44,6 +45,7 @@ TRAILER = "Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>"
 BUILT = ["docs/index.html", "docs/driver.html", "docs/assets"]
 LEAD_ONLY = {"FINISH_PLAN.md", "NIGHTLY_REPORT.md", "NIGHTLY_RULES.md", "finish.bat", "night.bat", "day.bat",
              "scripts/finish_loop.py", "scripts/wt.py"}
+READS_BUILD = re.compile(r"docs|scan_secrets|bundle|\.html|assets|test_frontend|get\(.[/]?.\)")   # tests of the built files
 SHARED = re.compile(r"backend/(app|db|auth|tenants|migrate)\.py|backend/migrations/.*")      # not for --standalone
 
 
@@ -128,6 +130,20 @@ def npm(where, *args, quiet=False):
 
 def build(where, quiet=False):
     return npm(where, "run", "build", quiet=quiet)
+
+
+def check(where):
+    """The build and every test, as fast as is safe: tests that read the built files wait for the build, the others run
+    beside it. Returns what failed ("" = all good)."""
+    files = sorted((where / "tests").rglob("test_*.py"))
+    late = [f for f in files if READS_BUILD.search(f.read_text(encoding="utf-8"))]
+    names = [[f.relative_to(where).as_posix() for f in group] for group in ([f for f in files if f not in late], late)]
+    with lock("full-suite"), ThreadPoolExecutor(1) as pool:
+        beside = pool.submit(test, where, [*(names[0] or ["tests"]), "-n", "4", "--dist", "loadfile"], True)
+        if build(where, quiet=True):
+            return "the frontend build failed"
+        after = test(where, [*names[1], "-n", "2", "--dist", "loadfile"], quiet=True) if names[1] else 0
+        return "tests failed" if after or beside.result() else ""
 
 
 def drop_built(where):
@@ -233,10 +249,8 @@ def merge(name):
             if bad := [f for f in changed if SHARED.fullmatch(f)]:
                 raise Stop(f"a standalone branch must not touch routes, models or migrations: {', '.join(bad)}")
         before = git(ROOT, "rev-parse", "nightly")
-        if build(d, quiet=True):
-            raise Stop("the frontend build failed: nothing was merged")
-        if test(d, quiet=True):
-            raise Stop("tests failed: nothing was merged")
+        if failed := check(d):
+            raise Stop(f"{failed}: nothing was merged")
         git(d, "add", "-A", "--", *BUILT)
         if git(d, "diff", "--cached", "--name-only"):
             git(d, "commit", "-q", "-m", "Rebuild the dashboard", "-m", TRAILER)

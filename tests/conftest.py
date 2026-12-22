@@ -25,6 +25,10 @@ os.environ["PHOTO_DIR"] = str(_TMP / "photos")                    # delivery pho
 
 import pytest  # noqa: E402
 
+from backend import auth  # noqa: E402
+
+auth._ITER = 1000                     # tests sign in a lot; test_auth checks the real number in the source
+
 
 @pytest.fixture(autouse=True, scope="session")
 def _never_the_real_database():
