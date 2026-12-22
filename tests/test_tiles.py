@@ -26,7 +26,8 @@ def tomtom(monkeypatch):
     calls = []
 
     def fake_get(url, params=None, **kw):
-        calls.append(url)
+        if "/tile/" in url:                       # not a route the app's own fleet asks for in the background
+            calls.append(url)
         return SimpleNamespace(content=b"\x89PNG fake", raise_for_status=lambda: None)
 
     monkeypatch.setenv("TOMTOM_API_KEY", "tt-test")

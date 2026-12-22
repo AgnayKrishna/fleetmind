@@ -46,11 +46,11 @@ def test_size_limit_and_broken_uploads(monkeypatch):
 
 
 def test_paths_cannot_leave_the_photo_folder():
-    assert photos.load("../etc", "0123456789abcdef", "jpg") is None
-    assert photos.load("J1", "../../secret", "jpg") is None
-    assert photos.load("J1", "0123456789abcdef", "exe") is None
+    assert photos.load("default", "../etc", "0123456789abcdef", "jpg") is None
+    assert photos.load("default", "J1", "../../secret", "jpg") is None
+    assert photos.load("default", "J1", "0123456789abcdef", "exe") is None
     with pytest.raises(ValueError):
-        photos.save("../x", JPEG, "jpg")
+        photos.save("default", "../x", JPEG, "jpg")
 
 
 @pytest.fixture
@@ -68,7 +68,7 @@ def fresh(monkeypatch):
     w.assign("LV-T01", job["id"])
     job["status"], v["status"] = "in_transit", "unloading"
     v["phase_until"] = w.sim + 30
-    monkeypatch.setattr(app_module, "world", w)
+    monkeypatch.setattr(app_module.demo, "world", w)
     return w, job["id"]
 
 
@@ -87,7 +87,7 @@ def test_driver_uploads_and_the_office_views(fresh):
     r = driver.post("/api/driver/photo", json={"content_b64": b64(JPEG)})
     assert r.status_code == 200 and r.json()["job"] == jid and r.json()["count"] == 1
     pid = r.json()["id"]
-    assert (photos.photo_dir() / jid / f"{pid}.jpg").read_bytes() == JPEG          # on the server's disk
+    assert (photos.photo_dir() / "default" / jid / f"{pid}.jpg").read_bytes() == JPEG          # on the server's disk
     driver.post("/api/driver/photo", json={"content_b64": b64(PNG)})
     meta = w.jobs[jid]["photos"]
     assert [m["kind"] for m in meta] == ["jpg", "png"] and meta[0]["bytes"] == len(JPEG) and meta[0]["by"]

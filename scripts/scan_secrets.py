@@ -31,8 +31,22 @@ PATTERNS = [
     ("Database URL with a password", re.compile(r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^:\s/@]+:([^@\s/]{4,})@")),
     ("Map / routing API key", re.compile(r"(?i)\b(?:TOMTOM|HERE)_API_KEY\s*[=:]\s*['\"]?([A-Za-z0-9_\-]{20,})")),
     ("Secret in an assignment", re.compile(
-        r"(?i)\b[\w\-]*(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|demo_key)[\w\-]*['\"]?\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]")),
+        r"(?i)(?:api[_\-]?key|secret|token|passw(?:or)?d|pwd|demo_key)[\w\-]*['\"]?\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]")),
 ]
+
+# Text a match always contains (compared in lower case). A file without it can skip that pattern: same findings, faster.
+MARKERS = {"Anthropic API key": ("sk-ant-",), "OpenAI-style API key": ("sk-",), "AWS access key id": ("akia", "asia"),
+           "GitHub token": ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"), "Slack token": ("xox",),
+           "Google API key": ("aiza",), "Private key": ("private key",), "Database URL with a password": ("://",),
+           "Map / routing API key": ("_api_key",)}
+
+
+def patterns_for(text):
+    """The patterns that hit somewhere in this text; only those are then looked up line by line."""
+    low = text.lower()
+    return [(kind, rx) for kind, rx in PATTERNS
+            if (kind not in MARKERS or any(m in low for m in MARKERS[kind])) and rx.search(text)]
+
 
 # Values that look like secrets but are fine: placeholders, env lookups and the public local demo defaults.
 ALLOW = [
@@ -62,7 +76,9 @@ def allowed(value):
 
 def scan_text(text):
     """[(line number, kind, secret)] for one file's text. The secret is only used for the fingerprint."""
-    found = []
+    found, patterns = [], patterns_for(text)
+    if not patterns:
+        return found
     for n, line in enumerate(text.splitlines(), 1):
         if len(line) > 20000:            # minified bundles: scan in pieces so one huge line stays cheap
             pieces = [line[i:i + 20000] for i in range(0, len(line), 19000)]
@@ -70,7 +86,7 @@ def scan_text(text):
             pieces = [line]
         seen = set()
         for piece in pieces:
-            for kind, rx in PATTERNS:
+            for kind, rx in patterns:
                 for m in rx.finditer(piece):
                     value = m.group(1) if m.groups() else m.group(0)
                     if not value or allowed(value) or (kind, value) in seen:

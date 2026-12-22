@@ -41,7 +41,8 @@ DISPATCH = {"logistics_admin", "employee"}       # people who run the company's 
 STAFF = {"superadmin", "logistics_admin", "employee", "guest"}       # can look at the company dashboard
 ADMIN_VIEW = {"logistics_admin"}                 # see prices, revenue and profit
 NO_MONEY = {"guest"}          # sees no money at all: every response is filtered by hide_money()
-GUEST_USER = {"username": "guest", "name": "Guest (read only)", "role": "guest", "vehicle_id": None}
+GUEST_USER = {"username": "guest", "name": "Guest (read only)", "role": "guest", "vehicle_id": None,
+              "company": "default"}          # guests only ever see the demo company
 SUPER = {"superadmin"}
 DRIVER = {"driver"}
 
@@ -60,6 +61,9 @@ PERMISSIONS = [
     ("GET", r"/api/history/[^/]+", OPS | {"guest"}),
     ("GET", r"/api/gtm", SUPER),
     ("POST", r"/api/gtm/[^/]+/status", SUPER),
+    ("GET", r"/api/companies", SUPER),                    # every carrier on this server
+    ("POST", r"/api/companies", SUPER),                   # create one
+    ("POST", r"/api/companies/[^/]+/view", SUPER),        # which company support is looking at (read only)
     ("GET", r"/api/settings", OPS | {"guest"}),   # superadmin: read only, for support
     ("POST", r"/api/settings", ADMIN),
     ("GET", r"/api/users", OPS),
@@ -278,7 +282,8 @@ class Sessions:
             now = time.time()
             self._s = {k: v for k, v in self._s.items() if v["expires"] > now}   # drop expired ones
             self._s[token] = {"username": user["username"], "name": user["name"], "role": user["role"],
-                              "vehicle_id": user.get("vehicle_id"), "expires": now + SESSION_TTL_S}
+                              "vehicle_id": user.get("vehicle_id"), "company": user["company"],
+                              "expires": now + SESSION_TTL_S}
         return token
 
     def get(self, token):
@@ -290,6 +295,11 @@ class Sessions:
                 return {k: v for k, v in s.items() if k != "expires"}
             self._s.pop(token, None)
         return None
+
+    def set_company(self, token, company):
+        with self._lock:
+            if token in self._s:
+                self._s[token]["company"] = company
 
     def drop(self, token):
         with self._lock:

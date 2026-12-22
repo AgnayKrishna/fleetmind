@@ -123,7 +123,7 @@ def test_service_trip_redo_when_free_and_why_not_when_busy():
 @pytest.fixture
 def fresh(monkeypatch):
     w = make_world()
-    monkeypatch.setattr(app_module, "world", w)
+    monkeypatch.setattr(app_module.demo, "world", w)
     return w
 
 

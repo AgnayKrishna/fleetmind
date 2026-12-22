@@ -54,7 +54,7 @@ def test_off_by_default_and_needs_both_settings():
     assert not telegram_bot.enabled({"TELEGRAM_ENABLED": "1"})                     # no token
     assert not telegram_bot.enabled({"TELEGRAM_BOT_TOKEN": "x"})                   # not switched on
     assert telegram_bot.enabled({"TELEGRAM_ENABLED": "1", "TELEGRAM_BOT_TOKEN": "x"})
-    assert app_module.bot is None
+    assert app_module.demo.bot is None
 
 
 def test_strangers_get_told_how_to_connect(setup):
@@ -146,7 +146,7 @@ def test_api_while_off():
 def test_api_when_on_checks_the_secret(monkeypatch):
     fake = telegram_bot.FakeTransport()
     bot = telegram_bot.Bot(app_module.world, app_module.store, fake)
-    monkeypatch.setattr(app_module, "bot", bot)
+    monkeypatch.setattr(app_module.demo, "bot", bot)
     monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", HOOK)
     c = admin_client()
     code = c.post("/api/telegram/link-code", json={"username": "driver"}).json()["code"]

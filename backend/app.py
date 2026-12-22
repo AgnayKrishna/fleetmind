@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -19,11 +20,11 @@ from pydantic import BaseModel
 
 from . import (auth, invoices, llm, parse_order, photos, quotes, report, services, setup_import, telegram_bot,
                whatif)
-from .agents import AGENTS, AgentTeam
-from .db import Store, iso_week
+from .agents import AGENTS
+from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
-from .data import LOCATIONS
-from .sim import World, clock_str
+from .sim import clock_str
+from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
 
 # The map's worker is docs/assets/maplibre-gl-worker-*.mjs. Browsers refuse a module worker that isn't
 # served as JavaScript, and some systems' MIME tables don't know .mjs.
@@ -43,13 +44,9 @@ def _load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
 
 _load_dotenv()
 llm.init()
-store = Store()
-job_seq, appr_seq = store.next_seq()
-world = World(seed=int(os.getenv("SEED", "7")), job_seq=job_seq, appr_seq=appr_seq)
-team = AgentTeam(world)
-world.ask_first_kinds = set(store.get_settings(auth.DEFAULT_SETTINGS)["ask_first"]) & set(world.ACTION_KINDS)
-world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
-gtm = GtmAgent(world, store)
+tenants = Tenants(Store())
+demo = tenants.get(DEFAULT_COMPANY)       # the public demo company, also where guests look
+gtm = GtmAgent(demo.world, demo.store)    # FleetMind's own sales outreach (super admin only)
 
 
 def seed_demo_users(st, env=None):
@@ -66,16 +63,16 @@ def seed_demo_users(st, env=None):
     return changed
 
 
-seed_demo_users(store)
+seed_demo_users(demo.store)
 for _u in auth.DEMO_USERS:
     if _u["role"] == "employee":
-        store.seed_trucks(_u["username"], sorted(world.vehicles)[:auth.EMPLOYEE_DEFAULT_TRUCKS])
+        demo.store.seed_trucks(_u["username"], sorted(demo.world.vehicles)[:auth.EMPLOYEE_DEFAULT_TRUCKS])
 sessions = auth.Sessions()
 login_limiter = auth.LoginLimiter()
-threading.Thread(target=world.run_forever, daemon=True).start()
-store.start(world)
-world.add_log("Orchestrator", f"FleetMind online with {len(world.vehicles)} vehicles. Agent mode: "
-              f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'Claude API (Sonnet + Haiku)'}.get(llm.status()['mode'], 'rules engine')}.")
+for _t in tenants.all():
+    _t.start()
+    _t.world.add_log("Orchestrator", f"FleetMind online with {len(_t.world.vehicles)} vehicles. Agent mode: "
+                     f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'Claude API (Sonnet + Haiku)'}.get(llm.status()['mode'], 'rules engine')}.")
 gtm.start()   # drafts only leads that have no saved draft yet
 
 app = FastAPI(title="FleetMind")
@@ -119,6 +116,9 @@ async def require_role(request: Request, call_next):
         return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
     if user["role"] not in roles:
         return JSONResponse({"ok": False, "error": f"your role ({user['role']}) can't do this"}, status_code=403)
+    request.state.tenant = tenants.get(user["company"])       # the only company this request can reach
+    if request.state.tenant is None:
+        return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
     response = await call_next(request)
     if user["role"] in auth.NO_MONEY:
         response = await _without_money(response)
@@ -176,13 +176,16 @@ def login(body: LoginIn, request: Request):
     if wait:
         return JSONResponse({"ok": False, "error": f"too many failed sign-ins: try again in {wait} s"},
                             status_code=429, headers={"Retry-After": str(wait)})
-    u = store.get_user(name)
+    u = demo.store.get_user(name)
     if not u or not auth.verify_password(body.password[:200], u["password_hash"]):
         login_limiter.failed(ip, name)
         return JSONResponse({"ok": False, "error": "wrong username or password"}, status_code=401)
-    token = sessions.create(u)
-    user = {k: u[k] for k in ("username", "name", "role", "vehicle_id")}
-    world.add_log("Orchestrator", f"{u['name']} signed in ({u['role']}).", "info")
+    t = tenants.get(u["company"] or DEFAULT_COMPANY)
+    if t is None:
+        return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
+    token = sessions.create(u | {"company": t.id})
+    user = {k: u[k] for k in ("username", "name", "role", "vehicle_id")} | {"company": t.id}
+    t.world.add_log("Orchestrator", f"{u['name']} signed in ({u['role']}).", "info")
     r = JSONResponse({"ok": True, "token": token, "user": user})
     https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     r.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_TTL_S, httponly=True, samesite="lax", secure=https)
@@ -220,17 +223,18 @@ class ProblemIn(BaseModel):
     note: str = ""
 
 
-def _driver_vehicle(request):
+def _driver_vehicle(t, request):
     vid = request.state.user.get("vehicle_id")
-    return vid if vid in world.vehicles else None
+    return vid if vid in t.world.vehicles else None
 
 
 @app.get("/api/driver/me")
 def driver_me(request: Request):
-    vid = _driver_vehicle(request)
+    t = request.state.tenant
+    vid = _driver_vehicle(t, request)
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
-    return {"ok": True, "user": request.state.user} | world.driver_view(vid)
+    return {"ok": True, "user": request.state.user} | t.world.driver_view(vid)
 
 
 class PhotoIn(BaseModel):
@@ -241,32 +245,34 @@ class PhotoIn(BaseModel):
 @app.post("/api/driver/photo")
 def driver_photo(p: PhotoIn, request: Request):
     """A delivery photo from the driver's phone: checked (size, really an image) and kept on the server's disk."""
-    vid = _driver_vehicle(request)
+    t = request.state.tenant
+    vid = _driver_vehicle(t, request)
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
-    jid, err = world.photo_order(vid, (p.job_id or "").strip()[:16] or None, limit=photos.MAX_PER_ORDER)
+    jid, err = t.world.photo_order(vid, (p.job_id or "").strip()[:16] or None, limit=photos.MAX_PER_ORDER)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=409)
     try:
         data, kind = photos.decode(p.content_b64)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    pid = photos.save(jid, data, kind)
+    pid = photos.save(t.id, jid, data, kind)
     who = request.state.user["name"]
-    n = world.add_photo(jid, {"id": pid, "kind": kind, "bytes": len(data), "at": clock_str(world.sim), "by": who})
+    n = t.world.add_photo(jid, {"id": pid, "kind": kind, "bytes": len(data), "at": clock_str(t.world.sim), "by": who})
     return {"ok": True, "id": pid, "job": jid, "count": n}
 
 
 @app.get("/api/orders/{jid}/photos/{pid}")
-def order_photo(jid: str, pid: str):
+def order_photo(request: Request, jid: str, pid: str):
     """One delivery photo, for the company admin and dispatchers."""
-    with world.lock:
-        job = world.jobs.get(jid)
+    t = request.state.tenant
+    with t.world.lock:
+        job = t.world.jobs.get(jid)
         meta = next((m for m in (job or {}).get("photos") or [] if m["id"] == pid), None)
     if not meta:
-        saved = store.get_order(jid)                    # after a restart the order is only in the database
+        saved = t.store.get_order(jid)                    # after a restart the order is only in the database
         meta = next((m for m in ((saved or {}).get("data") or {}).get("photos") or [] if m["id"] == pid), None)
-    hit = photos.load(jid, pid, meta["kind"]) if meta else None
+    hit = photos.load(t.id, jid, pid, meta["kind"]) if meta else None
     if not hit:
         return JSONResponse({"ok": False, "error": "photo not found (on Render, the disk is wiped on redeploy)"},
                             status_code=404)
@@ -276,25 +282,58 @@ def order_photo(jid: str, pid: str):
 
 @app.post("/api/driver/action")
 def driver_action(a: DriverActionIn, request: Request):
-    vid = _driver_vehicle(request)
+    t = request.state.tenant
+    vid = _driver_vehicle(t, request)
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
-    r = world.driver_action(vid, a.action, by=request.state.user["name"], proof=a.proof.model_dump() if a.proof else None)
+    r = t.world.driver_action(vid, a.action, by=request.state.user["name"], proof=a.proof.model_dump() if a.proof else None)
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
 @app.post("/api/driver/problem")
 def driver_problem(p: ProblemIn, request: Request):
     """'Report a problem': runs the same breakdown pipeline as a sensor alert or the dashboard button."""
-    vid = _driver_vehicle(request)
+    t = request.state.tenant
+    vid = _driver_vehicle(t, request)
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
-    if world.vehicles[vid]["status"] == "broken":
+    if t.world.vehicles[vid]["status"] == "broken":
         return JSONResponse({"ok": False, "error": "already reported: the Maintenance Agent is on it"}, status_code=409)
     note = " ".join(p.note.split())[:300]
-    world.add_log("Fleet manager", f"Driver {request.state.user['name']} reported a problem on {vid}"
+    t.world.add_log("Fleet manager", f"Driver {request.state.user['name']} reported a problem on {vid}"
                   + (f": \"{note}\"" if note else "."), "alert")
-    return team.trigger("breakdown", vid, source="driver")
+    return t.team.trigger("breakdown", vid, source="driver")
+
+
+# ---------- companies (FleetMind staff) ----------
+class CompanyIn(BaseModel):
+    name: str
+    mode: str = "live"          # live (its own fleet, starts empty) | simulation (the sample fleet)
+
+
+@app.get("/api/companies")
+def companies(request: Request):
+    """Every carrier on this server, and which one you are looking at now."""
+    return {"ok": True, "companies": demo.store.companies(), "viewing": request.state.tenant.id}
+
+
+@app.post("/api/companies")
+def company_create(body: CompanyIn, request: Request):
+    name = " ".join(body.name.split())[:120]
+    if len(name) < 2:
+        return JSONResponse({"ok": False, "error": "give the company's name"}, status_code=422)
+    if body.mode not in MODES:
+        return JSONResponse({"ok": False, "error": "mode must be live or simulation"}, status_code=422)
+    return {"ok": True, "company": tenants.create(name, body.mode).info}
+
+
+@app.post("/api/companies/{cid}/view")
+def company_view(cid: str, request: Request):
+    """Support: look at this company (read only) until you pick another one or sign out."""
+    if tenants.get(cid) is None:
+        return JSONResponse({"ok": False, "error": "unknown or inactive company"}, status_code=404)
+    sessions.set_company(auth.token_from(request), cid)
+    return {"ok": True, "viewing": cid}
 
 
 class EventIn(BaseModel):
@@ -318,93 +357,81 @@ class ControlIn(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "agents": llm.status(), "key_required": bool(DEMO_KEY)}
+    return {"ok": True, "agents": llm.public_status(), "key_required": bool(DEMO_KEY)}
 
 
 # ---------- company settings, dispatcher trucks and the approval limit ----------
-def company_settings():
-    return store.get_settings(auth.DEFAULT_SETTINGS | quotes.DEFAULTS)
-
-
-def pricing_rates():
-    s = company_settings()
-    return {k: float(s[k]) for k in quotes.DEFAULTS}
-
-
-def job_cost(job, rates, suggestion=None):
+def job_cost(t, job, rates, suggestion=None):
     """What this order costs with its vehicle (or the suggested one, or the smallest type that fits)."""
     if job.get("vehicle_type"):
         vtype, empty = job["vehicle_type"], job.get("empty_km", 0.0)
     elif suggestion:
-        vtype, empty = world.vehicles[suggestion["vehicle"]]["type"], suggestion["deadhead_km"]
+        vtype, empty = t.world.vehicles[suggestion["vehicle"]]["type"], suggestion["deadhead_km"]
     else:
         vtype, empty = quotes.pick_type(job["weight"]), 0.0
     return quotes.trip_cost(rates, vtype, job["est_km"], empty)
 
 
-def own_trucks(user):
+def own_trucks(t, user):
     """The vehicles an employee looks after; None = every vehicle (admins)."""
-    return set(store.trucks_for(user["username"])) if user and user["role"] == "employee" else None
+    return set(t.store.trucks_for(user["username"])) if user and user["role"] == "employee" else None
 
 
-def admin_name():
-    return next((u["name"] for u in store.list_users() if u["role"] == "logistics_admin"), "the company admin")
-
-
-def can_decide(user, appr, limit):
+def can_decide(t, user, appr, limit):
     """(allowed, reason). Admins decide any approval, dispatchers up to the limit, nobody else."""
     if user["role"] == "logistics_admin":
         return True, None
     if user["role"] == "employee":
         if (appr.get("cost_eur") or 0) <= limit:
             return True, None
-        return False, f"Over your €{limit:g} limit: sent to {admin_name()} for approval."
+        return False, f"Over your €{limit:g} limit: sent to {t.admin_name()} for approval."
     if user["role"] == "guest":
         return False, "Guest view is read only. Sign in to decide."
     return False, "Only the company decides its own approvals."
 
 
-def can_undo(user, action):
+def can_undo(t, user, action):
     if user["role"] == "logistics_admin":
         return True
     if user["role"] == "employee":
-        mine = own_trucks(user)
+        mine = own_trucks(t, user)
         return bool(action["vehicles"]) and set(action["vehicles"]) <= mine
     return False
 
 
-def actions_for(user):
-    out = world.actions_view()
+def actions_for(t, user):
+    out = t.world.actions_view()
     for a in out:
-        a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(user, a)
-        a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(user, a)
+        a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(t, user, a)
+        a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(t, user, a)
     return out
 
 
 @app.get("/api/state")
 def state(request: Request, since: int = 0):
-    s = world.snapshot(log_after=since)
+    t = request.state.tenant
+    s = t.world.snapshot(log_after=since)
     s["approvals"] = [{k: v for k, v in a.items() if k != "apply"} for a in s["approvals"]]
-    s["agents"] = llm.status()
+    s["agents"] = llm.status() if request.state.user["role"] == "superadmin" else llm.public_status()
     s["agent_roles"] = AGENTS
     s["key_required"] = bool(DEMO_KEY)
     user = request.state.user
     role = user["role"]
     s["user"] = user
-    cfg = company_settings()
+    cfg = t.settings()
     limit = cfg["approval_limit_eur"]
-    mine = own_trucks(user)
+    mine = own_trucks(t, user)
     s["me"] = {"role": role, "trucks": sorted(mine) if mine is not None else None,
                "approval_limit_eur": limit if role == "employee" else None,
-               "can_write": role in auth.DISPATCH, "admin_name": admin_name()}
-    s["company"] = {"name": cfg["company_name"]}
+               "can_write": role in auth.DISPATCH, "admin_name": t.admin_name()}
+    s["company"] = {"id": t.id, "name": cfg["company_name"], "mode": t.world.mode}
     for a in s["approvals"]:
-        a["can_decide"], a["blocked_reason"] = can_decide(user, a, limit)
+        a["can_decide"], a["blocked_reason"] = can_decide(t, user, a, limit)
     for v in s["vehicles"]:
         v["mine"] = mine is None or v["id"] in mine
-    s["actions"] = actions_for(user)[:60]
-    s["ask_first"] = sorted(world.ask_first_kinds)
-    s["action_kinds"] = world.ACTION_KINDS
+    s["actions"] = actions_for(t, user)[:60]
+    s["ask_first"] = sorted(t.world.ask_first_kinds)
+    s["action_kinds"] = t.world.ACTION_KINDS
     if role not in auth.ADMIN_VIEW:        # customer prices, revenue and profit are for the company admin
         s["jobs"] = [{k: v for k, v in j.items() if k not in auth.PRICE_FIELDS} for j in s["jobs"]]
         for k in auth.REVENUE_KPIS:
@@ -427,7 +454,8 @@ def state(request: Request, since: int = 0):
 @app.get("/api/actions")
 def actions(request: Request):
     """AI actions today, newest first, with Undo where it is allowed for you."""
-    return {"ok": True, "actions": actions_for(request.state.user)}
+    t = request.state.tenant
+    return {"ok": True, "actions": actions_for(t, request.state.user)}
 
 
 class UndoIn(BaseModel):
@@ -435,54 +463,50 @@ class UndoIn(BaseModel):
     ask_first: bool = False         # company admin: this kind of action needs approval from now on
 
 
-def set_ask_first(kinds, who):
-    kinds = sorted(set(kinds))
-    store.set_setting("ask_first", kinds, by=who)
-    world.ask_first_kinds = set(kinds)
-
-
 @app.post("/api/actions/{aid}/undo")
 def undo_action(aid: str, request: Request, body: UndoIn | None = None):
+    t = request.state.tenant
     user = request.state.user
     body = body or UndoIn()
-    a = next((x for x in world.actions_view() if x["id"] == aid), None)
+    a = next((x for x in t.world.actions_view() if x["id"] == aid), None)
     if not a:
         return JSONResponse({"ok": False, "error": "unknown action"}, status_code=404)
-    if not can_undo(user, a):
+    if not can_undo(t, user, a):
         return JSONResponse({"ok": False, "error": "you can only undo AI actions on your own trucks"}, status_code=403)
     if body.ask_first and user["role"] not in auth.ADMIN:
-        return JSONResponse({"ok": False, "error": f"only the company admin ({admin_name()}) can turn on Ask me first"},
+        return JSONResponse({"ok": False, "error": f"only the company admin ({t.admin_name()}) can turn on Ask me first"},
                             status_code=403)
-    if body.ask_first and a.get("kind") not in world.ACTION_KINDS:
+    if body.ask_first and a.get("kind") not in t.world.ACTION_KINDS:
         return JSONResponse({"ok": False, "error": "Ask me first isn't available for this kind of action"}, status_code=422)
     reason = (body.reason or "").strip()[:300] or None
     who = f"{user['name']} ({user['username']}, {user['role']})"
-    r = world.undo_action(aid, by=who, reason=reason)
+    r = t.world.undo_action(aid, by=who, reason=reason)
     if not r["ok"]:
         return JSONResponse(r, status_code=409)
     if reason:                       # company memory: the agents see it next time (see AgentTeam._decide)
-        m = store.add_memory(r["kind"], r["agent"], r["text"], reason, body.ask_first, by=user["name"])
-        with world.lock:
-            world.memory = (world.memory + [m])[-200:]
+        m = t.store.add_memory(r["kind"], r["agent"], r["text"], reason, body.ask_first, by=user["name"])
+        with t.world.lock:
+            t.world.memory = (t.world.memory + [m])[-200:]
         r["memory"] = m
     if body.ask_first:
-        set_ask_first(world.ask_first_kinds | {r["kind"]}, user["name"])
-        world.add_log("Fleet manager", f"{user['name']} turned on Ask me first for "
-                      f"{world.ACTION_KINDS[r['kind']].lower()}: the AI team will ask before doing it.", "approval")
-    r["ask_first"] = sorted(world.ask_first_kinds)
+        t.set_ask_first(t.world.ask_first_kinds | {r["kind"]}, user["name"])
+        t.world.add_log("Fleet manager", f"{user['name']} turned on Ask me first for "
+                      f"{t.world.ACTION_KINDS[r['kind']].lower()}: the AI team will ask before doing it.", "approval")
+    r["ask_first"] = sorted(t.world.ask_first_kinds)
     return r
 
 
 @app.post("/api/actions/{aid}/redo")
 def redo_action(aid: str, request: Request):
     """After an Undo: put the AI action back if that is still possible; otherwise the answer says why not."""
+    t = request.state.tenant
     user = request.state.user
-    a = next((x for x in world.actions_view() if x["id"] == aid), None)
+    a = next((x for x in t.world.actions_view() if x["id"] == aid), None)
     if not a:
         return JSONResponse({"ok": False, "error": "unknown action"}, status_code=404)
-    if not can_undo(user, a):
+    if not can_undo(t, user, a):
         return JSONResponse({"ok": False, "error": "you can only redo AI actions on your own trucks"}, status_code=403)
-    r = world.redo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})")
+    r = t.world.redo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})")
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
@@ -490,7 +514,8 @@ def redo_action(aid: str, request: Request):
 def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min: int = whatif.DEFAULT_REPAIR_MIN,
             pickup: str | None = None, dropoff: str | None = None, weight: int | None = None, urgent: bool = False):
     """What if a vehicle breaks down, or an order is added? Runs on a copy: nothing real changes."""
-    r = whatif.what_if(world, kind, vehicle=vehicle, repair_min=repair_min, pickup=pickup, dropoff=dropoff,
+    t = request.state.tenant
+    r = whatif.what_if(t.world, kind, vehicle=vehicle, repair_min=repair_min, pickup=pickup, dropoff=dropoff,
                        weight=weight, urgent=urgent)
     if not r["ok"]:
         return JSONResponse(r, status_code=422)
@@ -498,7 +523,7 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
     if role == "superadmin" or role in auth.NO_MONEY:     # support and guest view: no trip costs
         r["cost_delta"] = None
     if kind == "order" and role in auth.ADMIN_VIEW:      # what the customer would pay (the quote)
-        rates = pricing_rates()
+        rates = t.rates()
         q = quotes.quote(rates, quotes.pick_type(weight), r["scenario"]["est_km"], 0.0, urgent)
         r["revenue_eur"] = q["price_eur"]
         if r["cost_delta"]:
@@ -509,20 +534,21 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
 @app.post("/api/demo/sample")
 def demo_sample(request: Request):
     """Demo tour: add the sample orders (tagged sample, one loses money). Company admin only."""
-    ids, added = world.add_sample_orders(by=request.state.user["name"])
+    t = request.state.tenant
+    ids, added = t.world.add_sample_orders(by=request.state.user["name"])
     return {"ok": True, "orders": ids, "added": added}
 
 
 @app.post("/api/demo/sample/remove")
 def demo_sample_remove(request: Request):
     """End the tour: the sample orders leave the board, the vehicles and the saved history."""
-    ids = world.remove_sample_orders(by=request.state.user["name"])
-    store.delete_orders(ids)
+    t = request.state.tenant
+    ids = t.world.remove_sample_orders(by=request.state.user["name"])
+    t.store.delete_orders(ids)
     return {"ok": True, "removed": ids}
 
 
 # ---------- company setup from a file (vehicles, drivers, depots) ----------
-SETUP_KEYS = {k: f"setup_{k}" for k in setup_import.KINDS}
 SETUP_ID = {"depots": "key", "vehicles": "id", "drivers": "name"}
 
 
@@ -533,67 +559,43 @@ class SetupFileIn(BaseModel):
     replace_sample: bool = False   # vehicles only: the imported vehicles replace the 30 sample vehicles
 
 
-REPLACE_KEY = "setup_replace_sample"
-
-
-def saved_setup():
-    return store.get_settings({v: [] for v in SETUP_KEYS.values()} | {REPLACE_KEY: False})
-
-
-def remove_sample_fleet(keep, by=None):
-    """Take the sample vehicles off the fleet, except any whose id the company imported as its own."""
-    return world.remove_vehicles([vid for vid in world.sample_vehicle_ids() if vid not in keep], by=by)
-
-
-def apply_saved_setup():
-    """After a restart: put the company's imported depots, vehicles and drivers back (in that order), and take
-    the sample fleet off again if the company replaced it."""
-    saved = saved_setup()
-    for kind in setup_import.KINDS:
-        if saved[SETUP_KEYS[kind]]:
-            setup_import.apply(world, kind, saved[SETUP_KEYS[kind]])
-    if saved[REPLACE_KEY] and saved[SETUP_KEYS["vehicles"]]:
-        remove_sample_fleet({r["id"] for r in saved[SETUP_KEYS["vehicles"]]}, by="Saved company setup")
-
-
-apply_saved_setup()
-
-
-def _check_upload(f: SetupFileIn):
+def _check_upload(t, f: SetupFileIn):
     if f.kind not in setup_import.KINDS:
         return None, JSONResponse({"ok": False, "error": "kind must be depots, vehicles or drivers"}, status_code=422)
     try:
         table = setup_import.read_table(f.filename[:200], setup_import.decode_upload(f.content_b64))
     except ValueError as e:
         return None, JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    return setup_import.check(f.kind, table, setup_import.known_now(world)), None
+    return setup_import.check(f.kind, table, setup_import.known_now(t.world)), None
 
 
 @app.get("/api/setup")
-def setup_info():
+def setup_info(request: Request):
     """What a company setup file needs (columns per kind) and how many rows are saved."""
-    saved = saved_setup()
+    t = request.state.tenant
+    saved = t.saved_setup()
     return {"ok": True, "kinds": {k: {"columns": list(setup_import.COLUMNS[k]), "required": list(setup_import.REQUIRED[k]),
                                       "saved": len(saved[SETUP_KEYS[k]])} for k in setup_import.KINDS},
             "vehicle_types": list(setup_import.VEHICLE_TYPES), "max_rows": setup_import.MAX_ROWS,
-            "sample_vehicles": len(world.sample_vehicle_ids()), "sample_replaced": bool(saved[REPLACE_KEY])}
+            "sample_vehicles": len(t.world.sample_vehicle_ids()), "sample_replaced": bool(saved[REPLACE_KEY])}
 
 
-def _replaces(f, result):
+def _replaces(t, f, result):
     """Sample vehicles a vehicles import with replace_sample would take off (ids in the file are kept)."""
     if f.kind != "vehicles" or not f.replace_sample:
         return []
     keep = {r["id"] for r in result["rows"]}
-    return [vid for vid in world.sample_vehicle_ids() if vid not in keep]
+    return [vid for vid in t.world.sample_vehicle_ids() if vid not in keep]
 
 
 @app.post("/api/setup/preview")
-def setup_preview(f: SetupFileIn):
+def setup_preview(request: Request, f: SetupFileIn):
     """Read and check the file. Saves nothing: the admin sees the rows and every error first."""
-    result, bad = _check_upload(f)
+    t = request.state.tenant
+    result, bad = _check_upload(t, f)
     if bad:
         return bad
-    gone = _replaces(f, result)
+    gone = _replaces(t, f, result)
     summary = setup_import.summary_of(f.kind, result)
     if gone:
         summary += f"; replaces the {len(gone)} sample vehicles"
@@ -603,7 +605,8 @@ def setup_preview(f: SetupFileIn):
 @app.post("/api/setup/import")
 def setup_save(f: SetupFileIn, request: Request):
     """Save a checked file. A file with any error saves nothing (fix it and try again)."""
-    result, bad = _check_upload(f)
+    t = request.state.tenant
+    result, bad = _check_upload(t, f)
     if bad:
         return bad
     if result["errors"]:
@@ -613,16 +616,16 @@ def setup_save(f: SetupFileIn, request: Request):
         return JSONResponse({"ok": False, "error": "no rows to save"}, status_code=422)
     rows = [{k: v for k, v in r.items() if k != "_row"} for r in result["rows"]]
     key, idf = SETUP_KEYS[f.kind], SETUP_ID[f.kind]
-    merged = {r[idf]: r for r in saved_setup()[key]} | {r[idf]: r for r in rows}     # same id = updated
+    merged = {r[idf]: r for r in t.saved_setup()[key]} | {r[idf]: r for r in rows}     # same id = updated
     who = request.state.user["name"]
-    changed = setup_import.apply(world, f.kind, rows)
-    store.set_setting(key, list(merged.values()), by=who)
-    world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
+    changed = setup_import.apply(t.world, f.kind, rows)
+    t.store.set_setting(key, list(merged.values()), by=who)
+    t.world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
                   f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
     removed = []
     if f.kind == "vehicles" and f.replace_sample:
-        removed = remove_sample_fleet({r["id"] for r in merged.values()}, by=who)
-        store.set_setting(REPLACE_KEY, True, by=who)
+        removed = t.remove_sample_fleet({r["id"] for r in merged.values()}, by=who)
+        t.store.set_setting(REPLACE_KEY, True, by=who)
     return {"ok": True, "kind": f.kind, "saved": len(rows), "removed": removed, **changed}
 
 
@@ -650,19 +653,20 @@ def autonomy_weeks(n, today=None):
 
 
 @app.get("/api/autonomy")
-def autonomy(weeks: int = 6):
+def autonomy(request: Request, weeks: int = 6):
     """Per week and per action kind: AI decisions made on its own, sent for approval, and undone.
     Autonomy rate = on its own / (on its own + needed approval). Undo rate = undone / on its own."""
-    store.sync(world)
+    t = request.state.tenant
+    t.store.sync(t.world)
     ws = autonomy_weeks(max(1, min(int(weeks), 26)))
-    counts = store.autonomy_counts([w["week"] for w in ws])
+    counts = t.store.autonomy_counts([w["week"] for w in ws])
     out = []
     for w in ws:
         per = counts.get(w["week"], {})
-        kinds = {k: _rates(per.get(k, {})) for k in world.ACTION_KINDS}
+        kinds = {k: _rates(per.get(k, {})) for k in t.world.ACTION_KINDS}
         total = {o: sum(c[o] for c in kinds.values()) for o in ("auto", "approval", "undone")}
         out.append(w | {"kinds": kinds, "total": _rates(total)})
-    return {"ok": True, "weeks": out, "kinds": world.ACTION_KINDS,
+    return {"ok": True, "weeks": out, "kinds": t.world.ACTION_KINDS,
             "how": {"autonomy_rate": "decisions the AI team made on its own ÷ all its decisions (on its own + sent "
                                      "to a person for approval)",
                     "undo_rate": "decisions made on its own that a person undid ÷ decisions made on its own",
@@ -672,74 +676,75 @@ def autonomy(weeks: int = 6):
 
 
 # ---------- weekly savings report (company admin) ----------
-def savings_report(week=None):
-    store.sync(world)
+def savings_report(t, week=None):
+    t.store.sync(t.world)
     weeks = autonomy_weeks(12)
     w = next((x for x in weeks if x["week"] == week), None) if week else weeks[0]
     if w is None:
         return None, weeks
-    counts = store.autonomy_counts([w["week"]]).get(w["week"], {})
-    r = report.build(w, store.report_events(w["week"]), counts, world.ACTION_KINDS, company_settings()["company_name"],
-                     simulated=world.SIMULATED)
+    counts = t.store.autonomy_counts([w["week"]]).get(w["week"], {})
+    r = report.build(w, t.store.report_events(w["week"]), counts, t.world.ACTION_KINDS, t.settings()["company_name"],
+                     simulated=t.world.SIMULATED)
     r["weeks"] = [{"week": x["week"], "label": x["label"]} for x in weeks]
     return r, weeks
 
 
 @app.get("/api/report/savings")
-def savings(week: str | None = None):
+def savings(request: Request, week: str | None = None):
     """This week's (or ?week=2026-W48) savings, each figure with how it was worked out."""
-    r, _ = savings_report(week)
+    t = request.state.tenant
+    r, _ = savings_report(t, week)
     if r is None:
         return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
     return r
 
 
 @app.get("/api/report/savings/weeks")
-def savings_weeks():
+def savings_weeks(request: Request):
     """Past weeks' reports at a glance (newest first): the four figures per week, each downloadable as CSV."""
-    store.sync(world)
+    t = request.state.tenant
+    t.store.sync(t.world)
     weeks = autonomy_weeks(12)
-    counts = store.autonomy_counts([w["week"] for w in weeks])
-    name = company_settings()["company_name"]
+    counts = t.store.autonomy_counts([w["week"] for w in weeks])
+    name = t.settings()["company_name"]
     out = []
     for w in weeks:
-        r = report.build(w, store.report_events(w["week"]), counts.get(w["week"], {}), world.ACTION_KINDS, name,
-                         simulated=world.SIMULATED)
+        r = report.build(w, t.store.report_events(w["week"]), counts.get(w["week"], {}), t.world.ACTION_KINDS, name,
+                         simulated=t.world.SIMULATED)
         out.append({k: w[k] for k in ("week", "label", "from", "to")} | {"sample": r["sample"]}
                    | {f["id"]: f["value"] for f in r["figures"]})
     return {"ok": True, "company": name, "weeks": out}
 
 
 # ---------- invoices (company admin; made on request, never sent automatically) ----------
-INVOICE_COMPANY = "default"        # one company per FleetMind server today; numbers run on per company
-
-
 class InvoiceIn(BaseModel):
     order_id: str
 
 
 @app.get("/api/invoices")
-def invoice_list():
+def invoice_list(request: Request):
     """Invoices made so far (newest first) and the delivered orders that don't have one yet."""
-    store.sync(world)
-    done = store.invoiced_orders(INVOICE_COMPANY)
+    t = request.state.tenant
+    t.store.sync(t.world)
+    done = t.store.invoiced_orders(t.id)
     ready = []
-    for o in store.history("orders", limit=200, status="delivered"):
+    for o in t.store.history("orders", limit=200, status="delivered"):
         if o["id"] in done:
             continue
         price = (o.get("data") or {}).get("price_eur")
         ready.append({"order_id": o["id"], "pickup": o["pickup"], "dropoff": o["dropoff"], "weight": o["weight"],
                       "customer": (o.get("data") or {}).get("customer"), "price_eur": price,
                       "sample": bool((o.get("data") or {}).get("sample"))})
-    return {"ok": True, "invoices": store.invoices(INVOICE_COMPANY), "ready": ready,
-            "missing": invoices.missing_details(company_settings()), "vat_rate": invoices.VAT_RATE}
+    return {"ok": True, "invoices": t.store.invoices(t.id), "ready": ready,
+            "missing": invoices.missing_details(t.settings()), "vat_rate": invoices.VAT_RATE}
 
 
 @app.post("/api/invoices")
 def invoice_create(body: InvoiceIn, request: Request):
     """The invoice for a delivered order. Asking again gives the same invoice and number."""
-    store.sync(world)
-    order = store.get_order(body.order_id.strip()[:16])
+    t = request.state.tenant
+    t.store.sync(t.world)
+    order = t.store.get_order(body.order_id.strip()[:16])
     if not order:
         return JSONResponse({"ok": False, "error": "unknown order"}, status_code=404)
     if order["status"] != "delivered":
@@ -747,21 +752,22 @@ def invoice_create(body: InvoiceIn, request: Request):
                                                    "orders"}, status_code=409)
     if (order.get("data") or {}).get("price_eur") is None:
         return JSONResponse({"ok": False, "error": f"{order['id']} has no price"}, status_code=422)
-    settings = company_settings()
+    settings = t.settings()
     if missing := invoices.missing_details(settings):
         return JSONResponse({"ok": False, "error": "add your company's " + ", ".join(missing) + " in Settings first"},
                             status_code=422)
     who = request.state.user["name"]
-    inv, created = store.create_invoice(order["id"], INVOICE_COMPANY, lambda seq: invoices.build(order, settings, seq),
+    inv, created = t.store.create_invoice(order["id"], t.id, lambda seq: invoices.build(order, settings, seq),
                                         by=who)
     if created:
-        world.add_log("Fleet manager", f"{who} made invoice {inv['number']} for {order['id']} (not sent).", "approval")
+        t.world.add_log("Fleet manager", f"{who} made invoice {inv['number']} for {order['id']} (not sent).", "approval")
     return {"ok": True, "created": created, "invoice": inv}
 
 
 @app.get("/api/invoices/{number}.html")
-def invoice_html(number: str, download: bool = False):
-    inv = store.invoice(number)
+def invoice_html(request: Request, number: str, download: bool = False):
+    t = request.state.tenant
+    inv = t.store.invoice(number)
     if not inv:
         return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
     headers = {"Content-Disposition": f'attachment; filename="invoice-{inv["number"]}.html"'} if download else {}
@@ -769,9 +775,10 @@ def invoice_html(number: str, download: bool = False):
 
 
 @app.get("/api/invoices/{number}.pdf")
-def invoice_pdf(number: str):
+def invoice_pdf(request: Request, number: str):
     """The same invoice as a PDF file (always a download)."""
-    inv = store.invoice(number)
+    t = request.state.tenant
+    inv = t.store.invoice(number)
     if not inv:
         return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
     return Response(invoices.to_pdf(inv), media_type="application/pdf",
@@ -779,16 +786,18 @@ def invoice_pdf(number: str):
 
 
 @app.get("/api/invoices/{number}")
-def invoice_get(number: str):
-    inv = store.invoice(number)
+def invoice_get(request: Request, number: str):
+    t = request.state.tenant
+    inv = t.store.invoice(number)
     if not inv:
         return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
     return {"ok": True, "invoice": inv}
 
 
 @app.get("/api/report/savings.csv")
-def savings_csv(week: str | None = None):
-    r, _ = savings_report(week)
+def savings_csv(request: Request, week: str | None = None):
+    t = request.state.tenant
+    r, _ = savings_report(t, week)
     if r is None:
         return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
     return Response(report.to_csv(r), media_type="text/csv; charset=utf-8",
@@ -796,10 +805,11 @@ def savings_csv(week: str | None = None):
 
 
 # ---------- Telegram bot (skeleton, off by default: see backend/telegram_bot.py) ----------
-bot = None
 if telegram_bot.enabled():
-    bot = telegram_bot.Bot(world, store, telegram_bot.HttpTransport(os.environ["TELEGRAM_BOT_TOKEN"].strip()))
-    bot.start()
+    _transport = telegram_bot.HttpTransport(os.environ["TELEGRAM_BOT_TOKEN"].strip())
+    for _t in tenants.all():
+        _t.bot = telegram_bot.Bot(_t.world, _t.store, _transport, users=_t.store.company_user)
+        _t.bot.start()
 
 
 class LinkCodeIn(BaseModel):
@@ -807,48 +817,52 @@ class LinkCodeIn(BaseModel):
 
 
 @app.get("/api/telegram")
-def telegram_status():
+def telegram_status(request: Request):
     """Is the bot on, and who is connected (usernames only)."""
-    linked = sorted(set(bot.links().values())) if bot else []
-    s = company_settings()
-    return {"ok": True, "enabled": bot is not None, "linked": linked,
+    t = request.state.tenant
+    linked = sorted(set(t.bot.links().values())) if t.bot else []
+    s = t.settings()
+    return {"ok": True, "enabled": t.bot is not None, "linked": linked,
             "company_on": bool(s["telegram_on"]), "summary_at": s["telegram_summary_at"]}
 
 
 @app.post("/api/telegram/link-code")
-def telegram_link_code(body: LinkCodeIn):
+def telegram_link_code(request: Request, body: LinkCodeIn):
     """Company admin: a one-time code a driver (or the admin) sends the bot as /start CODE."""
-    if not bot:
+    t = request.state.tenant
+    if not t.bot:
         return JSONResponse({"ok": False, "error": "the Telegram bot is off (TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN)"},
                             status_code=409)
-    u = store.get_user(body.username[:64])
+    u = t.store.company_user(body.username[:64])
     if not u or u["role"] not in ("driver", "logistics_admin"):
         return JSONResponse({"ok": False, "error": "codes are for driver and company admin accounts"}, status_code=404)
-    return {"ok": True, "code": bot.make_code(u["username"]), "valid_min": telegram_bot.LINK_TTL_S // 60}
+    return {"ok": True, "code": t.bot.make_code(u["username"]), "valid_min": telegram_bot.LINK_TTL_S // 60}
 
 
 @app.post("/api/telegram/webhook")
 async def telegram_webhook(request: Request):
     """Telegram -> FleetMind. 404 while the bot is off; the secret header must match when it is on."""
-    if not bot:
+    bots = {t.id: t.bot for t in tenants.all() if t.bot}
+    if not bots:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
     given = request.headers.get("x-telegram-bot-api-secret-token", "")
-    if not secret or not secrets.compare_digest(given, secret):
+    if not secret or not secrets.compare_digest(given.encode(), secret.encode()):
         return JSONResponse({"ok": False, "error": "wrong secret"}, status_code=403)
     try:
         update = await request.json()
     except ValueError:
         return JSONResponse({"ok": False, "error": "not JSON"}, status_code=400)
-    bot.handle(update if isinstance(update, dict) else {})
+    await run_in_threadpool(telegram_bot.route, bots, update if isinstance(update, dict) else {})
     return {"ok": True}
 
 
 @app.get("/api/memory")
-def company_memory():
+def company_memory(request: Request):
     """What people said when they undid AI actions, newest first, and which kinds need approval."""
-    return {"ok": True, "memory": store.list_memory(), "ask_first": sorted(world.ask_first_kinds),
-            "kinds": world.ACTION_KINDS}
+    t = request.state.tenant
+    return {"ok": True, "memory": t.store.list_memory(), "ask_first": sorted(t.world.ask_first_kinds),
+            "kinds": t.world.ACTION_KINDS}
 
 
 class SettingsIn(BaseModel):
@@ -898,9 +912,9 @@ def check_company_details(body):
     return out, None
 
 
-def visible_settings(user):
+def visible_settings(t, user):
     """Pricing rates (costs and margin) are for the company admin; FleetMind support doesn't get them."""
-    s = company_settings()
+    s = t.settings()
     if user["role"] not in auth.ADMIN_VIEW:
         s = {k: v for k, v in s.items() if not k.startswith("pricing_")}
     return s
@@ -908,11 +922,13 @@ def visible_settings(user):
 
 @app.get("/api/settings")
 def get_settings(request: Request):
-    return {"ok": True, "settings": visible_settings(request.state.user)}
+    t = request.state.tenant
+    return {"ok": True, "settings": visible_settings(t, request.state.user)}
 
 
 @app.post("/api/settings")
 def set_settings(body: SettingsIn, request: Request):
+    t = request.state.tenant
     who = request.state.user["name"]
     pricing = {k: v for k, v in body.model_dump().items() if k.startswith("pricing_") and v is not None}
     for k, v in pricing.items():
@@ -924,53 +940,55 @@ def set_settings(body: SettingsIn, request: Request):
     if body.approval_limit_eur is not None and not 0 <= body.approval_limit_eur <= 100000:
         return JSONResponse({"ok": False, "error": "approval limit must be 0 to 100000 EUR"}, status_code=422)
     if body.ask_first is not None:
-        bad = [k for k in body.ask_first if k not in world.ACTION_KINDS]
+        bad = [k for k in body.ask_first if k not in t.world.ACTION_KINDS]
         if bad:
             return JSONResponse({"ok": False, "error": f"unknown action kinds: {', '.join(bad[:5])}"}, status_code=422)
-        before = set(world.ask_first_kinds)
-        set_ask_first(body.ask_first, who)
+        before = set(t.world.ask_first_kinds)
+        t.set_ask_first(body.ask_first, who)
         for k in sorted(set(body.ask_first) ^ before):
-            world.add_log("Fleet manager", f"{who} turned {'on' if k in world.ask_first_kinds else 'off'} Ask me first "
-                          f"for {world.ACTION_KINDS[k].lower()}.", "approval")
+            t.world.add_log("Fleet manager", f"{who} turned {'on' if k in t.world.ask_first_kinds else 'off'} Ask me first "
+                          f"for {t.world.ACTION_KINDS[k].lower()}.", "approval")
     for k, v in pricing.items():
-        store.set_setting(k, round(v, 4), by=who)
+        t.store.set_setting(k, round(v, 4), by=who)
     if pricing:
-        world.add_log("Fleet manager", f"{who} updated the pricing settings used for quotes.", "approval")
+        t.world.add_log("Fleet manager", f"{who} updated the pricing settings used for quotes.", "approval")
     if body.approval_limit_eur is not None:
-        store.set_setting("approval_limit_eur", round(body.approval_limit_eur, 2), by=who)
-        world.add_log("Fleet manager", f"{who} set the dispatcher approval limit to EUR {body.approval_limit_eur:g}.",
+        t.store.set_setting("approval_limit_eur", round(body.approval_limit_eur, 2), by=who)
+        t.world.add_log("Fleet manager", f"{who} set the dispatcher approval limit to EUR {body.approval_limit_eur:g}.",
                       "approval")
     if body.company_name is not None and body.company_name.strip():
-        store.set_setting("company_name", body.company_name.strip()[:80], by=who)
+        t.store.set_setting("company_name", body.company_name.strip()[:80], by=who)
     for k, v in details.items():
-        store.set_setting(k, v, by=who)
+        t.store.set_setting(k, v, by=who)
     if any(k.startswith("company_") for k in details):
-        world.add_log("Fleet manager", f"{who} updated the company details.", "approval")
+        t.world.add_log("Fleet manager", f"{who} updated the company details.", "approval")
     if "telegram_on" in details or "telegram_summary_at" in details:
-        s = company_settings()
-        world.add_log("Fleet manager", f"{who} set Telegram {'on' if s['telegram_on'] else 'off'}, daily summary at "
+        s = t.settings()
+        t.world.add_log("Fleet manager", f"{who} set Telegram {'on' if s['telegram_on'] else 'off'}, daily summary at "
                       f"{s['telegram_summary_at']} UTC.", "approval")
-    return {"ok": True, "settings": visible_settings(request.state.user)}
+    return {"ok": True, "settings": visible_settings(t, request.state.user)}
 
 
 @app.get("/api/quote")
-def get_quote(pickup: str, dropoff: str, weight: int, urgent: bool = False):
+def get_quote(request: Request, pickup: str, dropoff: str, weight: int, urgent: bool = False):
     """Quote calculator (company admin): cost of the trip and the price that keeps the margin."""
-    if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
+    t = request.state.tenant
+    if pickup not in t.world.locations or dropoff not in t.world.locations or pickup == dropoff:
         return JSONResponse({"ok": False, "error": "pick two different known places"}, status_code=422)
     if not 1 <= weight <= 40000:
         return JSONResponse({"ok": False, "error": "weight must be 1 to 40000 kg"}, status_code=422)
-    P, D = LOCATIONS[pickup], LOCATIONS[dropoff]
+    P, D = t.world.locations[pickup], t.world.locations[dropoff]
     km = services.haversine(P[1], P[2], D[1], D[2]) * 1.25
-    rates = pricing_rates()
+    rates = t.rates()
     return {"ok": True, "quote": quotes.quote(rates, quotes.pick_type(weight), km, 0.0, urgent),
             "rates": rates, "note": "Empty drive to the pickup isn't known until a vehicle is chosen."}
 
 
 @app.get("/api/users")
-def users():
-    return {"ok": True, "users": [u | {"trucks": store.trucks_for(u["username"]) if u["role"] == "employee" else None}
-                                  for u in store.list_users()]}
+def users(request: Request):
+    t = request.state.tenant
+    return {"ok": True, "users": [u | {"trucks": t.store.trucks_for(u["username"]) if u["role"] == "employee" else None}
+                                  for u in t.store.list_users()]}
 
 
 class TrucksIn(BaseModel):
@@ -978,15 +996,16 @@ class TrucksIn(BaseModel):
 
 
 @app.post("/api/users/{username}/trucks")
-def set_user_trucks(username: str, body: TrucksIn):
-    u = store.get_user(username)
+def set_user_trucks(request: Request, username: str, body: TrucksIn):
+    t = request.state.tenant
+    u = t.store.company_user(username)
     if not u or u["role"] != "employee":
         return JSONResponse({"ok": False, "error": "only employees have assigned trucks"}, status_code=404)
-    bad = [v for v in body.vehicle_ids if v not in world.vehicles]
+    bad = [v for v in body.vehicle_ids if v not in t.world.vehicles]
     if bad:
         return JSONResponse({"ok": False, "error": f"unknown vehicles: {', '.join(bad[:5])}"}, status_code=422)
-    store.set_trucks(u["username"], body.vehicle_ids)
-    return {"ok": True, "trucks": store.trucks_for(u["username"])}
+    t.store.set_trucks(u["username"], body.vehicle_ids)
+    return {"ok": True, "trucks": t.store.trucks_for(u["username"])}
 
 
 class OrderIn(BaseModel):
@@ -1014,64 +1033,67 @@ class MessageIn(BaseModel):
 
 @app.post("/api/orders")
 def create_order(o: OrderIn, request: Request):
+    t = request.state.tenant
     user = request.state.user
     if o.price_eur is not None:
         if user["role"] not in auth.ADMIN:
             return JSONResponse({"ok": False, "error": "only the company admin sets prices"}, status_code=403)
         if not 0 < o.price_eur <= 1_000_000:
             return JSONResponse({"ok": False, "error": "price must be above 0"}, status_code=422)
-    rates = pricing_rates()
+    rates = t.rates()
 
     def price_fn(job):     # the admin's price, or the quote for the smallest vehicle that fits
         if o.price_eur is not None:
             return o.price_eur
         return quotes.quote(rates, quotes.pick_type(job["weight"]), job["est_km"], 0.0, job["priority"] == "urgent")["price_eur"]
 
-    r = world.create_order(o.pickup, o.dropoff, o.weight, o.cargo,
+    r = t.world.create_order(o.pickup, o.dropoff, o.weight, o.cargo,
                            "urgent" if o.priority == "urgent" else "normal", by=user["name"], price_fn=price_fn,
                            deadline=o.deadline, customer=o.customer)
     if r["ok"] and user["role"] in auth.ADMIN_VIEW:
-        r["job"]["price_eur"] = world.jobs[r["job"]["id"]]["price_eur"]
+        r["job"]["price_eur"] = t.world.jobs[r["job"]["id"]]["price_eur"]
     return r if r["ok"] else JSONResponse(r, status_code=422)
 
 
 @app.post("/api/orders/parse")
-def parse_order_text(p: ParseIn):
+def parse_order_text(request: Request, p: ParseIn):
     """Read a pasted email or message into a draft order. Creates nothing: a person checks the draft and
     presses Create order (POST /api/orders)."""
+    t = request.state.tenant
     if len(p.text) > 5000:
         return JSONResponse({"ok": False, "error": "paste at most 5000 characters"}, status_code=422)
-    return {"ok": True, "draft": parse_order.parse(p.text)}
+    return {"ok": True, "draft": parse_order.parse(p.text, t.world.locations)}
 
 
 @app.get("/api/orders/board")
 def orders_board(request: Request):
     """Extra data for the orders board: the places you can pick in New order, the vehicle the
     rules engine suggests for each waiting order, and today's delivered orders."""
+    t = request.state.tenant
     user = request.state.user
-    with world.lock:
+    with t.world.lock:
         suggestions = {}
-        for j in world.jobs.values():
+        for j in t.world.jobs.values():
             if j["status"] == "pending":
-                c = world.dispatch_candidates(j, limit=1)
+                c = t.world.dispatch_candidates(j, limit=1)
                 if c:
                     suggestions[j["id"]] = {k: c[0][k] for k in ("vehicle", "type", "driver", "deadhead_km", "eta",
                                                                  "on_time", "energy_cost_eur", "plan")}
         delivered = [j | {"delivered_str": clock_str(j["delivered_at"])[-5:] if j.get("delivered_at") else None}
-                     for j in world.jobs.values() if j["status"] == "delivered"][-30:]
+                     for j in t.world.jobs.values() if j["status"] == "delivered"][-30:]
         # price vs cost per order: the company admin only (prices and the company's costs)
         economics = None
         if user["role"] in auth.ADMIN_VIEW:
-            rates = pricing_rates()
-            shown = [j for j in world.jobs.values() if j["status"] != "delivered"] + delivered   # what the board shows
-            economics = {j["id"]: quotes.economics(rates, j["price_eur"], job_cost(j, rates, suggestions.get(j["id"])))
+            rates = t.rates()
+            shown = [j for j in t.world.jobs.values() if j["status"] != "delivered"] + delivered   # what the board shows
+            economics = {j["id"]: quotes.economics(rates, j["price_eur"], job_cost(t, j, rates, suggestions.get(j["id"])))
                          for j in shown if j.get("price_eur") is not None}
     if user["role"] not in auth.ADMIN_VIEW:
         delivered = [{k: v for k, v in j.items() if k not in auth.PRICE_FIELDS} for j in delivered]
     if user["role"] == "superadmin" or user["role"] in auth.NO_MONEY:   # no trip costs in the support / guest view
         for s in suggestions.values():
             s.pop("energy_cost_eur", None)
-    places = [{"key": k, "name": v[0]} for k, v in LOCATIONS.items()]
+    places = [{"key": k, "name": v[0]} for k, v in t.world.locations.items()]
     out = {"ok": True, "places": places, "suggestions": suggestions, "delivered": list(reversed(delivered))}
     if economics is not None:
         out["economics"] = economics
@@ -1081,13 +1103,15 @@ def orders_board(request: Request):
 
 @app.post("/api/orders/{jid}/assign")
 def assign_order(jid: str, a: AssignIn, request: Request):
-    r = world.assign_order(jid, a.vehicle_id, by=request.state.user["name"])
+    t = request.state.tenant
+    r = t.world.assign_order(jid, a.vehicle_id, by=request.state.user["name"])
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
 @app.post("/api/vehicles/{vid}/message")
 def message_driver(vid: str, m: MessageIn, request: Request):
-    r = world.send_message(vid, m.text, by=request.state.user["name"])
+    t = request.state.tenant
+    r = t.world.send_message(vid, m.text, by=request.state.user["name"])
     return r if r["ok"] else JSONResponse(r, status_code=404 if r["error"] == "unknown vehicle" else 422)
 
 
@@ -1194,10 +1218,11 @@ def map_tile(request: Request, layer: str, z: int, x: int, y: int):
 @app.get("/api/history/{what}")
 def history(request: Request, what: str, limit: int = 100, status: str | None = None):
     """Saved orders, approvals or agent decisions, newest first (kept across restarts)."""
+    t = request.state.tenant
     if what not in ("orders", "approvals", "decisions"):
         return JSONResponse({"ok": False, "error": "use orders, approvals or decisions"}, status_code=404)
-    store.sync(world)
-    rows = store.history(what, limit, status)
+    t.store.sync(t.world)
+    rows = t.store.history(what, limit, status)
     if what == "orders" and request.state.user["role"] not in auth.ADMIN_VIEW:
         for r in rows:
             r["data"] = {k: v for k, v in (r.get("data") or {}).items() if k not in auth.PRICE_FIELDS}
@@ -1205,19 +1230,21 @@ def history(request: Request, what: str, limit: int = 100, status: str | None = 
 
 
 @app.post("/api/event")
-def event(e: EventIn):
-    return team.trigger(e.type, e.vehicle_id)
+def event(request: Request, e: EventIn):
+    t = request.state.tenant
+    return t.team.trigger(e.type, e.vehicle_id)
 
 
 @app.post("/api/approvals/{aid}")
 def approve(aid: str, a: ApprovalIn, request: Request):
+    t = request.state.tenant
     user = request.state.user
-    appr = world.approvals.get(aid)
+    appr = t.world.approvals.get(aid)
     if appr and appr["state"] == "pending":
-        ok, why = can_decide(user, appr, company_settings()["approval_limit_eur"])
+        ok, why = can_decide(t, user, appr, t.settings()["approval_limit_eur"])
         if not ok:        # it stays pending for the admin
-            return JSONResponse({"ok": False, "error": why, "sent_to": admin_name()}, status_code=403)
-    return team.resolve(aid, a.option_id, a.approve, by=user)
+            return JSONResponse({"ok": False, "error": why, "sent_to": t.admin_name()}, status_code=403)
+    return t.team.resolve(aid, a.option_id, a.approve, by=user)
 
 
 class EnergyStopIn(BaseModel):
@@ -1226,28 +1253,31 @@ class EnergyStopIn(BaseModel):
 
 @app.post("/api/vehicles/{vid}/energy_stop")
 def energy_stop(request: Request, vid: str, e: EnergyStopIn | None = None):
-    mine = own_trucks(request.state.user)
+    t = request.state.tenant
+    mine = own_trucks(t, request.state.user)
     if mine is not None and vid not in mine:
         return JSONResponse({"ok": False, "error": f"{vid} isn't one of your trucks"}, status_code=403)
-    r = world.add_energy_stop(vid, e.station_id if e else None, by=request.state.user["name"])
+    r = t.world.add_energy_stop(vid, e.station_id if e else None, by=request.state.user["name"])
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
 @app.post("/api/chat")
-def chat(c: ChatIn):
-    return team.chat(c.message[:500])
+def chat(request: Request, c: ChatIn):
+    t = request.state.tenant
+    return t.team.chat(c.message[:500])
 
 
 @app.post("/api/control")
-def control(c: ControlIn):
-    with world.lock:
+def control(request: Request, c: ControlIn):
+    t = request.state.tenant
+    with t.world.lock:
         if c.action == "pause":
-            world.paused = True
+            t.world.paused = True
         elif c.action == "resume":
-            world.paused = False
+            t.world.paused = False
         elif c.action == "speed" and c.value:
-            world.speed = max(0.5, min(10.0, c.value))
-    return {"ok": True, "paused": world.paused, "speed": world.speed}
+            t.world.speed = max(0.5, min(10.0, c.value))
+    return {"ok": True, "paused": t.world.paused, "speed": t.world.speed}
 
 
 # Serve the dashboard from /docs when running locally.
@@ -1257,3 +1287,6 @@ if DOCS.exists():
     def index():
         return FileResponse(DOCS / "index.html")
     app.mount("/", StaticFiles(directory=DOCS), name="static")
+
+# For the tests and scripts/ only: the demo company's parts. Endpoints use request.state.tenant.
+store, world, team = demo.store, demo.world, demo.team

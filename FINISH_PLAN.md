@@ -41,8 +41,8 @@ Current state (22 Dec 2026): `nightly` at 584577c, 341 tests pass. Nothing has b
 ## Block 1: foundation
 
 - [x] PostgreSQL support with versioned migrations. A fresh database and an upgrade from the current one both work.
-- [ ] Companies: every table, route, live feed, file, report, setting and simulation belongs to one company.
-- [ ] Separation tests: for every route, a user of company A cannot read or change anything of company B, also by guessing ids.
+- [x] Companies: every table, route, live feed, file, report, setting and simulation belongs to one company.
+- [x] Separation tests: for every route, a user of company A cannot read or change anything of company B, also by guessing ids.
 - [ ] Sessions in the database, so a restart does not log people out. Log out everywhere.
 - [ ] User management: create, disable, change role, temporary password, forced change at first login.
 - [ ] The app restarts mid-day without losing orders, trips, approvals or settings.

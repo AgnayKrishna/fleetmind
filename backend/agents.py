@@ -15,7 +15,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import llm, services
-from .data import LOCATIONS, PRICES, loc
+from .data import PRICES
 from .sim import LOAD_MIN, MOVING, clock_str
 
 AGENTS = {
@@ -49,6 +49,8 @@ class AgentTeam:
 
     # ================= public =================
     def trigger(self, kind, vehicle_id=None, source="dashboard"):
+        if source == "dashboard" and not self.w.SIMULATED:
+            return {"ok": False, "error": "test events are only for the simulation"}
         handlers = {"traffic": self._traffic, "weather": self._weather,
                     "breakdown": self._breakdown, "urgent_order": self._urgent}
         if kind not in handlers:
@@ -284,14 +286,14 @@ class AgentTeam:
                                f"{', ' + v['job_id'] if v.get('job_id') else ''}). The Maintenance Agent asks again when "
                                "it is free.")
             v["service_pending"], v["service_snooze_until"] = True, 0
-            d = loc(v["home"])
+            d = w.loc(v["home"])
             w.request_route(v, d["lat"], d["lon"], "to_depot")
             return True, f"{vid} goes to {d['name']} for service again."
         return redo
 
     # ================= events =================
     def _target_of(self, v):
-        return self.w.target_of(v) or loc(v["home"])
+        return self.w.target_of(v) or self.w.loc(v["home"])
 
     def _traffic(self, vehicle_id, source):
         w = self.w
@@ -304,7 +306,7 @@ class AgentTeam:
             ahead = min(v["pos_km"] + random.uniform(4, 9), v["route_km"] - 2)
             lat, lon = w._point_at(v, ahead)
             w.seq["zone"] += 1
-            place = min(LOCATIONS.values(), key=lambda L: services.haversine(lat, lon, L[1], L[2]))[0]
+            place = min(w.locations.values(), key=lambda L: services.haversine(lat, lon, L[1], L[2]))[0]
             zone = {"id": f"Z{w.seq['zone']}", "lat": lat, "lon": lon, "radius_km": 5, "factor": 0.3,
                     "until": w.sim + 90, "label": f"Multi-vehicle accident near {place}"}
             w.zones.append(zone)
@@ -574,7 +576,7 @@ class AgentTeam:
     def _send_for_service(self, v, due, approved=False):
         w = self.w
         v["service_pending"] = True
-        d = loc(v["home"])
+        d = w.loc(v["home"])
         w.request_route(v, d["lat"], d["lon"], "to_depot")
         if not approved:
             w.kpi["auto_decisions"] += 1
@@ -603,7 +605,7 @@ class AgentTeam:
 
         w.propose("service_trip", "Maintenance Agent", f"Send {vid} for service?",
                   f"{vid} has {max(0, round(due))} km to its service and {v['health']}% health. It is idle now; "
-                  f"sending it to {loc(v['home'])['name']} keeps it off the road for a while.",
+                  f"sending it to {w.loc(v['home'])['name']} keeps it off the road for a while.",
                   [{"id": "send", "label": f"Send {vid} now", "cost_eur": 0},
                    {"id": "later", "label": "Not now (ask again in 3 h)", "cost_eur": 0}], "send", apply, fallback="later")
 
@@ -617,7 +619,8 @@ class AgentTeam:
             if now >= self.anomaly_at:
                 self.anomaly_at = float("inf")
                 trucks = [v for v in w.vehicles.values() if v["type"] == "truck_diesel"]
-                random.choice(trucks)["use_mult"] = 1.45  # hidden fuel leak for the Fuel agent to find
+                if w.SIMULATED and trucks:
+                    random.choice(trucks)["use_mult"] = 1.45  # hidden fuel leak for the Fuel agent to find
             if now < self.next_scan:
                 return
             self.next_scan = now + 90

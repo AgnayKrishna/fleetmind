@@ -88,14 +88,18 @@ def _norm(text):
     return "".join(out)
 
 
-def _places(t):
+def _places(t, known):
     """[(start, end, key, generic)] in text order, without a generic 'Riga' inside a specific match."""
     found = []
-    for key, pat in PLACES.items():
+    patterns = {k: p for k, p in PLACES.items() if k in known}
+    for key, (name, *_) in known.items():               # the company's own depots: by their full name
+        if key not in PLACES and len(name) >= 4:
+            patterns[key] = r"(?<!\w)" + re.escape(_norm(name)) + r"(?!\w)"
+    for key, pat in patterns.items():
         found += [(m.start(), m.end(), key, False) for m in re.finditer(pat, t)]
     specific = list(found)
     for m in re.finditer(RIGA, t):
-        if not any(s <= m.start() < e for s, e, _, _ in specific):
+        if "RIGA_DEPOT" in known and not any(s <= m.start() < e for s, e, _, _ in specific):
             found.append((m.start(), m.end(), "RIGA_DEPOT", True))
     found.sort()
     seen, out = set(), []
@@ -124,7 +128,9 @@ def _number(s, unit):
     return v if unit.startswith(("kg", "kilo", "кг")) else v * 1000
 
 
-def parse(text):
+def parse(text, places=None):
+    """places: {key: (name, lat, lon)} of the company; a place it added itself is found by its name."""
+    places = LOCATIONS if places is None else places
     text = (text or "")[:5000]
     t = _norm(text)
     if len(t) != len(text):       # rare letters whose lower case is longer: quote from the normalised text
@@ -132,13 +138,13 @@ def parse(text):
     found, missing = [], []
 
     # places and their roles
-    places = _places(t)
+    found_at = _places(t, places)
     roles = {}
-    for s, e, key, generic in places:
+    for s, e, key, generic in found_at:
         r = _role(t, s)
         if r and r not in roles:
             roles[r] = (key, generic, text[s:e])
-    rest = [p for p in places if p[2] not in {v[0] for v in roles.values()}]
+    rest = [p for p in found_at if p[2] not in {v[0] for v in roles.values()}]
     for r in ("pickup", "dropoff"):           # no cue word: first place named = pickup, next = drop-off
         if r not in roles and rest:
             s, e, key, generic = rest.pop(0)
@@ -147,8 +153,8 @@ def parse(text):
     for r in ("pickup", "dropoff"):
         if r in roles:
             key, generic, said = roles[r]
-            draft[r] = {"key": key, "name": LOCATIONS[key][0], "said": said.strip(), "check": generic}
-            found.append(f"{'Pickup' if r == 'pickup' else 'Drop-off'}: {LOCATIONS[key][0]} (“{said.strip()}”)"
+            draft[r] = {"key": key, "name": places[key][0], "said": said.strip(), "check": generic}
+            found.append(f"{'Pickup' if r == 'pickup' else 'Drop-off'}: {places[key][0]} (“{said.strip()}”)"
                          + (" - only the city was given, so the Riga depot is a guess" if generic else ""))
         else:
             draft[r] = None

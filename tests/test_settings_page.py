@@ -30,12 +30,12 @@ def client_for(username):
 
 @pytest.fixture(autouse=True)
 def restore():
-    before = app_module.company_settings()
+    before = app_module.demo.settings()
     ask = set(world.ask_first_kinds)
     yield
     for k in KEYS + ("approval_limit_eur",):
         store.set_setting(k, before[k])
-    app_module.set_ask_first(ask, "test")
+    app_module.demo.set_ask_first(ask, "test")
 
 
 DETAILS = {"company_name": "Test Freight SIA", "company_address": "Brivibas iela 1, Riga, LV-1010",
@@ -117,7 +117,7 @@ def test_only_the_company_admin_changes_settings(user):
     for body in (DETAILS, {"telegram_on": False}, {"ask_first": ["reroute"]}, {"pricing_margin_pct": 30},
                  {"approval_limit_eur": 5000}):
         assert c.post("/api/settings", json=body).status_code == 403, (user, body)
-    assert app_module.company_settings()["company_name"] != "Test Freight SIA"
+    assert app_module.demo.settings()["company_name"] != "Test Freight SIA"
 
 
 @pytest.mark.parametrize("user,code", [("employee", 403), ("driver", 403), ("guest", 403), ("super", 200)])

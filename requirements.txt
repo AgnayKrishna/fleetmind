@@ -8,3 +8,4 @@ anthropic>=0.40
 fpdf2>=2.7
 pytest>=8
 pytest-xdist>=3.6
+tzdata>=2025.1

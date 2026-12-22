@@ -36,7 +36,7 @@ def client_for(username):
 
 @pytest.fixture
 def details():
-    before = app_module.company_settings()
+    before = app_module.demo.settings()
     for k, v in DETAILS.items():
         store.set_setting(k, v)
     yield

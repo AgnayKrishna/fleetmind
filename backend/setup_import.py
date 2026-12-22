@@ -257,7 +257,7 @@ def check(kind, table, known=None):
             if dup:
                 err("key", f"same depot as row {dup}")
             seen[row["key"]] = n
-            if row["key"] in known["depots"] and row["key"] not in DEPOTS:
+            if row["key"] in known["depots"] and row["key"] not in known.get("own", DEPOTS):
                 warn("key", f"{row['key']} is a known place; it becomes a depot with this name and position")
             depot_keys[row["key"]] = row["name"]
         elif kind == "vehicles":
@@ -334,10 +334,10 @@ def apply(world, kind, rows):
     with world.lock:
         if kind == "depots":
             for r in rows:
-                (updated if r["key"] in LOCATIONS else added).append(r["key"])
-                LOCATIONS[r["key"]] = (r["name"], r["lat"], r["lon"])
-                if r["key"] not in DEPOTS:
-                    DEPOTS.append(r["key"])
+                (updated if r["key"] in world.locations else added).append(r["key"])
+                world.locations[r["key"]] = (r["name"], r["lat"], r["lon"])
+                if r["key"] not in world.depots:
+                    world.depots.append(r["key"])
         elif kind == "vehicles":
             for r in rows:
                 if r["id"] in world.vehicles:
@@ -385,7 +385,8 @@ def _update_vehicle(world, v, r):
 
 def known_now(world):
     with world.lock:
-        return {"depots": {k: LOCATIONS[k][0] for k in LOCATIONS}, "vehicles": set(world.vehicles)}
+        return {"depots": {k: p[0] for k, p in world.locations.items()}, "own": list(world.depots),
+                "vehicles": set(world.vehicles)}
 
 
 def summary_of(kind, result):

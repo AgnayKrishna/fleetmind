@@ -43,7 +43,7 @@ def make_world(minutes=60):
 def fresh(monkeypatch):
     """The endpoints work on a fresh world of their own (the shared live world keeps its sample fleet)."""
     w = make_world()
-    monkeypatch.setattr(app_module, "world", w)
+    monkeypatch.setattr(app_module.demo, "world", w)
     yield w
     for key in list(app_module.SETUP_KEYS.values()):
         app_module.store.set_setting(key, [])
@@ -104,8 +104,8 @@ def test_the_replacement_comes_back_after_a_restart(fresh, monkeypatch):
     admin().post("/api/setup/import", json={"kind": "vehicles", "filename": "fleet.csv", "content_b64": b64(FLEET_CSV),
                                             "replace_sample": True})
     restarted = make_world(0)                             # a restart: the sample fleet is back in memory
-    monkeypatch.setattr(app_module, "world", restarted)
-    app_module.apply_saved_setup()
+    monkeypatch.setattr(app_module.demo, "world", restarted)
+    app_module.demo.apply_saved_setup()
     assert sorted(restarted.vehicles) == ["AB-1001", "AB-1002"]
 
 

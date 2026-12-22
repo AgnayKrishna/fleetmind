@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from backend import app as app_module, auth, data, setup_import  # noqa: E402
+from backend import app as app_module, auth, setup_import  # noqa: E402
 from backend.app import app, store, world  # noqa: E402
 
 PW = {u["username"]: u["password"] for u in auth.DEMO_USERS}
@@ -33,12 +33,10 @@ def client_for(username):
 @pytest.fixture(autouse=True)
 def clean():
     """Each test starts with the demo's places and fleet, and no saved company setup."""
-    places, depots, vehicles = dict(data.LOCATIONS), list(data.DEPOTS), set(world.vehicles)
+    places, depots, vehicles = dict(world.locations), list(world.depots), set(world.vehicles)
     drivers = {vid: v["driver"] for vid, v in world.vehicles.items()}
     yield
-    data.LOCATIONS.clear()
-    data.LOCATIONS.update(places)
-    data.DEPOTS[:] = depots
+    world.locations, world.depots = places, depots
     with world.lock:
         for vid in set(world.vehicles) - vehicles:
             for j in world.jobs.values():          # the live dispatcher may have given it an order meanwhile
@@ -97,14 +95,14 @@ def test_preview_saves_nothing():
     assert [x["key"] for x in body["rows"]] == ["REZEKNE_TEST_YARD", "SMILTENE_TEST_YARD"]
     assert body["rows"][0]["lat"] == 56.51 and body["rows"][0]["lon"] == 27.33           # decimal commas read
     assert "2 depots ready" in body["summary"]
-    assert "REZEKNE_TEST_YARD" not in data.LOCATIONS and admin.get("/api/setup").json()["kinds"]["depots"]["saved"] == 0
+    assert "REZEKNE_TEST_YARD" not in world.locations and admin.get("/api/setup").json()["kinds"]["depots"]["saved"] == 0
 
 
 def test_depots_then_vehicles_then_drivers_from_csv_and_excel():
     admin = client_for("admin")
     r = admin.post("/api/setup/import", json={"kind": "depots", "filename": "depots.csv", "content_b64": csv_file(DEPOTS_CSV)})
     assert r.status_code == 200 and r.json()["added"] == ["REZEKNE_TEST_YARD", "SMILTENE_TEST_YARD"]
-    assert "SMILTENE_TEST_YARD" in data.DEPOTS
+    assert "SMILTENE_TEST_YARD" in world.depots
     assert any(p["key"] == "SMILTENE_TEST_YARD" for p in admin.get("/api/orders/board").json()["places"])
 
     r = admin.post("/api/setup/import", json={"kind": "vehicles", "filename": "fleet.xlsx", "content_b64": xlsx_file(VEHICLES_ROWS)})
@@ -186,9 +184,9 @@ def test_saved_setup_comes_back_after_a_restart():
     admin.post("/api/setup/import", json={"kind": "vehicles", "filename": "v.xlsx", "content_b64": xlsx_file(VEHICLES_ROWS)})
     with world.lock:                      # what a restart loses: the live fleet and the places
         del world.vehicles["AB-1234"], world.vehicles["AB-5678"]
-    del data.LOCATIONS["SMILTENE_TEST_YARD"]
-    app_module.apply_saved_setup()
-    assert "SMILTENE_TEST_YARD" in data.LOCATIONS and world.vehicles["AB-1234"]["home"] == "SMILTENE_TEST_YARD"
+    del world.locations["SMILTENE_TEST_YARD"]
+    app_module.demo.apply_saved_setup()
+    assert "SMILTENE_TEST_YARD" in world.locations and world.vehicles["AB-1234"]["home"] == "SMILTENE_TEST_YARD"
 
 
 def test_imported_depots_do_not_change_the_sample_simulation():

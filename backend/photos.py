@@ -1,6 +1,6 @@
 """Delivery photos from the driver's phone, kept on the server's disk.
 
-Files go to PHOTO_DIR (default backend/photos, not in git) as <order>/<photo id>.<jpg|png|webp>. Each upload is
+Files go to PHOTO_DIR (default backend/photos, not in git) as <company>/<order>/<photo id>.<jpg|png|webp>. Each upload is
 checked: at most MAX_BYTES, and the bytes must really be a JPEG, PNG or WebP image (the file's own signature is
 read; the name or the browser's type are not trusted). At most MAX_PER_ORDER photos per order. The driver page
 shrinks photos to about 1600 px JPEG before sending, so a photo is usually 150-400 kB.
@@ -14,11 +14,14 @@ import re
 import secrets
 from pathlib import Path
 
+from .db import DEFAULT_COMPANY
+
 MAX_BYTES = 5_000_000
 MAX_PER_ORDER = 10
 TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 _ORDER = re.compile(r"[A-Za-z0-9-]{1,16}")
 _PHOTO = re.compile(r"[0-9a-f]{16}")
+_COMPANY = re.compile(r"[a-z0-9-]{1,64}")
 
 
 def photo_dir():
@@ -57,23 +60,26 @@ def decode(content_b64):
     return data, kind
 
 
-def save(order_id, data, kind):
+def save(company, order_id, data, kind):
     """Write the file; returns the photo id."""
-    if not _ORDER.fullmatch(order_id or ""):
+    if not _ORDER.fullmatch(order_id or "") or not _COMPANY.fullmatch(company or ""):
         raise ValueError("bad order id")
     pid = secrets.token_hex(8)
-    folder = photo_dir() / order_id
+    folder = photo_dir() / company / order_id
     folder.mkdir(parents=True, exist_ok=True)
     (folder / f"{pid}.{kind}").write_bytes(data)
     return pid
 
 
-def load(order_id, photo_id, kind):
+def load(company, order_id, photo_id, kind):
     """(bytes, media type) or None. Ids are checked, so a path can't leave PHOTO_DIR."""
-    if not _ORDER.fullmatch(order_id or "") or not _PHOTO.fullmatch(photo_id or "") or kind not in TYPES:
+    if not _ORDER.fullmatch(order_id or "") or not _PHOTO.fullmatch(photo_id or "") or kind not in TYPES \
+            or not _COMPANY.fullmatch(company or ""):
         return None
-    path = photo_dir() / order_id / f"{photo_id}.{kind}"
-    try:
-        return path.read_bytes(), TYPES[kind]
-    except OSError:
-        return None
+    places = [photo_dir() / company / order_id] + ([photo_dir() / order_id] if company == DEFAULT_COMPANY else [])
+    for folder in places:                      # the second one: photos from before companies existed
+        try:
+            return (folder / f"{photo_id}.{kind}").read_bytes(), TYPES[kind]
+        except OSError:
+            continue
+    return None

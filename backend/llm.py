@@ -105,6 +105,11 @@ def status():
     return out
 
 
+def public_status():
+    """For a company's own dashboard: is the AI on and working. Nothing about other companies' use, cost or errors."""
+    return {"mode": _status["mode"], "calls": 0, "errors": 0, "last_error": None}
+
+
 def enabled():
     return _status["mode"] in ("claude", "api")
 

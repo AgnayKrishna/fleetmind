@@ -50,6 +50,7 @@ def clone(world, seed=1):
     w._ctx, w.autonomy_events = threading.local(), deque(maxlen=10)    # a copy's decisions are not counted
     w.report_events = deque(maxlen=10)
     w.projection = True
+    w.SIMULATED = True                 # a copy of a live company drives by itself too, to look ahead
     w.ask_first_kinds = set()          # as if the manager approved what the AI team proposes
 
     def request_route(v, lat, lon, next_status, alternatives=False, pick=0):
@@ -183,8 +184,7 @@ def what_if(world, kind, vehicle=None, repair_min=DEFAULT_REPAIR_MIN, pickup=Non
             return {"ok": False, "error": f"{vehicle} is already off the road"}
         repair_min = max(15, min(int(repair_min), 24 * 60))
     elif kind == "order":
-        from .data import LOCATIONS
-        if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
+        if pickup not in world.locations or dropoff not in world.locations or pickup == dropoff:
             return {"ok": False, "error": "pick two different known places"}
         if not weight or not 1 <= int(weight) <= 40000:
             return {"ok": False, "error": "weight must be 1 to 40000 kg"}

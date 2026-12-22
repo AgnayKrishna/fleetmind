@@ -29,6 +29,7 @@ HELP_DRIVER = ("FleetMind driver bot\n/job: today's job\n/arrived: arrived at th
                "/delivered [name of the receiver]: delivery done\n/help: this list")
 HELP_ADMIN = "FleetMind admin bot\n/summary: today so far\nYou also get a daily summary.\n/help: this list"
 HELP_NEW = "Hello! Ask your company admin for a code, then send: /start 123456"
+BAD_CODE = "That code isn't valid (codes work once, for 15 minutes). Ask your company admin for a new one."
 OFF_TEXT = "Telegram is turned off for your company. Ask your company admin, or use the FleetMind app."
 
 
@@ -62,6 +63,23 @@ class FakeTransport:
         return True
 
 
+def route(bots, update):
+    """One Telegram bot serves every company: {company id: Bot}. A chat belongs to the company of the account it is
+    linked to, and a new chat to the company whose admin made its code. Anybody else only gets the how-to text."""
+    msg = (update or {}).get("message") or {}
+    chat = str((msg.get("chat") or {}).get("id"))
+    words = str(msg.get("text") or "").split()
+    if len(words) >= 2 and words[0].split("@")[0].lower() == "/start":
+        new = next((b for b in bots.values() if b.has_code(words[1])), None)
+        if new:
+            for b in bots.values():
+                if b is not new:
+                    b.unlink(chat)                  # one chat, one company
+            return new.handle(update)
+    mine = next((b for b in bots.values() if chat in b.links()), None)
+    return mine.handle(update) if mine else next(iter(bots.values())).stranger(update)
+
+
 class Bot:
     def __init__(self, world, store, transport, users=None):
         """users: function(username) -> {"username", "name", "role", "vehicle_id"} or None (store.get_user)."""
@@ -81,6 +99,26 @@ class Bot:
             self._codes = {c: v for c, v in self._codes.items() if v[1] > now}
             self._codes[code] = (username, now + LINK_TTL_S)
         return code
+
+    def has_code(self, code):
+        with self._lock:
+            hit = self._codes.get(code)
+        return bool(hit and hit[1] > time.time())
+
+    def unlink(self, chat_id):
+        links = self.links()
+        if links.pop(str(chat_id), None):
+            self.store.set_setting("telegram_links", links, by="Telegram bot")
+
+    def stranger(self, update):
+        """A chat that is linked to no company: say how to connect, nothing else."""
+        msg = (update or {}).get("message") or {}
+        chat, text = (msg.get("chat") or {}).get("id"), str(msg.get("text") or "").split()
+        if chat is None or not text:
+            return None
+        reply = BAD_CODE if len(text) > 1 and text[0].split("@")[0].lower() == "/start" else HELP_NEW
+        self.transport.send(chat, reply)
+        return reply
 
     def _use_code(self, code):
         with self._lock:
@@ -120,7 +158,7 @@ class Bot:
             username = self._use_code(arg.strip())
             user = self.get_user(username) if username else None
             if not user:
-                return "That code isn't valid (codes work once, for 15 minutes). Ask your company admin for a new one."
+                return BAD_CODE
             self._link(chat, user["username"])
             self.w.add_log("Fleet manager", f"{user['name']} connected Telegram.", "info")
             return f"Connected as {user['name']}.\n" + (HELP_ADMIN if user["role"] == "logistics_admin" else HELP_DRIVER)

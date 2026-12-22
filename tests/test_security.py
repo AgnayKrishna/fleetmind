@@ -165,6 +165,20 @@ def test_scanner_finds_a_key_deleted_from_history_without_printing_it():
     assert scan_secrets.fingerprint(FAKE_KEY) in text
 
 
+def test_every_kind_of_secret_is_found():
+    """One made-up value per kind, built here so this file holds nothing that looks real."""
+    a = "aB3dE5gH7" * 5
+    values = {"Anthropic API key": FAKE_KEY, "OpenAI-style API key": "sk-" + a[:36], "AWS access key id": "AKIA" + "Q7X9" * 4,
+              "GitHub token": "gh" + "p_" + a[:36], "Slack token": "xox" + "b-" + a[:20], "Google API key": "AI" + "za" + a[:35],
+              "Telegram bot token": FAKE_TELEGRAM, "Private key": "-----BEGIN RSA " + "PRIVATE KEY-----",
+              "Database URL with a password": "postgres" + "ql://user:" + "s3cr3tpw" + "@host/db",
+              "Map / routing API key": "TOMTOM_" + "API_KEY=" + a[:32],
+              "Secret in an assignment": "my_pass" + "word = '" + "hunter2!x9" + "'"}
+    assert set(values) == {kind for kind, _ in scan_secrets.PATTERNS}
+    for kind, value in values.items():
+        assert kind in {k for _, k, _ in scan_secrets.scan_text(f"first line\nx {value} y\n")}, kind
+
+
 def test_scanner_reports_a_committed_env_file_without_opening_it():
     repo = make_repo([{".env": f"ANTHROPIC_API_KEY={FAKE_KEY}\n", ".env.example": "ANTHROPIC_API_KEY=\n"}])
     result = scan_secrets.scan_repo(str(repo))

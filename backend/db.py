@@ -25,6 +25,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from . import migrate
 
 DEFAULT_URL = f"sqlite:///{Path(__file__).resolve().parent / 'fleetmind.db'}"
+DEFAULT_COMPANY = "default"        # the first company (the demo): everything from before companies existed
 DECISION_KINDS = ("decision", "llm", "approval", "alert", "gtm")   # log lines worth keeping
 
 
@@ -65,17 +66,28 @@ def make_engine(url=None):
                          max_overflow=10, connect_args={"connect_timeout": 10})
 
 
+class Company(Base):
+    """One carrier. Every other table has a company column, except gtm_leads (FleetMind's own sales list)."""
+    __tablename__ = "companies"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    mode: Mapped[str] = mapped_column(String(16))         # simulation (sample fleet) | live (its own fleet)
+    status: Mapped[str] = mapped_column(String(16))       # active | disabled
+    created_at: Mapped[str] = mapped_column(String(32))
+
+
 class Order(Base):
     __tablename__ = "orders"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
     id: Mapped[str] = mapped_column(String(16), primary_key=True)
-    seq: Mapped[int] = mapped_column(Integer, index=True)
+    seq: Mapped[int] = mapped_column(Integer)
     run: Mapped[str] = mapped_column(String(32))
     pickup: Mapped[str] = mapped_column(String(80))
     dropoff: Mapped[str] = mapped_column(String(80))
     weight: Mapped[int] = mapped_column(Integer)
     cargo: Mapped[str] = mapped_column(String(80))
     priority: Mapped[str] = mapped_column(String(16))
-    status: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[str] = mapped_column(String(16))
     vehicle: Mapped[str | None] = mapped_column(String(16), nullable=True)
     late: Mapped[bool] = mapped_column(Boolean, default=False)
     created_sim: Mapped[float] = mapped_column(Float)
@@ -86,24 +98,26 @@ class Order(Base):
 
 class Approval(Base):
     __tablename__ = "approvals"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
     id: Mapped[str] = mapped_column(String(16), primary_key=True)
-    seq: Mapped[int] = mapped_column(Integer, index=True)
+    seq: Mapped[int] = mapped_column(Integer)
     run: Mapped[str] = mapped_column(String(32))
     event: Mapped[str] = mapped_column(String(32))
     title: Mapped[str] = mapped_column(Text)
     summary: Mapped[str] = mapped_column(Text)
-    state: Mapped[str] = mapped_column(String(16), index=True)   # pending | approved | rejected | expired
+    state: Mapped[str] = mapped_column(String(16))   # pending | approved | rejected | expired
     recommended: Mapped[str | None] = mapped_column(String(64), nullable=True)
     decision: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_sim: Mapped[str] = mapped_column(String(16))
     decided_sim: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    decided_by: Mapped[str | None] = mapped_column(String(120), nullable=True)   # "name (username, role)"
+    decided_by: Mapped[str | None] = mapped_column(String(200), nullable=True)   # "name (username, role)"
     data: Mapped[dict] = mapped_column(JSON)          # options, notes, fallback
     updated_at: Mapped[str] = mapped_column(String(32))
 
 
 class Decision(Base):
     __tablename__ = "decisions"
+    company: Mapped[str] = mapped_column(String(64), index=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run: Mapped[str] = mapped_column(String(32), index=True)
     log_id: Mapped[int] = mapped_column(Integer)
@@ -128,6 +142,7 @@ class Lead(Base):
 
 class User(Base):
     __tablename__ = "users"
+    company: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)   # None: FleetMind staff
     username: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     role: Mapped[str] = mapped_column(String(32))
@@ -139,6 +154,7 @@ class User(Base):
 class Setting(Base):
     """Company settings the logistics_admin can change (e.g. the dispatcher approval limit)."""
     __tablename__ = "settings"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON)          # {"v": <value>}
     updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -149,6 +165,7 @@ class Memory(Base):
     """Company memory: what people said when they undid an AI action. Kept across restarts; the agents
     get the latest reasons for the same kind of action, and the AI activity screen lists them."""
     __tablename__ = "company_memory"
+    company: Mapped[str] = mapped_column(String(64), index=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     kind: Mapped[str | None] = mapped_column(String(32), nullable=True)      # World.ACTION_KINDS key
     agent: Mapped[str] = mapped_column(String(64))
@@ -163,6 +180,7 @@ class AutonomyEvent(Base):
     """One AI decision for the autonomy metrics: kind (World.ACTION_KINDS) and outcome auto | approval | undone.
     week is the ISO week (real calendar, UTC) it happened in, e.g. 2026-W49."""
     __tablename__ = "autonomy_events"
+    company: Mapped[str] = mapped_column(String(64), index=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run: Mapped[str] = mapped_column(String(32))
     week: Mapped[str] = mapped_column(String(10), index=True)
@@ -177,6 +195,7 @@ class ReportEvent(Base):
     """A figure for the weekly savings report (backend/report.py): metric fuel_saved_eur | late_avoided,
     its value and how it was worked out (detail). sample = it comes from the simulation."""
     __tablename__ = "report_events"
+    company: Mapped[str] = mapped_column(String(64), index=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     run: Mapped[str] = mapped_column(String(32))
     week: Mapped[str] = mapped_column(String(10), index=True)
@@ -192,10 +211,10 @@ class Invoice(Base):
     """An invoice for one delivered order (backend/invoices.py). Numbers run on per company with no gaps: the next
     one is the company's highest seq + 1, taken under the write lock. Never sent anywhere automatically."""
     __tablename__ = "invoices"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
     number: Mapped[str] = mapped_column(String(32), primary_key=True)
-    company: Mapped[str] = mapped_column(String(64), index=True)
     seq: Mapped[int] = mapped_column(Integer)
-    order_id: Mapped[str] = mapped_column(String(16), unique=True)
+    order_id: Mapped[str] = mapped_column(String(16))
     data: Mapped[dict] = mapped_column(JSON)          # the invoice as issued (seller, buyer, lines, VAT, totals)
     created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[str] = mapped_column(String(32))
@@ -209,6 +228,7 @@ def iso_week(dt):
 class TruckAssignment(Base):
     """Which vehicles a dispatcher (employee) looks after."""
     __tablename__ = "truck_assignments"
+    company: Mapped[str] = mapped_column(String(64), index=True)
     username: Mapped[str] = mapped_column(String(64), primary_key=True)
     vehicle_id: Mapped[str] = mapped_column(String(16), primary_key=True)
 
@@ -223,11 +243,18 @@ def _fingerprint(d):
 
 
 class Store:
-    def __init__(self, url=None):
-        self.engine = make_engine(url)
-        migrate.upgrade(self.engine)
+    """One company's data. Everything here reads and writes only rows of self.company, except the methods under
+    "platform" (companies, logins by username, FleetMind's sales list), which app.py uses with care."""
+
+    def __init__(self, url=None, company=DEFAULT_COMPANY, shared=None):
+        self.company = company
+        if shared is None:
+            self.engine = make_engine(url)
+            migrate.upgrade(self.engine)
+            self.wlock = threading.Lock()    # one writer at a time
+        else:
+            self.engine, self.wlock = shared.engine, shared.wlock
         self.run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        self.wlock = threading.Lock()    # one writer at a time
         self.slock = threading.Lock()    # one sync at a time (background thread + API)
         self._seen_orders, self._seen_appr, self._final = {}, {}, set()
         self._last_log = 0
@@ -236,8 +263,39 @@ class Store:
         self._thread = None
         with Session(self.engine) as s, s.begin():
             # approvals left pending by the previous run can't be applied any more
-            for a in s.scalars(select(Approval).where(Approval.state == "pending")):
+            for a in s.scalars(select(Approval).where(Approval.company == company, Approval.state == "pending")):
                 a.state, a.updated_at = "expired", _now()
+
+    def for_company(self, company):
+        """The same database, another company's data."""
+        return Store(company=company, shared=self)
+
+    # ---------- platform: companies ----------
+    @staticmethod
+    def _company_dict(c):
+        return {"id": c.id, "name": c.name, "mode": c.mode, "status": c.status, "created_at": c.created_at}
+
+    def companies(self):
+        with Session(self.engine) as s:
+            return [self._company_dict(c) for c in s.scalars(select(Company).order_by(Company.created_at, Company.id))]
+
+    def add_company(self, cid, name, mode):
+        """The new company, or None if the id is taken."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            if s.get(Company, cid) is not None:
+                return None
+            c = Company(id=cid, name=name, mode=mode, status="active", created_at=_now())
+            s.add(c)
+            return self._company_dict(c)
+
+    def update_company(self, cid, **fields):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            c = s.get(Company, cid)
+            if c is None:
+                return None
+            for k, v in fields.items():
+                setattr(c, k, v)
+            return self._company_dict(c)
 
     # ---------- users ----------
     def seed_users(self, users, hasher):
@@ -245,15 +303,25 @@ class Store:
         with self.wlock, Session(self.engine) as s, s.begin():
             for u in users:
                 if s.get(User, u["username"]) is None:
-                    s.add(User(username=u["username"], name=u["name"], role=u["role"],
+                    s.add(User(company=None if u["role"] == "superadmin" else self.company,
+                               username=u["username"], name=u["name"], role=u["role"],
                                password_hash=hasher(u["password"]), vehicle_id=u.get("vehicle_id"),
                                created_at=_now()))
 
+    @staticmethod
+    def _user_dict(u):
+        return {"username": u.username, "name": u.name, "role": u.role, "vehicle_id": u.vehicle_id, "company": u.company}
+
     def get_user(self, username):
+        """Platform: any account by its username, with the password hash. Only for signing in."""
         with Session(self.engine) as s:
             u = s.get(User, (username or "").strip().lower())
-            return None if u is None else {"username": u.username, "name": u.name, "role": u.role,
-                                           "password_hash": u.password_hash, "vehicle_id": u.vehicle_id}
+            return None if u is None else self._user_dict(u) | {"password_hash": u.password_hash}
+
+    def company_user(self, username):
+        """An account of this company, or None (also when it exists in another company)."""
+        u = self.get_user(username)
+        return u if u and u["company"] == self.company else None
 
     def set_password(self, username, password_hash):
         with self.wlock, Session(self.engine) as s, s.begin():
@@ -263,26 +331,26 @@ class Store:
 
     def list_users(self):
         with Session(self.engine) as s:
-            return [{"username": u.username, "name": u.name, "role": u.role, "vehicle_id": u.vehicle_id}
-                    for u in s.scalars(select(User).order_by(User.username))]
+            return [self._user_dict(u) for u in
+                    s.scalars(select(User).where(User.company == self.company).order_by(User.username))]
 
     # ---------- company settings ----------
     def get_settings(self, defaults):
         """defaults with any saved values on top."""
         with Session(self.engine) as s:
-            saved = {r.key: r.value.get("v") for r in s.scalars(select(Setting))}
+            saved = {r.key: r.value.get("v") for r in s.scalars(select(Setting).where(Setting.company == self.company))}
         return {k: saved.get(k, v) for k, v in defaults.items()}
 
     def set_setting(self, key, value, by=None):
         with self.wlock, Session(self.engine) as s, s.begin():
-            row = s.get(Setting, key) or Setting(key=key)
+            row = s.get(Setting, (self.company, key)) or Setting(company=self.company, key=key)
             row.value, row.updated_by, row.updated_at = {"v": value}, by, _now()
             s.merge(row)
 
     # ---------- company memory ----------
     def add_memory(self, kind, agent, action, reason, ask_first=False, by=None):
         with self.wlock, Session(self.engine) as s, s.begin():
-            m = Memory(kind=kind, agent=agent, action=action, reason=reason, ask_first=ask_first, by=by,
+            m = Memory(company=self.company, kind=kind, agent=agent, action=action, reason=reason, ask_first=ask_first, by=by,
                        created_at=_now())
             s.add(m)
             s.flush()
@@ -290,7 +358,7 @@ class Store:
 
     def list_memory(self, limit=200):
         with Session(self.engine) as s:
-            rows = s.scalars(select(Memory).order_by(Memory.id.desc()).limit(limit))
+            rows = s.scalars(select(Memory).where(Memory.company == self.company).order_by(Memory.id.desc()).limit(limit))
             return [self._memory_dict(m) for m in rows]
 
     @staticmethod
@@ -302,14 +370,16 @@ class Store:
     def trucks_for(self, username):
         with Session(self.engine) as s:
             return sorted(r.vehicle_id for r in s.scalars(
-                select(TruckAssignment).where(TruckAssignment.username == username)))
+                select(TruckAssignment).where(TruckAssignment.company == self.company,
+                                              TruckAssignment.username == username)))
 
     def set_trucks(self, username, vehicle_ids):
         with self.wlock, Session(self.engine) as s, s.begin():
-            for r in s.scalars(select(TruckAssignment).where(TruckAssignment.username == username)):
+            for r in s.scalars(select(TruckAssignment).where(TruckAssignment.company == self.company,
+                                              TruckAssignment.username == username)):
                 s.delete(r)
             for vid in sorted(set(vehicle_ids)):
-                s.add(TruckAssignment(username=username, vehicle_id=vid))
+                s.add(TruckAssignment(company=self.company, username=username, vehicle_id=vid))
 
     def seed_trucks(self, username, vehicle_ids):
         """First start only: an employee with no assignments yet gets these."""
@@ -320,7 +390,8 @@ class Store:
     def next_seq(self):
         """Last order and approval numbers used, so a restarted sim continues the numbering."""
         with Session(self.engine) as s:
-            return (s.scalar(select(func.max(Order.seq))) or 0, s.scalar(select(func.max(Approval.seq))) or 0)
+            return (s.scalar(select(func.max(Order.seq)).where(Order.company == self.company)) or 0,
+                    s.scalar(select(func.max(Approval.seq)).where(Approval.company == self.company)) or 0)
 
     def seed_leads(self, leads, drafts=None, state=None):
         """First start: put the GTM leads (and any existing drafts / statuses) in the database.
@@ -385,7 +456,7 @@ class Store:
         now = _now()
         with self.wlock, Session(self.engine) as s, s.begin():
             for jid, j, _ in orders:
-                row = s.get(Order, jid) or Order(id=jid, seq=_seq(jid), run=self.run)
+                row = s.get(Order, (self.company, jid)) or Order(company=self.company, id=jid, seq=_seq(jid), run=self.run)
                 row.pickup, row.dropoff = j["pickup"]["name"], j["dropoff"]["name"]
                 row.weight, row.cargo, row.priority = int(j["weight"]), j["cargo"], j["priority"]
                 row.status, row.vehicle, row.late = j["status"], j["vehicle"], bool(j["late"])
@@ -394,7 +465,7 @@ class Store:
                 row.updated_at = now
                 s.merge(row)
             for aid, a, _ in apprs:
-                row = s.get(Approval, aid) or Approval(id=aid, seq=_seq(aid), run=self.run)
+                row = s.get(Approval, (self.company, aid)) or Approval(company=self.company, id=aid, seq=_seq(aid), run=self.run)
                 row.event, row.title, row.summary = a.get("event", ""), a.get("title", ""), a.get("summary", "")
                 row.state, row.recommended = a.get("state", "pending"), a.get("recommended")
                 row.decision, row.decided_sim = a.get("decision"), a.get("decided_at")
@@ -405,14 +476,14 @@ class Store:
                 s.merge(row)
             for e in logs:
                 if e["kind"] in DECISION_KINDS:
-                    s.add(Decision(run=self.run, log_id=e["id"], sim_time=e["t"], agent=e["agent"], kind=e["kind"],
+                    s.add(Decision(company=self.company, run=self.run, log_id=e["id"], sim_time=e["t"], agent=e["agent"], kind=e["kind"],
                                    text=e["text"], model=e.get("model"), created_at=now))
             week = iso_week(datetime.now(timezone.utc))
             for e in auton:
-                s.add(AutonomyEvent(run=self.run, week=week, kind=e["kind"], outcome=e["outcome"], ref=e.get("ref"),
+                s.add(AutonomyEvent(company=self.company, run=self.run, week=week, kind=e["kind"], outcome=e["outcome"], ref=e.get("ref"),
                                     sim_time=e.get("sim", ""), created_at=now))
             for e in reps:
-                s.add(ReportEvent(run=self.run, week=week, metric=e["metric"], value=float(e["value"]),
+                s.add(ReportEvent(company=self.company, run=self.run, week=week, metric=e["metric"], value=float(e["value"]),
                                   detail=json.loads(_fingerprint(e.get("detail") or {})), sample=bool(e.get("sample", True)),
                                   sim_time=e.get("sim", ""), created_at=now))
         if auton:
@@ -437,7 +508,7 @@ class Store:
         if not ids:
             return
         with self.slock, self.wlock, Session(self.engine) as s, s.begin():
-            for row in s.scalars(select(Order).where(Order.id.in_(ids))):
+            for row in s.scalars(select(Order).where(Order.company == self.company, Order.id.in_(ids))):
                 s.delete(row)
             for jid in ids:
                 self._seen_orders.pop(jid, None)
@@ -461,7 +532,7 @@ class Store:
         out = {w: {} for w in weeks}
         with Session(self.engine) as s:
             q = (select(AutonomyEvent.week, AutonomyEvent.kind, AutonomyEvent.outcome, func.count())
-                 .where(AutonomyEvent.week.in_(list(weeks)))
+                 .where(AutonomyEvent.company == self.company, AutonomyEvent.week.in_(list(weeks)))
                  .group_by(AutonomyEvent.week, AutonomyEvent.kind, AutonomyEvent.outcome))
             for week, kind, outcome, n in s.execute(q):
                 out[week].setdefault(kind, {"auto": 0, "approval": 0, "undone": 0})[outcome] = n
@@ -470,7 +541,7 @@ class Store:
     def report_events(self, week):
         """[{metric, value, detail, sample, sim_time}] saved for one ISO week, oldest first."""
         with Session(self.engine) as s:
-            rows = s.scalars(select(ReportEvent).where(ReportEvent.week == week).order_by(ReportEvent.id))
+            rows = s.scalars(select(ReportEvent).where(ReportEvent.company == self.company, ReportEvent.week == week).order_by(ReportEvent.id))
             return [{"metric": r.metric, "value": r.value, "detail": r.detail, "sample": r.sample,
                      "sim_time": r.sim_time} for r in rows]
 
@@ -478,14 +549,14 @@ class Store:
     def get_order(self, order_id):
         """A saved order with the full job (data), or None."""
         with Session(self.engine) as s:
-            r = s.get(Order, order_id)
+            r = s.get(Order, (self.company, order_id))
             return None if r is None else {c.name: getattr(r, c.name) for c in Order.__table__.columns}
 
     def create_invoice(self, order_id, company, build, by=None):
         """(invoice, created). The order's invoice if it already has one (same number every time); otherwise the
         company's next number: build(seq) -> invoice dict with "number"."""
         with self.wlock, Session(self.engine) as s, s.begin():
-            old = s.scalars(select(Invoice).where(Invoice.order_id == order_id)).first()
+            old = s.scalars(select(Invoice).where(Invoice.company == company, Invoice.order_id == order_id)).first()
             if old is not None:
                 return old.data, False
             seq = (s.scalar(select(func.max(Invoice.seq)).where(Invoice.company == company)) or 0) + 1
@@ -501,7 +572,7 @@ class Store:
 
     def invoice(self, number):
         with Session(self.engine) as s:
-            r = s.get(Invoice, number)
+            r = s.get(Invoice, (self.company, number))
             return None if r is None else r.data
 
     def invoiced_orders(self, company):
@@ -512,7 +583,7 @@ class Store:
     def history(self, what, limit=100, status=None):
         limit = max(1, min(int(limit), 1000))
         model = {"orders": Order, "approvals": Approval, "decisions": Decision}[what]
-        q = select(model)
+        q = select(model).where(model.company == self.company)
         if status and what != "decisions":
             q = q.where(model.status == status if what == "orders" else model.state == status)
         q = q.order_by((model.id if what == "decisions" else model.seq).desc()).limit(limit)

@@ -1,14 +1,21 @@
-"""Live fleet simulation of a mixed freight fleet in Latvia."""
+"""One company's fleet: orders, vehicles, drivers and approvals, in memory.
+
+mode "simulation": the made-up demo fleet. Trucks drive by themselves, orders appear, time runs faster than real.
+mode "live": the company's own fleet. It starts empty, runs on the real clock, and nothing is made up: vehicles only
+move and orders only appear because a person, a driver or a tracker says so.
+"""
 import random
 import re
 import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import hours, services
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
-                   PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, loc, random_pickup)
+                   PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
 
 MOVING = ("to_pickup", "to_dropoff", "to_depot", "to_fuel")
 TIMED = ("loading", "unloading", "break", "refuel", "service", "broken")
@@ -29,17 +36,36 @@ MULTI_DAY_EMPTY_KM = 60    # a two-day order's deadline allows for a typical emp
 LOAD_MIN = 20              # loading or unloading
 
 
+LOCAL_TZ = ZoneInfo("Europe/Riga")
+# World.sim counts minutes. A simulation starts at 0; a live company counts real UTC minutes from this offset (a whole
+# number of days), so the two can never be mixed up.
+LIVE_BASE = 1440 * 1_000_000
+
+
+def live_now(now=None):
+    return LIVE_BASE + (time.time() if now is None else now) / 60
+
+
+def local_time(sim_min):
+    """A live company's minute as a real date and time in Latvia."""
+    return datetime.fromtimestamp((sim_min - LIVE_BASE) * 60, timezone.utc).astimezone(LOCAL_TZ)
+
+
 def clock_str(sim_min):
+    if sim_min >= LIVE_BASE:
+        return f"{local_time(sim_min):%d %b %H:%M}"
     day = int(sim_min // 1440) + 1
     m = int(sim_min % 1440)
     return f"Day {day} {m // 60:02d}:{m % 60:02d}"
 
 
 class World:
-    def __init__(self, seed=7, job_seq=100, appr_seq=0):
+    def __init__(self, seed=7, job_seq=100, appr_seq=0, mode="simulation"):
+        self.mode, self.SIMULATED = mode, mode == "simulation"
         self.rng = random.Random(seed)
+        self.locations, self.depots = dict(LOCATIONS), list(DEPOTS)    # this company's places; imports add to them
         self.lock = threading.RLock()
-        self.sim = 6 * 60.0          # starts 06:00
+        self.sim = 6 * 60.0 if self.SIMULATED else live_now()          # a simulation starts 06:00
         self._last_day = int(self.sim // 1440)
         self.speed = 2.0             # sim minutes per real second
         self.paused = False
@@ -70,18 +96,23 @@ class World:
         self.periodic_hook = None    # set by agents: called with (world, sim) every tick
         self.event_hook = None       # set by agents: random breakdowns go through it
         self.router = ThreadPoolExecutor(max_workers=2)
-        self._build_fleet()
-        self._seed_week_hours(seed)
-        for _ in range(22):
-            self.new_job()
+        if self.SIMULATED:
+            self._build_fleet()
+            self._seed_week_hours(seed)
+            for _ in range(22):
+                self.new_job()
 
     # ---------------- setup ----------------
+    def loc(self, key):
+        name, lat, lon = self.locations[key]
+        return {"key": key, "name": name, "lat": lat, "lon": lon}
+
     def _build_fleet(self):
         names = list(DRIVER_NAMES)
         self.rng.shuffle(names)
         n = 0
         prefix = {"truck_diesel": "T", "van_diesel": "V", "truck_ev": "ET", "van_ev": "EV"}
-        depots = DEPOTS[:3]          # the sample fleet's depots (imported depots don't move the sample fleet)
+        depots = self.depots[:3]          # the sample fleet's depots (imported depots don't move the sample fleet)
         for vtype, count in FLEET_MIX:
             for i in range(count):
                 n += 1
@@ -92,7 +123,7 @@ class World:
 
     def _vehicle(self, vid, vtype, depot, driver, rng):
         spec = VEHICLE_TYPES[vtype]
-        d = loc(depot)
+        d = self.loc(depot)
         return {
             "id": vid, "type": vtype, "label": spec["label"], "energy_type": spec["energy"],
             "driver": driver, "home": depot,
@@ -181,7 +212,7 @@ class World:
             if weight is None:
                 weight = (self.rng.randint(300, 1400) if self.rng.random() < 0.35
                           else self.rng.randint(4000, 15500))
-            P, D = loc(p), loc(d)
+            P, D = self.loc(p), self.loc(d)
             km = services.haversine(P["lat"], P["lon"], D["lat"], D["lon"]) * 1.25
             est = km / 65 * 60 + 40
             slack = self.rng.randint(60, 120) if urgent else self.rng.randint(120, 300)
@@ -333,6 +364,17 @@ class World:
                      f"vehicle{'s' if len(ids) != 1 else ''} removed.", "approval")
         return ids
 
+    def next_time(self, hour, minute):
+        """The next HH:MM on the company's clock (today, or tomorrow if it has passed)."""
+        if self.SIMULATED:
+            end = int(self.sim // 1440) * 1440 + hour * 60 + minute
+            return end if end > self.sim else end + 1440
+        now = local_time(self.sim)
+        end = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if end <= now:
+            end = (end.replace(tzinfo=None) + timedelta(days=1)).replace(tzinfo=LOCAL_TZ)     # right over a clock change
+        return live_now(end.timestamp())
+
     def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None,
                      deadline=None, customer=None):
         """A dispatcher or admin types in a new order. It goes into the queue like any other.
@@ -342,7 +384,7 @@ class World:
             m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(deadline).strip())
             if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
                 return {"ok": False, "error": "deadline must be HH:MM"}
-        if pickup not in LOCATIONS or dropoff not in LOCATIONS or pickup == dropoff:
+        if pickup not in self.locations or dropoff not in self.locations or pickup == dropoff:
             return {"ok": False, "error": "pick two different known places"}
         if not 1 <= int(weight) <= 40000:
             return {"ok": False, "error": "weight must be 1 to 40000 kg"}
@@ -353,9 +395,7 @@ class World:
                 job["hazmat"] = job["cargo"] in HAZMAT_CARGO
             job["created_by"] = by
             if deadline is not None:
-                day = int(self.sim // 1440) * 1440
-                end = day + int(m.group(1)) * 60 + int(m.group(2))
-                job["window_end"] = end if end > self.sim else end + 1440
+                job["window_end"] = self.next_time(int(m.group(1)), int(m.group(2)))
             if customer and str(customer).strip():
                 job["customer"] = str(customer).strip()[:80]
             if price_fn:
@@ -421,7 +461,6 @@ class World:
     # Savings report (backend/report.py): figures the week's report adds up, saved by the database per week.
     # sample=True: it comes from the simulation (made-up fleet, prices or stations), shown as "Sample data".
     REPORT_METRICS = ("fuel_saved_eur", "late_avoided")
-    SIMULATED = True             # this World is a simulation, not a connected fleet
 
     def count_report(self, metric, value, detail=None, sample=None):
         if metric not in self.REPORT_METRICS:
@@ -734,7 +773,7 @@ class World:
         if st == "to_dropoff" and job:
             return job["dropoff"]
         if st == "to_depot":
-            return loc(v["home"])
+            return self.loc(v["home"])
         return None
 
     # ---------------- fuel and charging stops (Fuel & Cost Agent) ----------------
@@ -752,6 +791,8 @@ class World:
     def energy_stop_options(self, v, limit=3):
         """Best stations for a refuel (diesel: cheapest total incl. detour) or charge (EV: nearest by
         detour plus charge time). Only stations the vehicle can still reach are offered."""
+        if SAMPLE_ENERGY_DATA and not self.SIMULATED:
+            return []                          # the stations and prices are made up: never send a real truck there
         diesel = v["energy_type"] == "diesel"
         use = VEHICLE_TYPES[v["type"]]["use_per_km"] * v["use_mult"]
         rng_km = self.range_km(v)
@@ -979,7 +1020,7 @@ class World:
         f = services.weather_speed_factor(self.weather)
         if self.storm and self.sim < self.storm["until"]:
             f = min(f, self.storm["factor"])
-        hour = (self.sim % 1440) / 60
+        hour = (self.sim % 1440) / 60 if self.SIMULATED else local_time(self.sim).hour
         near_riga = services.haversine(v["lat"], v["lon"], *RIGA) < 22
         if near_riga and (7.5 <= hour <= 9.5 or 16.5 <= hour <= 18.5):
             f *= 0.8  # rush hour in Riga
@@ -995,9 +1036,12 @@ class World:
             now = self.sim
             self._reset_driver_hours(now)
             self._check_hours()
-            for v in self.vehicles.values():
+            for v in list(self.vehicles.values()):
                 st = v["status"]
-                if st in TIMED and now >= v["phase_until"]:
+                if not self.SIMULATED:         # live: only a break ends by the clock; the rest is reported by people
+                    if st == "break" and now >= v["phase_until"]:
+                        self._finish_phase(v)
+                elif st in TIMED and now >= v["phase_until"]:
                     self._finish_phase(v)
                 elif st in MOVING:
                     self._move(v, dt)
@@ -1005,7 +1049,7 @@ class World:
             if self.storm and now > self.storm["until"]:
                 self.add_log("Route Agent", "Storm conditions cleared, normal speeds resumed.")
                 self.storm = None
-            if not self.projection and (now >= self.next_job_at
+            if self.SIMULATED and not self.projection and (now >= self.next_job_at
                                         or sum(j["status"] == "pending" for j in self.jobs.values()) < 3):
                 j = self.new_job()
                 self.next_job_at = now + self.rng.randint(25, 50)
@@ -1280,7 +1324,7 @@ class World:
 
         if not job:
             if st == "to_depot" or v.get("after_route") == "to_depot":
-                home = loc(v["home"])
+                home = self.loc(v["home"])
                 km = km_to(home)
                 return {"destination": home["name"], "remaining_km": round(km), "eta": clock_str(t + km / spd * 60)[-5:]}
             return None
@@ -1405,7 +1449,7 @@ class World:
             for v in self.vehicles.values():
                 status_counts[v["status"]] = status_counts.get(v["status"], 0) + 1
             return {
-                "clock": clock_str(self.sim), "sim": self.sim, "speed": self.speed, "paused": self.paused,
+                "clock": clock_str(self.sim), "sim": self.sim, "mode": self.mode, "speed": self.speed, "paused": self.paused,
                 "vehicles": vs,
                 "jobs": [j | {"window_end_str": clock_str(j["window_end"]) if j.get("multi_day")
                               else clock_str(j["window_end"])[-5:]}
@@ -1431,7 +1475,10 @@ class World:
                 self.weather_real_at = now
                 threading.Thread(target=self._refresh_weather, daemon=True).start()
             with self.lock:              # checked under the lock: once someone has paused, no tick is still on its way
-                if not self.paused:
+                if not self.SIMULATED:
+                    if (dt := live_now() - self.sim) > 0:
+                        self.tick(dt)
+                elif not self.paused:
                     self.tick(min(real_dt, 2.0) * self.speed)
 
     def _refresh_weather(self):
