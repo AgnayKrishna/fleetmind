@@ -107,10 +107,9 @@ MSG = "Urgent: 4 t of frozen food from Marupe to Sigulda by 16:00. SIA Ledus"
 def test_reading_never_creates_an_order():
     from backend.app import world
     c = client_for("employee")
-    with world.lock:              # the background sim can't add its own orders meanwhile
-        before = (len(world.jobs), world.seq["job"])
-        r = c.post("/api/orders/parse", json={"text": MSG})
-        after = (len(world.jobs), world.seq["job"])
+    before = (len(world.jobs), world.seq["job"])      # the sim is paused; never hold world.lock around a POST: it saves
+    r = c.post("/api/orders/parse", json={"text": MSG})
+    after = (len(world.jobs), world.seq["job"])
     assert r.status_code == 200 and r.json()["draft"]["ready"]
     assert after == before
 
