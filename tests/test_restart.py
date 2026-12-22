@@ -514,10 +514,10 @@ def test_an_older_process_can_not_overwrite_the_new_one(url, request):
 def test_a_replaced_process_refuses_changes_and_stops_if_the_new_one_dies(monkeypatch):
     t = app_module.tenants.create("Deploy carrier", "simulation")
     try:
-        t.store.seed_users([{"username": "deploy-admin", "name": "D", "role": "logistics_admin", "password": "deploy-pass-1"}],
+        t.store.seed_users([{"username": "deploy-admin", "name": "D", "role": "logistics_admin", "password": "test-deploy-1"}],
                            auth.hash_password)
         c = TestClient(app_module.app)
-        assert c.post("/api/auth/login", json={"username": "deploy-admin", "password": "deploy-pass-1"}).status_code == 200
+        assert c.post("/api/auth/login", json={"username": "deploy-admin", "password": "test-deploy-1"}).status_code == 200
         order = {"pickup": "OGRE", "dropoff": "CESIS", "weight": 500}
         jid = c.post("/api/orders", json=order).json()["job"]["id"]
         assert t.store.get_order(jid), "saved before the answer"
@@ -631,7 +631,7 @@ def test_each_company_gets_its_own_day_and_no_secret_is_saved(url):
     a.store.add_company("other", "Other", "simulation")
     both = Tenants(Store(url))
     a, b = both.get("default"), both.get("other")
-    b.store.seed_users([{"username": "b-admin", "name": "B", "role": "logistics_admin", "password": "secret-pass-9"}],
+    b.store.seed_users([{"username": "b-admin", "name": "B", "role": "logistics_admin", "password": "test-carrier-9"}],
                        auth.hash_password)
     for t, mark in ((a, "AOWN"), (b, "BSECRET")):
         drive(t, 20)
@@ -646,7 +646,7 @@ def test_each_company_gets_its_own_day_and_no_secret_is_saved(url):
         assert mark in saved and other not in saved
         assert differences(state(both.get(cid)), state(again.get(cid))) == []
         user = b.store.get_user("b-admin")
-        assert user["password_hash"] not in saved and "secret-pass-9" not in saved and "password" not in saved.lower()
+        assert user["password_hash"] not in saved and "test-carrier-9" not in saved and "password" not in saved.lower()
 
 
 def test_tasks_are_plain_data():
