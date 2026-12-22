@@ -61,6 +61,25 @@ export function ApprovalDialog({ approval, onClose, onDecide }: {
   )
 }
 
+export function LogoutAllDialog({ onClose, onConfirm }: { onClose: () => void; onConfirm: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <Dialog open onOpenChange={o => { if (!o) onClose() }}>
+      <DialogContent className={box}>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Log out on all devices?</DialogTitle>
+        <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
+          You will be logged out on every computer and phone, including this one. You will need your password to sign in again.
+        </DialogDescription>
+        <div className="flex gap-2.5">
+          <Btn size="lg" disabled={busy} onClick={onClose}>Cancel</Btn>
+          <Btn tone="primary" size="lg" className="flex-1" disabled={busy}
+            onClick={async () => { setBusy(true); try { await onConfirm() } finally { setBusy(false) } }}>Log out on all devices</Btn>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function MessageDialog({ vehicle, driver, onClose, onSend }: {
   vehicle: string | null
   driver: string

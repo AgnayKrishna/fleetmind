@@ -3,7 +3,9 @@
 Passwords are stored as salted PBKDF2-SHA256 hashes (standard library, no extra package).
 A login returns a session token, sent back as an HttpOnly cookie (same-origin dashboard) and
 in the JSON body so a dashboard on another origin (GitHub Pages -> backend) can send it as
-"Authorization: Bearer <token>". Sessions live in memory, so a restart logs everyone out.
+"Authorization: Bearer <token>". Sessions live in the database, so a restart logs nobody out. Only a SHA-256 hash of
+the token is stored: a leaked database gives no usable logins. A session lasts 12 hours, and ends earlier on sign out,
+"Log out on all devices" and a new password.
 
 Roles (design/reference/roles.reference.html is the source of truth):
   superadmin       FleetMind staff. GTM outreach, sim controls, reads company settings and users for
@@ -32,7 +34,7 @@ import time
 
 ROLES = ("superadmin", "logistics_admin", "employee", "driver", "guest")
 # guest: "View as guest" on the login page. Sees what a company admin sees, changes nothing
-# (it is in no write rule below). Not a database user: the session is made on the fly.
+# (it is in no write rule below). Not in the users table: its session has no username.
 OPEN = None                                   # no login needed
 ANY = set(ROLES)
 ADMIN = {"logistics_admin"}
@@ -52,6 +54,7 @@ PERMISSIONS = [
     ("GET", r"/api/auth/demo-accounts", OPEN),
     ("POST", r"/api/auth/login", OPEN),
     ("POST", r"/api/auth/logout", OPEN),
+    ("POST", r"/api/auth/logout-all", OPEN),   # any role; the endpoint itself asks for a session
     ("POST", r"/api/auth/guest", OPEN),
     ("GET", r"/api/auth/me", ANY),
     ("POST", r"/api/gtm/open", OPEN),          # prospects from an outreach email have no login
@@ -210,6 +213,8 @@ class LoginLimiter:
 
 
 SESSION_TTL_S = 12 * 3600
+SESSION_CACHE_S = 5         # how long a session check is reused; only another server process can be this much behind
+SESSION_SEEN_S = 300        # "last seen" is written at most this often
 COOKIE = "fm_session"
 _ITER = 200_000
 
@@ -272,38 +277,61 @@ def rule_for(method, path):
     return False, None
 
 
+def _hash(token):
+    return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+
+
 class Sessions:
-    def __init__(self):
-        self._s, self._lock = {}, threading.Lock()
+    """Who is signed in, kept in the database (db.Login). The account itself is read from the users table, so a new role
+    or a deleted account counts at once. Every client polls, so answers are cached for a few seconds; the cache is
+    dropped as soon as anything calls Store.logins_changed() in this process."""
+    def __init__(self, store):
+        self.store, self._cache = store, {}      # token hash -> (logins version, read at, expires at, user)
 
     def create(self, user):
-        token = secrets.token_urlsafe(32)
-        with self._lock:
-            now = time.time()
-            self._s = {k: v for k, v in self._s.items() if v["expires"] > now}   # drop expired ones
-            self._s[token] = {"username": user["username"], "name": user["name"], "role": user["role"],
-                              "vehicle_id": user.get("vehicle_id"), "company": user["company"],
-                              "expires": now + SESSION_TTL_S}
+        token, now = secrets.token_urlsafe(32), time.time()
+        self.store.add_login(_hash(token), None if user["role"] == "guest" else user["username"], user["company"], now,
+                             now + SESSION_TTL_S)
         return token
 
     def get(self, token):
+        """The signed-in user as in the users table (or GUEST_USER), or None."""
         if not token:
             return None
-        with self._lock:
-            s = self._s.get(token)
-            if s and s["expires"] > time.time():
-                return {k: v for k, v in s.items() if k != "expires"}
-            self._s.pop(token, None)
-        return None
+        h, now = _hash(token), time.time()
+        version = self.store.logins["version"]       # before the read, so a logout during it isn't cached away
+        hit = self._cache.get(h)
+        if not hit or hit[0] is not version or now - hit[1] > SESSION_CACHE_S:
+            row = self.store.get_login(h)
+            user = None if row is None else dict(GUEST_USER) if row["username"] is None else row["user"]
+            if user is None:
+                self._cache.pop(h, None)
+                return None
+            if user["role"] == "superadmin":
+                user["company"] = row["company"]
+            if now - row["seen_at"] > SESSION_SEEN_S and now < row["expires_at"]:
+                self.store.update_login(h, seen_at=now)
+            if len(self._cache) > 5000:
+                self._cache.clear()
+            hit = self._cache[h] = (version, now, row["expires_at"], user)
+        return dict(hit[3]) if now < hit[2] else None
 
     def set_company(self, token, company):
-        with self._lock:
-            if token in self._s:
-                self._s[token]["company"] = company
+        """The company a superadmin is looking at (it changes nothing for anyone else)."""
+        self.store.update_login(_hash(token), company=company)
+        self.store.logins_changed()
 
     def drop(self, token):
-        with self._lock:
-            self._s.pop(token or "", None)
+        if token:
+            self.store.end_session(_hash(token))
+
+    def drop_all(self, token):
+        """Log this session's user out everywhere. Guests share no account, so a guest only ends its own."""
+        user = self.get(token)
+        if user and user["role"] != "guest":
+            self.store.end_sessions(user["username"])
+        else:
+            self.drop(token)
 
 
 def token_from(request):
