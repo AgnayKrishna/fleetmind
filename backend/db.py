@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, Boolean, Float, Integer, TypeDecorator, create_engine, func, select
+from sqlalchemy import JSON, Boolean, Float, Integer, TypeDecorator, create_engine, delete, func, select, update
 from sqlalchemy import String as _String
 from sqlalchemy import Text as _Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
@@ -151,6 +151,18 @@ class User(Base):
     created_at: Mapped[str] = mapped_column(String(32))
 
 
+class Login(Base):
+    """One signed-in browser or phone (auth.Sessions). Name, role and company are read from users each time, never from
+    here. Times are seconds since 1970."""
+    __tablename__ = "sessions"
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)       # SHA-256: the token itself is never saved
+    username: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)   # None: a guest
+    company: Mapped[str] = mapped_column(String(64))      # where they signed in; for a superadmin: the one being viewed
+    created_at: Mapped[float] = mapped_column(Float)
+    seen_at: Mapped[float] = mapped_column(Float)         # to within a few minutes
+    expires_at: Mapped[float] = mapped_column(Float)
+
+
 class Setting(Base):
     """Company settings the logistics_admin can change (e.g. the dispatcher approval limit)."""
     __tablename__ = "settings"
@@ -252,8 +264,9 @@ class Store:
             self.engine = make_engine(url)
             migrate.upgrade(self.engine)
             self.wlock = threading.Lock()    # one writer at a time
+            self.logins = {"version": object()}    # see logins_changed()
         else:
-            self.engine, self.wlock = shared.engine, shared.wlock
+            self.engine, self.wlock, self.logins = shared.engine, shared.wlock, shared.logins
         self.run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         self.slock = threading.Lock()    # one sync at a time (background thread + API)
         self._seen_orders, self._seen_appr, self._final = {}, {}, set()
@@ -324,15 +337,56 @@ class Store:
         return u if u and u["company"] == self.company else None
 
     def set_password(self, username, password_hash):
+        """Also ends every session of that user."""
         with self.wlock, Session(self.engine) as s, s.begin():
             u = s.get(User, username)
             if u is not None:
                 u.password_hash = password_hash
+                s.execute(delete(Login).where(Login.username == u.username))
+        self.logins_changed()
 
     def list_users(self):
         with Session(self.engine) as s:
             return [self._user_dict(u) for u in
                     s.scalars(select(User).where(User.company == self.company).order_by(User.username))]
+
+    # ---------- platform: sessions (used by auth.Sessions) ----------
+    def logins_changed(self):
+        """Call after saving anything that changes who is signed in or what they may do (a session ended, a role, a
+        disabled account): auth.Sessions then forgets what it has cached."""
+        self.logins["version"] = object()
+
+    def add_login(self, token_hash, username, company, now, expires):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(delete(Login).where(Login.expires_at <= now))          # clean up the expired ones
+            s.add(Login(token_hash=token_hash, username=username, company=company, created_at=now, seen_at=now,
+                        expires_at=expires))
+
+    def get_login(self, token_hash):
+        """The session and its account as it is now (user None: a guest, or the account is gone), or None."""
+        with Session(self.engine) as s:
+            row = s.execute(select(Login, User).outerjoin(User, User.username == Login.username)
+                            .where(Login.token_hash == token_hash)).first()
+            if row is None:
+                return None
+            x, u = row
+            return {"username": x.username, "company": x.company, "seen_at": x.seen_at, "expires_at": x.expires_at,
+                    "user": None if u is None else self._user_dict(u)}
+
+    def update_login(self, token_hash, **fields):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(update(Login).where(Login.token_hash == token_hash).values(**fields))
+
+    def end_session(self, token_hash):
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(delete(Login).where(Login.token_hash == token_hash))
+        self.logins_changed()
+
+    def end_sessions(self, username):
+        """Every session of one user, on all devices."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(delete(Login).where(Login.username == username))
+        self.logins_changed()
 
     # ---------- company settings ----------
     def get_settings(self, defaults):
