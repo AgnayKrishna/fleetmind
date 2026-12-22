@@ -65,6 +65,7 @@ def make_company(tag, mark):
 def two():
     a, ids_a = make_company("a", "AOWN")
     b, ids_b = make_company("b", MARK)
+    client("b-logistics_admin")                 # someone of B is signed in, and must stay signed in
     yield a, b, ids_a, ids_b
     for t in (a, b):
         tenants._t.pop(t.id)
@@ -138,6 +139,7 @@ def calls(b, ids):
         ("POST /api/companies", {"name": "Mine now"}), ("POST /api/companies/{cid}/view", {}, {"cid": b.id}),
         ("POST /api/gtm/open", {"ref": "x"}), ("POST /api/gtm/{lead_id}/status", {"status": "sent"}, {"lead_id": "x"}),
         ("POST /api/auth/guest", None), ("POST /api/auth/logout", None),
+        ("POST /api/auth/logout-all", None),
     ]
 
 

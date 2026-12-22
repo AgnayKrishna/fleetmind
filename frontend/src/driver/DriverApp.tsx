@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Camera, ChevronLeft, Navigation, WifiOff } from 'lucide-react'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
-import { api, ApiError, logout, me, onLoginRequired } from '@/lib/api'
+import { api, ApiError, logout, logoutAll, me, onLoginRequired } from '@/lib/api'
 import type { DriverHours, User } from '@/lib/types'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
@@ -86,6 +86,7 @@ export default function DriverApp() {
   const [screen, setScreen] = useState<'today' | 'delivery'>('today')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)   // null = form closed
+  const [askLogoutAll, setAskLogoutAll] = useState(false)
   const flushing = useRef(false)
 
   useEffect(() => { document.documentElement.lang = lang }, [lang])
@@ -93,7 +94,7 @@ export default function DriverApp() {
 
   useEffect(() => {
     me().then(u => { setUser(u); setBooting(false) })
-    return onLoginRequired(() => setUser(null))
+    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false) })
   }, [])
 
   const refresh = useCallback(async () => {
@@ -173,6 +174,13 @@ export default function DriverApp() {
       setProblem(null)
       refresh()
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+
+  async function signOutEverywhere() {
+    setBusy(true)
+    try { await logoutAll(); setAskLogoutAll(false); setUser(null) }
+    catch (e) { toast.error(e instanceof ApiError ? e.message : t.signOutAllFailed) }
     finally { setBusy(false) }
   }
 
@@ -340,7 +348,20 @@ export default function DriverApp() {
           </button>
         </div>
       )}
-      <button onClick={async () => { await logout(); setUser(null) }} className="mx-auto mb-6 text-[13px] font-bold text-muted-ink underline">{t.signOut}</button>
+      {askLogoutAll ? (
+        <div role="group" aria-label={t.signOutAll} className="mx-4 mb-6 flex flex-col gap-2 rounded-[16px] bg-[var(--fm-solid)] p-3">
+          <p className="text-[14px] font-bold">{t.signOutAllAsk}</p>
+          <div className="flex gap-2">
+            <button onClick={() => setAskLogoutAll(false)} disabled={busy} className="min-h-[50px] flex-1 rounded-[14px] border border-line font-bold">{t.cancel}</button>
+            <button onClick={signOutEverywhere} disabled={busy} className="min-h-[50px] flex-1 rounded-[14px] bg-ink px-2 font-extrabold text-[var(--fm-solid)] disabled:opacity-50">{t.signOutAll}</button>
+          </div>
+        </div>
+      ) : (
+        <div className="mx-auto mb-4 flex flex-wrap justify-center gap-x-5 text-[13px] font-bold text-muted-ink">
+          <button onClick={async () => { await logout(); setUser(null) }} className="min-h-11 underline">{t.signOut}</button>
+          <button onClick={() => setAskLogoutAll(true)} className="min-h-11 underline">{t.signOutAll}</button>
+        </div>
+      )}
     </Shell>
   )
 }

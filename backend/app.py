@@ -67,7 +67,7 @@ seed_demo_users(demo.store)
 for _u in auth.DEMO_USERS:
     if _u["role"] == "employee":
         demo.store.seed_trucks(_u["username"], sorted(demo.world.vehicles)[:auth.EMPLOYEE_DEFAULT_TRUCKS])
-sessions = auth.Sessions()
+sessions = auth.Sessions(demo.store)
 login_limiter = auth.LoginLimiter()
 for _t in tenants.all():
     _t.start()
@@ -108,7 +108,7 @@ async def require_role(request: Request, call_next):
         return JSONResponse({"ok": False, "error": f"not allowed: this server doesn't know {request.method} {path}. "
                              "If the dashboard was just updated, restart the server or deploy the same version."},
                             status_code=403)
-    user = sessions.get(auth.token_from(request))
+    user = await run_in_threadpool(sessions.get, auth.token_from(request))      # may read the database
     request.state.user = user
     if roles is auth.OPEN:
         return await call_next(request)
@@ -195,6 +195,17 @@ def login(body: LoginIn, request: Request):
 @app.post("/api/auth/logout")
 def logout(request: Request):
     sessions.drop(auth.token_from(request))
+    r = JSONResponse({"ok": True})
+    r.delete_cookie(auth.COOKIE)
+    return r
+
+
+@app.post("/api/auth/logout-all")
+def logout_all(request: Request):
+    """'Log out on all devices': ends every session of this user, this one too. A guest only ends its own."""
+    if not request.state.user:
+        return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
+    sessions.drop_all(auth.token_from(request))
     r = JSONResponse({"ok": True})
     r.delete_cookie(auth.COOKIE)
     return r

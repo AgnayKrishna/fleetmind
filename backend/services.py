@@ -10,12 +10,29 @@ With no key, the simulated trucks drive on OSRM's free road geometry (no key nee
 memory and in a small file (ROUTE_CACHE, default backend/route_cache.json, not in git), because road geometry
 doesn't change with traffic, so a restart doesn't ask the public OSRM server again. A straight line is used only
 when every provider fails, and is never cached, so the next request tries the roads again.
+
+Limits: every provider has connect and read timeouts and a pause after errors; TomTom and HERE also have a daily
+request limit (UTC day, DAILY_LIMITS below), OSRM at most one request per second. A provider at its limit or paused is skipped, so the next one in the chain answers. The count is
+kept in route_usage.tmp beside ROUTE_CACHE, so a restart doesn't reset it.
+
+Docs (read December 2026):
+  TomTom Calculate Route   https://docs.tomtom.com/routing-api/documentation/tomtom-maps/calculate-route
+  TomTom map tiles         https://docs.tomtom.com/map-display-api/documentation/tomtom-maps/v1/raster/map-tile
+  TomTom traffic tiles     https://docs.tomtom.com/traffic-api/documentation/tomtom-maps/traffic-flow/raster-flow-tiles
+  TomTom free plan, QPS    https://docs.tomtom.com/pricing
+                           https://docs.tomtom.com/platform/documentation/api-best-practices/qps-limits
+  HERE Routing v8          https://docs.here.com/routing/reference/routing-api-v8-calculateroutes
+  HERE truck parameters    https://docs.here.com/routing/docs/routing-v8-truck-routing
+  HERE 429 / Retry-After   https://docs.here.com/geocoding-and-search/docs/limits-and-performance
 """
 import json
+import logging
 import math
 import os
 import threading
 import time
+from concurrent.futures import Future
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
@@ -28,15 +45,33 @@ TOMTOM_TILES = {"basic": "https://api.tomtom.com/map/1/tile/basic/{style}/{z}/{x
                 "traffic": "https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png"}
 PROVIDERS = ("tomtom", "here", "osrm")
 
+# Our own daily limits: env variable and default. The free plans count per month: TomTom 20,000 routes and 200,000
+# raster tiles (its pricing page), HERE 5,000 truck routes (not on HERE's public pages, only quoted by others).
+# The defaults stay below that even in a month of 31 days. 0 = don't use this provider.
+DAILY_LIMITS = {"tomtom": ("TOMTOM_DAILY_LIMIT", 600), "tomtom_tiles": ("TOMTOM_TILES_DAILY_LIMIT", 6000),
+                "here": ("HERE_DAILY_LIMIT", 150)}
+SERVICES = ("tomtom", "tomtom_tiles", "here", "osrm")       # counted and paused one by one
+TIMEOUT = httpx.Timeout(connect=3, read=6, write=3, pool=3)
+FAIL_PAUSE_S = 120          # after 3 failures in a row (timeouts, server errors)
+BUSY_PAUSE_S = 60           # after a 429 without a Retry-After
+KEY_PAUSE_S = 3600          # after a 401 / 403: a refused key doesn't fix itself
+KEY_REFUSED = "API key refused"
+ROUTE_CACHE_MAX = 5000
+LIVE_ROUTE_S = 300          # traffic changes, so live routes are only reused for 5 minutes
+
+# httpx logs every request's full URL at INFO, and the URL holds the key.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 _route_cache = {}
-_route_lock = threading.Lock()
-_last_call = [0.0]
+_route_lock = threading.Lock()      # the caches and _inflight; never held during a network call
+_inflight = {}                      # work going on now: key -> Future
+_last_call = [0.0]                  # OSRM: when its last request starts (time.monotonic)
 stats = {"osrm_ok": 0, "osrm_fail": 0, "tomtom_ok": 0, "tomtom_fail": 0, "here_ok": 0, "here_fail": 0,
          "weather_ok": 0, "weather_fail": 0}
-_down_until = {p: 0.0 for p in PROVIDERS}   # circuit breaker per provider after repeated failures
-_streak = {p: 0 for p in PROVIDERS}
-_osrm_down_until = [0.0]   # kept for older callers; mirrors _down_until["osrm"]
-_fail_streak = [0]
+_state_lock = threading.Lock()      # stats, pauses, the OSRM queue and the request counts
+_down_until = dict.fromkeys(SERVICES, 0.0)    # paused until
+_streak = dict.fromkeys(SERVICES, 0)          # failures in a row
+_why = dict.fromkeys(SERVICES, "")            # reason for the pause; never an exception's text (it can hold the key)
 
 
 def _key(name):
@@ -54,17 +89,155 @@ def routing_chain():
 
 
 def routing_info():
-    """For the dashboard: which provider routes, whether TomTom map tiles and traffic are available."""
+    """For the dashboard: which provider routes, whether TomTom map tiles and traffic are available, and today's
+    requests, limit and state (ok | paused | limit reached | no key) per provider."""
     chain = routing_chain()
-    return {"provider": chain[0], "chain": chain, "tomtom_tiles": bool(_key("TOMTOM_API_KEY")),
-            "attribution": "Routing and traffic: TomTom" if chain[0] == "tomtom" else
-                           "Routing and traffic: HERE" if chain[0] == "here" else "Routing: OSRM / OpenStreetMap"}
+    with _state_lock:
+        providers = {name: _status(name) for name in SERVICES}
+    now = next((p for p in chain if providers[p]["state"] == "ok"), "osrm")      # who answers at the moment
+    tiles = providers["tomtom_tiles"]
+    return {"provider": chain[0], "chain": chain, "providers": providers,
+            "tomtom_tiles": tiles["state"] not in ("no key", "limit reached") and not tiles["reason"].startswith(KEY_REFUSED),
+            "attribution": "Routing and traffic: TomTom" if now == "tomtom" else
+                           "Routing and traffic: HERE" if now == "here" else "Routing: OSRM / OpenStreetMap"}
+
+
+# ---------- request counts and pauses per provider ----------
+_usage = {"path": None, "day": "", "used": {}}
+
+
+def _limit(name):
+    if name not in DAILY_LIMITS:
+        return None
+    env, default = DAILY_LIMITS[name]
+    try:
+        return max(0, int(os.getenv(env, "").strip() or default))
+    except ValueError:
+        return default
+
+
+def _used_today():
+    """Today's request counts {provider: n}, read from the file after a restart. Call with _state_lock held."""
+    path, day = _disk_path().with_name("route_usage.tmp"), time.strftime("%Y-%m-%d", time.gmtime(time.time()))
+    if _usage["path"] != path:
+        _usage.update(path=path, day="", used={})
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            _usage.update(day=data["day"], used={k: int(data["used"].get(k, 0)) for k in SERVICES})
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            pass
+    if _usage["day"] != day:
+        _usage.update(day=day, used={})
+    return _usage["used"]
+
+
+def _status(name):
+    used, limit, wait = _used_today().get(name, 0), _limit(name), _down_until[name] - time.time()
+    if name != "osrm" and not _key("HERE_API_KEY" if name == "here" else "TOMTOM_API_KEY"):
+        state, why = "no key", ""
+    elif limit is not None and used >= limit:
+        state, why = "limit reached", f"{used} of {limit} requests used today (UTC)"
+    elif wait > 0:
+        state, why = "paused", _why[name] or ""
+    else:
+        state, why = "ok", ""
+    return {"state": state, "reason": why, "used": used, "limit": limit}
+
+
+def _take(name):
+    """Count one request before it is sent (so failed ones count too). False: paused or at the daily limit."""
+    with _state_lock:
+        if _status(name)["state"] != "ok":
+            return False
+        used = _used_today()
+        used[name] = used.get(name, 0) + 1
+        try:
+            tmp = _usage["path"].with_name("route_usage_new.tmp")
+            tmp.write_text(json.dumps({"day": _usage["day"], "used": used}), encoding="utf-8")
+            os.replace(tmp, _usage["path"])
+        except OSError:
+            pass                                              # read-only disk: counted in memory only
+        return True
+
+
+def _pause(name, seconds, why):
+    if time.time() + seconds > _down_until[name]:             # a short pause never shortens a long one
+        _down_until[name], _why[name] = time.time() + seconds, why
+
+
+def _retry_after(response):
+    """Seconds from a Retry-After header (a number or a date), at most a day."""
+    value = response.headers.get("retry-after", "").strip()
+    try:
+        s = int(value) if value.isdigit() else parsedate_to_datetime(value).timestamp() - time.time()
+    except (ValueError, TypeError, OverflowError):
+        s = BUSY_PAUSE_S
+    return min(max(s, 1), 86400)
+
+
+def _succeeded(name):
+    with _state_lock:
+        _streak[name] = 0
+        stats[f"{name}_ok"] = stats.get(f"{name}_ok", 0) + 1
+
+
+class NoRoute(Exception):
+    """The provider answered, but knows no route for this trip."""
+
+
+def _failed(name, error):
+    """Decide how long to leave a provider alone after this error."""
+    response = error.response if isinstance(error, httpx.HTTPStatusError) else None
+    code = response.status_code if response is not None else None
+    with _state_lock:
+        stats[f"{name}_fail"] = stats.get(f"{name}_fail", 0) + 1
+        if code == 429:
+            _pause(name, _retry_after(response), "too many requests (HTTP 429)")
+        elif code in (401, 403):
+            _pause(name, KEY_PAUSE_S, f"{KEY_REFUSED} (HTTP {code})")
+        elif code != 400 and not isinstance(error, NoRoute):  # these two are about the trip: the provider is fine
+            _streak[name] += 1
+            if _streak[name] >= 3:
+                _pause(name, FAIL_PAUSE_S, "3 failed requests in a row")
+                _streak[name] = 0
+
+
+def _shared(key, cached, work):
+    """cached() if it has something, else work(). Callers with the same key at the same time share one work()."""
+    with _route_lock:
+        hit = cached()
+        if hit is not None:
+            return hit
+        future = _inflight.get(key)
+        mine = future is None
+        if mine:
+            future = _inflight[key] = Future()
+    if not mine:
+        return future.result()
+    try:
+        future.set_result(work())
+    except BaseException as e:
+        future.set_exception(e)
+        raise
+    finally:
+        with _route_lock:
+            del _inflight[key]
+    return future.result()
+
+
+def _put(cache, key, value, size):
+    """Add to a cache of at most size entries; the oldest go first (dicts keep insertion order)."""
+    cache.pop(key, None)
+    cache[key] = value
+    while len(cache) > size:
+        del cache[next(iter(cache))]
 
 
 def vehicle_profile(v, cargo_kg=0, hazmat=False):
-    """Truck routing parameters for one vehicle (dimensions in m, weight in kg)."""
+    """Truck routing parameters for one vehicle (dimensions in m, weight in kg: now, and the most it may weigh)."""
     return {"height_m": v["height_m"], "width_m": v["width_m"], "length_m": v["length_m"],
             "weight_kg": int(min(v["weight_kg"], v["empty_kg"] + cargo_kg)), "axles": v["axles"],
+            "max_weight_kg": int(v["weight_kg"]),
             "hazmat": bool(hazmat or v.get("hazmat"))}
 
 
@@ -96,7 +269,9 @@ def here_params(a, b, profile, alternatives=False):
     p = {"apikey": _key("HERE_API_KEY"), "transportMode": "truck", "origin": f"{a[0]},{a[1]}",
          "destination": f"{b[0]},{b[1]}", "return": "polyline,summary", "alternatives": 1 if alternatives else 0}
     if profile:
-        p |= {"vehicle[grossWeight]": profile["weight_kg"], "vehicle[height]": round(profile["height_m"] * 100),
+        # kg and cm. grossWeight is the maximum permitted weight, currentWeight what it weighs on this trip.
+        p |= {"vehicle[currentWeight]": profile["weight_kg"],
+              "vehicle[grossWeight]": profile.get("max_weight_kg", profile["weight_kg"]), "vehicle[height]": round(profile["height_m"] * 100),
               "vehicle[width]": round(profile["width_m"] * 100), "vehicle[length]": round(profile["length_m"] * 100),
               "vehicle[axleCount]": profile["axles"]}
         if profile["hazmat"]:
@@ -152,22 +327,23 @@ def parse_here(data):
 def _fetch(provider, a, b, alternatives, profile):
     if provider == "tomtom":
         r = httpx.get(TOMTOM_URL.format(a=f"{a[0]},{a[1]}", b=f"{b[0]},{b[1]}"),
-                      params=tomtom_params(profile, alternatives), timeout=6)
+                      params=tomtom_params(profile, alternatives), timeout=TIMEOUT)
         r.raise_for_status()
         return parse_tomtom(r.json())
     if provider == "here":
-        r = httpx.get(HERE_URL, params=here_params(a, b, profile, alternatives), timeout=6)
+        r = httpx.get(HERE_URL, params=here_params(a, b, profile, alternatives), timeout=TIMEOUT)
         r.raise_for_status()
         return parse_here(r.json())
-    # The public OSRM demo server allows about 1 request per second.
-    wait = 1.05 - (time.time() - _last_call[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_call[0] = time.time()
+    # The public OSRM demo server allows about 1 request per second: take the next free second, then wait for it.
+    with _state_lock:
+        now = time.monotonic()
+        start = _last_call[0] = max(now, _last_call[0] + 1.05)
+    if start > now:
+        time.sleep(start - now)
     url = OSRM_URL.format(a=f"{a[1]},{a[0]}", b=f"{b[1]},{b[0]}")
     # overview=full: every bend of the road, so a truck on the map stays on the road; thinned to ~10 m below.
     params = {"overview": "full", "geometries": "geojson", "alternatives": "true" if alternatives else "false"}
-    r = httpx.get(url, params=params, timeout=5, headers={"User-Agent": "FleetMind-student-demo"})
+    r = httpx.get(url, params=params, timeout=TIMEOUT, headers={"User-Agent": "FleetMind-student-demo"})
     r.raise_for_status()
     return parse_osrm(r.json())
 
@@ -206,6 +382,8 @@ def thin(coords, tol_m=10.0):
 
 # ---------- OSRM routes kept on disk (road geometry doesn't change with traffic) ----------
 _disk = {"path": None, "routes": None}
+_disk_lock = threading.Lock()       # _disk
+_save_lock = threading.Lock()       # writing the file, one at a time
 DISK_CACHE_MAX = 3000
 
 
@@ -214,6 +392,7 @@ def _disk_path():
 
 
 def _disk_routes():
+    """The saved routes, read from the file the first time. Call with _disk_lock held."""
     path = _disk_path()
     if _disk["path"] != path or _disk["routes"] is None:
         try:
@@ -232,7 +411,8 @@ def _osrm_key(a, b, alternatives):
 
 def osrm_cached(a, b, alternatives=False):
     """Saved OSRM routes for this trip, or None."""
-    hit = _disk_routes().get(_osrm_key(a, b, alternatives))
+    with _disk_lock:
+        hit = _disk_routes().get(_osrm_key(a, b, alternatives))
     if hit and len(hit[0].get("coords", [])) >= 2:
         return [dict(r) for r in hit]
     return None
@@ -240,7 +420,7 @@ def osrm_cached(a, b, alternatives=False):
 
 def clear_route_cache(disk=True):
     """Forget saved routes (memory, and the file too when disk=True). For tests."""
-    with _route_lock:
+    with _route_lock, _disk_lock:
         _route_cache.clear()
         if disk:
             _disk["routes"] = {}
@@ -252,18 +432,16 @@ def clear_route_cache(disk=True):
 
 
 def _save_osrm(a, b, alternatives, routes):
-    cache = _disk_routes()
-    if len(cache) >= DISK_CACHE_MAX:
-        for k in list(cache)[:DISK_CACHE_MAX // 4]:          # oldest first (dicts keep insertion order)
-            del cache[k]
-    cache[_osrm_key(a, b, alternatives)] = routes
-    path = _disk_path()
-    try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        pass                                                  # read-only disk: the memory cache still works
+    with _save_lock:
+        with _disk_lock:
+            _put(_disk_routes(), _osrm_key(a, b, alternatives), routes, DISK_CACHE_MAX)
+            path, cache = _disk["path"], dict(_disk["routes"])
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            pass                                              # read-only disk: the memory cache still works
 
 
 def haversine(lat1, lon1, lat2, lon2):
@@ -275,7 +453,7 @@ def haversine(lat1, lon1, lat2, lon2):
 
 
 def _straight_route(a, b, speed_kmh=65):
-    """Fallback when OSRM is unreachable: straight line with a road factor."""
+    """Fallback when no provider answers: straight line with a road factor."""
     km = haversine(a[0], a[1], b[0], b[1]) * 1.25
     steps = max(2, int(km / 2))
     coords = [[a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps] for i in range(steps + 1)]
@@ -297,54 +475,64 @@ def plan_routes(a, b, alternatives=False, vehicle=None):
     vehicle: a vehicle_profile() dict, so TomTom / HERE plan a legal truck route."""
     prof_key = tuple(sorted(vehicle.items())) if vehicle else None
     key = (round(a[0], 3), round(a[1], 3), round(b[0], 3), round(b[1], 3), alternatives, prof_key)
-    with _route_lock:
+
+    def cached():
         hit = _route_cache.get(key)
-        if hit and time.time() < hit[0]:
-            return hit[1]
-        routes, live = None, False
-        for provider in routing_chain():
-            if provider == "osrm":
-                routes = osrm_cached(a, b, alternatives)
-                if routes:
-                    stats["osrm_disk"] = stats.get("osrm_disk", 0) + 1
-                    break
-            if time.time() < _down_until[provider]:
-                continue
-            try:
-                routes = _fetch(provider, a, b, alternatives, vehicle)
-                if not routes or len(routes[0]["coords"]) < 2:
-                    raise ValueError("no route")
-                if provider == "osrm":
-                    _save_osrm(a, b, alternatives, routes)
-                stats[f"{provider}_ok"] += 1
-                _streak[provider] = 0
-                live = provider in ("tomtom", "here")
-                break
-            except Exception:  # noqa: BLE001 - try the next provider
-                routes = None
-                stats[f"{provider}_fail"] += 1
-                _streak[provider] += 1
-                if _streak[provider] >= 3:
-                    _down_until[provider] = time.time() + 120
-                    _streak[provider] = 0
-        _osrm_down_until[0] = _down_until["osrm"]
-        if not routes:
-            return _straight_routes(a, b, alternatives)     # not cached, so the next call retries
-        if alternatives and len(routes) < 2:
-            alt = dict(routes[0], km=routes[0]["km"] * 1.12, minutes=routes[0]["minutes"] * 1.05)
-            routes = routes + [alt]
-        # traffic changes, so live-traffic routes are only reused for 5 minutes
-        _route_cache[key] = (time.time() + 300 if live else float("inf"), routes)
-        if len(_route_cache) > 5000:
-            _route_cache.clear()
+        return hit[1] if hit and time.time() < hit[0] else None
+    return _shared(key, cached, lambda: _plan(key, a, b, alternatives, vehicle))
+
+
+def _plan(key, a, b, alternatives, vehicle):
+    """Ask the providers in order; keep the answer unless it is a straight line."""
+    chain = routing_chain()
+    for provider in chain:
+        routes = _osrm(a, b, alternatives) if provider == "osrm" else _ask(provider, a, b, alternatives, vehicle)
+        if routes:
+            break
+    else:
+        return _straight_routes(a, b, alternatives)           # not cached, so the next call retries
+    if alternatives and len(routes) < 2:
+        routes = routes + [dict(routes[0], km=routes[0]["km"] * 1.12, minutes=routes[0]["minutes"] * 1.05)]
+    # OSRM standing in for TomTom / HERE is also only kept for 5 minutes, so live traffic comes back after an outage
+    until = float("inf") if chain[0] == "osrm" else time.time() + LIVE_ROUTE_S
+    with _route_lock:
+        _put(_route_cache, key, (until, routes), ROUTE_CACHE_MAX)
+    return routes
+
+
+def _osrm(a, b, alternatives):
+    """OSRM's route from the file, else from the server (one call per trip, whatever the vehicle)."""
+    routes = osrm_cached(a, b, alternatives)
+    if routes:
+        with _state_lock:
+            stats["osrm_disk"] = stats.get("osrm_disk", 0) + 1
         return routes
+    return _shared(("osrm", _osrm_key(a, b, alternatives)), lambda: osrm_cached(a, b, alternatives),
+                   lambda: _ask("osrm", a, b, alternatives, None))
+
+
+def _ask(provider, a, b, alternatives, vehicle):
+    """One request to a provider. None when it is paused, at its limit, fails or knows no route."""
+    if not _take(provider):
+        return None
+    try:
+        routes = _fetch(provider, a, b, alternatives, vehicle)
+        if not routes or len(routes[0]["coords"]) < 2:
+            raise NoRoute
+    except Exception as e:  # noqa: BLE001 - the next provider is tried
+        _failed(provider, e)
+        return None
+    _succeeded(provider)
+    if provider == "osrm":
+        _save_osrm(a, b, alternatives, routes)
+    return routes
 
 
 get_routes = plan_routes      # the sim calls get_routes; tests may swap it for straight lines
 
 _tile_cache = {}
-_tile_lock = threading.Lock()
 TILE_CACHE_S = 600          # tiles are kept in memory for 10 minutes
+TILE_CACHE_MAX = 3000
 
 
 def tomtom_tile(layer, z, x, y):
@@ -354,20 +542,27 @@ def tomtom_tile(layer, z, x, y):
     if not (0 <= x < 2 ** z and 0 <= y < 2 ** z):
         return None
     k = (layer, z, x, y)
-    with _tile_lock:
+
+    def cached():
         hit = _tile_cache.get(k)
-        if hit and time.time() - hit[0] < TILE_CACHE_S:
-            return hit[1]
-    url = TOMTOM_TILES[layer].format(style="main", z=z, x=x, y=y)
-    try:
-        r = httpx.get(url, params={"key": _key("TOMTOM_API_KEY")}, timeout=8)
-        r.raise_for_status()
-    except Exception:  # noqa: BLE001
+        return hit[1] if hit and time.time() - hit[0] < TILE_CACHE_S else None
+    return _shared(("tile", *k), cached, lambda: _fetch_tile(k))
+
+
+def _fetch_tile(k):
+    layer, z, x, y = k
+    if not _take("tomtom_tiles"):
         return None
-    with _tile_lock:
-        if len(_tile_cache) > 3000:
-            _tile_cache.clear()
-        _tile_cache[k] = (time.time(), r.content)
+    try:
+        r = httpx.get(TOMTOM_TILES[layer].format(style="main", z=z, x=x, y=y),
+                      params={"key": _key("TOMTOM_API_KEY")}, timeout=TIMEOUT)
+        r.raise_for_status()
+    except Exception as e:  # noqa: BLE001 - the map works without this tile
+        _failed("tomtom_tiles", e)
+        return None
+    _succeeded("tomtom_tiles")
+    with _route_lock:
+        _put(_tile_cache, k, (time.time(), r.content), TILE_CACHE_MAX)
     return r.content
 
 
