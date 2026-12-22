@@ -102,6 +102,11 @@ PERMISSIONS = [
     ("POST", r"/api/chat", DISPATCH),          # answers include trip costs, which the superadmin doesn't get
     ("POST", r"/api/control", OPS),            # (guest is in no POST rule: read only)            # demo simulation speed, not a company decision
     ("POST", r"/api/telegram/webhook", OPEN),   # Telegram can't log in: checked by the secret header instead
+    ("POST", r"/api/trackers/gateway", OPEN),   # the Teltonika gateway can't log in: checked by its signature instead
+    ("GET", r"/api/trackers", OPS),             # which trackers are connected, never a key; support looks only
+    ("GET", r"/api/trackers/mapon/units", ADMIN),
+    ("POST", r"/api/trackers/mapon(?:/units|/disconnect)?", ADMIN),
+    ("POST", r"/api/trackers/teltonika(?:/\d{1,20}/remove)?", ADMIN),
     ("GET", r"/api/telegram", ADMIN),
     ("POST", r"/api/telegram/link-code", ADMIN),
     ("GET", r"/api/driver/me", DRIVER),
@@ -124,6 +129,7 @@ DEFAULT_SETTINGS = {"approval_limit_eur": 300, "company_name": "Baltic Freight (
                     "ask_first": [],     # AI action kinds that need approval ("Ask me first next time")
                     # company details (Settings page; printed on invoices)
                     "company_address": "", "company_reg_no": "", "company_vat_no": "",
+                    "location_days": 90,      # live GPS: how long the location history is kept
                     # Telegram for this company: on/off and the admin's daily summary time (UTC). The bot itself
                     # only runs when the server has TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN.
                     "telegram_on": True,

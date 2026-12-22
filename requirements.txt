@@ -6,6 +6,7 @@ alembic>=1.14
 psycopg[binary]>=3.2
 anthropic>=0.40
 fpdf2>=2.7
+cryptography>=43
 pytest>=8
 pytest-xdist>=3.6
 tzdata>=2025.1
