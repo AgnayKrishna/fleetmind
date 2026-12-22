@@ -33,3 +33,14 @@ def _never_the_real_database():
     assert path.parent == _TMP.resolve(), path
     assert path != Path(db.DEFAULT_URL.removeprefix("sqlite:///")).resolve(), path
     yield
+
+
+@pytest.fixture(autouse=True)
+def _the_background_simulation_stands_still():
+    """The app's own thread moves the shared world every 0.5 s. If it runs during a test it can dispatch the order
+    a test has just freed, or load a truck between two checks (that made two tests fail now and then). So it is
+    paused for every test: time only moves when the test calls world.tick() or team.periodic() itself."""
+    from backend.app import world
+    with world.lock:
+        world.paused = True
+    yield

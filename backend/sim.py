@@ -1430,8 +1430,9 @@ class World:
             if now - self.weather_real_at > 900:
                 self.weather_real_at = now
                 threading.Thread(target=self._refresh_weather, daemon=True).start()
-            if not self.paused:
-                self.tick(min(real_dt, 2.0) * self.speed)
+            with self.lock:              # checked under the lock: once someone has paused, no tick is still on its way
+                if not self.paused:
+                    self.tick(min(real_dt, 2.0) * self.speed)
 
     def _refresh_weather(self):
         w = services.get_weather()
