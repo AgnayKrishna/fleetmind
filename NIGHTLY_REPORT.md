@@ -1010,3 +1010,16 @@ Newest at the bottom.
 - The Claude Code sign-in can end any time until 25 December. Run `claude auth login`, otherwise the runs will fail.
 - The real sales data is still in older commits and on `main`, so also on the live site, until Block 6.
 - After Block 6 a host without `GTM_LEADS` shows the made-up companies in the GTM tab.
+
+## 2026-12-22, finish plan: Block 1 so far, and parallel work
+
+**Done**
+- PostgreSQL with versioned migrations, companies, and the separation tests. The upgrade was tried on a copy of the real
+  local database: no rows lost.
+- The plan now runs with one lead and up to 3 subagents, each in its own worktree and branch (see "Parallel work" in
+  FINISH_PLAN.md). `scripts/wt.py` makes the worktrees and merges into `nightly` only when the build and all tests pass.
+- Tested with two subagents at once, and with one real change merged and pushed through it.
+
+**For the owner**
+- The worktrees share the installed Python and npm packages, and only one full test suite runs at a time: this PC has
+  8 GB of memory and little free disk space.
