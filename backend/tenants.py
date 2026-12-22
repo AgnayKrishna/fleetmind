@@ -47,7 +47,8 @@ class Tenant:
         self.world.ask_first_kinds = set(kinds)
 
     def admin_name(self):
-        return next((u["name"] for u in self.store.list_users() if u["role"] == "logistics_admin"), "the company admin")
+        return next((u["name"] for u in self.store.list_users() if u["role"] == "logistics_admin" and u["status"] == "active"),
+                    "the company admin")
 
     # ---------- company setup from a file ----------
     def saved_setup(self):

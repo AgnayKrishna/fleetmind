@@ -1023,3 +1023,20 @@ Newest at the bottom.
 **For the owner**
 - The worktrees share the installed Python and npm packages, and only one full test suite runs at a time: this PC has
   8 GB of memory and little free disk space.
+
+## 2026-12-22, finish plan: second run, parallel work
+
+**Done and in `nightly`**
+- Sessions are in the database (only a hash of each token). A restart logs nobody out. "Log out on all devices" is in the
+  dashboard's account menu and in the driver app.
+- TomTom and HERE: timeouts, a daily limit per provider, pauses after errors, and OSRM as the fallback. The vehicle
+  details show which source made the route.
+- Trackers (Mapon, Teltonika with a gateway): built and tested with made-up and documented sample data, not connected yet.
+- The merge tool runs the build beside the tests that don't need it. Every test still runs on every merge.
+
+**New settings (all optional):** `TOMTOM_DAILY_LIMIT` (600), `TOMTOM_TILES_DAILY_LIMIT` (6000), `HERE_DAILY_LIMIT` (150).
+
+**For the owner**
+- HERE's free monthly amount (5,000) comes from third-party pages. Check it in the HERE account.
+- Mapon and Teltonika are not verified with a real account or device. Some Mapon units (km, km/h) are assumed.
+- A native speaker should check the new LV and RU texts in the driver app.

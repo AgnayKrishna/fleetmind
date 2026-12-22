@@ -1,4 +1,6 @@
 // Driver page strings in Latvian, Russian and English (design: language switch LV / RU / EN).
+import { PASSWORD_TEXT } from '@/components/ChangePassword'
+
 export type Lang = 'lv' | 'ru' | 'en'
 export const LANGS: Lang[] = ['lv', 'ru', 'en']
 
@@ -33,6 +35,7 @@ const EN = {
     rest_soon: 'Start your daily rest within {t}', rest_over: 'Your daily rest is overdue',
     weekly_rest_soon: 'Weekly rest due within {t}', weekly_rest_over: 'Your weekly rest is overdue',
   } as Record<string, string>,
+  pw: PASSWORD_TEXT,          // change password (components/ChangePassword.tsx)
 }
 type Strings = typeof EN
 
@@ -66,6 +69,17 @@ const LV: Strings = {
     rest_soon: 'Sāc diennakts atpūtu {t} laikā', rest_over: 'Diennakts atpūta nokavēta',
     weekly_rest_soon: 'Nedēļas atpūta jāsāk {t} laikā', weekly_rest_over: 'Nedēļas atpūta nokavēta',
   },
+  pw: {
+    title: 'Mainīt paroli', forcedTitle: 'Izvēlies savu paroli',
+    forcedHelp: 'Tu pieslēdzies ar pagaidu paroli. Lai turpinātu, izvēlies savu.',
+    help: 'Šeit tu paliksi pieslēgts. Visās citās ierīcēs notiks izrakstīšanās.',
+    current: 'Pašreizējā parole', temporary: 'Pagaidu parole', next: 'Jaunā parole', repeat: 'Jaunā parole vēlreiz',
+    rules: 'Vismaz 10 rakstzīmes', save: 'Saglabāt paroli', cancel: 'Atcelt', signOut: 'Iziet', done: 'Parole nomainīta',
+    short: 'Vajag vismaz 10 rakstzīmes.', same: 'Jaunajai parolei jāatšķiras no vecās.',
+    username: 'Parole nedrīkst būt tavs lietotājvārds.', mismatch: 'Abas jaunās paroles nesakrīt.',
+    wrong: 'Pašreizējā parole nav pareiza.', tooMany: 'Pārāk daudz nepareizu mēģinājumu. Pagaidi 5 minūtes un mēģini vēlreiz.',
+    offline: 'Nav savienojuma. Parole nav nomainīta. Mēģini vēlreiz.',
+  },
 }
 
 const RU: Strings = {
@@ -97,6 +111,17 @@ const RU: Strings = {
     fortnight_soon: 'В двухнедельном лимите (90 ч) осталось всего {t}', fortnight_now: 'Достигнут двухнедельный лимит (90 ч)', fortnight_over: 'Превышен двухнедельный лимит (90 ч). Остановитесь.',
     rest_soon: 'Начните ежедневный отдых в течение {t}', rest_over: 'Ежедневный отдых просрочен',
     weekly_rest_soon: 'Еженедельный отдых нужен в течение {t}', weekly_rest_over: 'Еженедельный отдых просрочен',
+  },
+  pw: {
+    title: 'Сменить пароль', forcedTitle: 'Придумайте свой пароль',
+    forcedHelp: 'Вы вошли с временным паролем. Чтобы продолжить, придумайте свой.',
+    help: 'Здесь вы останетесь в системе. На всех других устройствах будет выполнен выход.',
+    current: 'Текущий пароль', temporary: 'Временный пароль', next: 'Новый пароль', repeat: 'Новый пароль ещё раз',
+    rules: 'Не менее 10 символов', save: 'Сохранить пароль', cancel: 'Отмена', signOut: 'Выйти', done: 'Пароль изменён',
+    short: 'Нужно не менее 10 символов.', same: 'Новый пароль должен отличаться от старого.',
+    username: 'Пароль не может совпадать с именем пользователя.', mismatch: 'Новые пароли не совпадают.',
+    wrong: 'Текущий пароль неверный.', tooMany: 'Слишком много неверных попыток. Подождите 5 минут и попробуйте снова.',
+    offline: 'Нет связи. Пароль не изменён. Попробуйте ещё раз.',
   },
 }
 

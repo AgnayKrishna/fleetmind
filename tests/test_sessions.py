@@ -39,7 +39,7 @@ def count(st):
 
 
 def edit_user(st, username, **fields):
-    """What User management will do: change the account, then say that logins changed."""
+    """Change the account behind the app's back, then say that logins changed (Store.change_user does both)."""
     with st.wlock, Session(st.engine) as s, s.begin():
         u = s.get(User, username)
         for k, v in fields.items():
@@ -194,7 +194,9 @@ def post_login(username, c=None):
 
 def test_the_cookie_and_the_bearer_token_still_work_after_a_restart(tmp_path, monkeypatch):
     db = f"sqlite:///{tmp_path / 'fm.db'}"
-    monkeypatch.setattr(app_module, "sessions", make(db)[1])
+    st, sessions = make(db)
+    st.set_password("admin", app_module.store.get_user("admin")["password_hash"])      # the same account in both
+    monkeypatch.setattr(app_module, "sessions", sessions)
     cookie, bearer = post_login("admin")
     monkeypatch.setattr(app_module, "sessions", auth.Sessions(Store(db)))
     assert cookie.get("/api/state").json()["user"]["username"] == "admin"

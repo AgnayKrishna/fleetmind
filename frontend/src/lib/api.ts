@@ -86,6 +86,13 @@ export async function loginGuest(): Promise<User> {
   return d.user
 }
 
+/** Ends every other session; this device goes on with a fresh one. */
+export async function changePassword(current: string, next: string): Promise<User> {
+  const d = await api<{ token: string; user: User }>('/api/auth/password', { current_password: current, new_password: next })
+  setToken(d.token)
+  return d.user
+}
+
 export async function logout() {
   try { await api('/api/auth/logout', {}) } catch { /* signed out locally anyway */ }
   setToken('')

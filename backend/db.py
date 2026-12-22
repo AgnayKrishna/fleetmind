@@ -149,6 +149,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     vehicle_id: Mapped[str | None] = mapped_column(String(16), nullable=True)   # drivers only
     created_at: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), default="active")          # active | disabled (can't sign in)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)   # still on a temporary password
 
 
 class Login(Base):
@@ -323,7 +325,53 @@ class Store:
 
     @staticmethod
     def _user_dict(u):
-        return {"username": u.username, "name": u.name, "role": u.role, "vehicle_id": u.vehicle_id, "company": u.company}
+        return {"username": u.username, "name": u.name, "role": u.role, "vehicle_id": u.vehicle_id, "company": u.company,
+                "status": u.status, "must_change_password": u.must_change_password}
+
+    def people(self):
+        """Platform: {company id: its accounts}, for the super admin's list of companies."""
+        out = {}
+        with Session(self.engine) as s:
+            for u in s.scalars(select(User).where(User.company.is_not(None)).order_by(User.username)):
+                out.setdefault(u.company, []).append(self._user_dict(u))
+        return out
+
+    def add_user(self, username, name, role, password_hash, vehicle_id=None, first=False):
+        """A new account of this company, on a temporary password. False if the username is taken (in any company), or,
+        with first=True, if the company already has an account."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            if s.get(User, username) is not None:
+                return False
+            if first and s.scalars(select(User.username).where(User.company == self.company).limit(1)).first():
+                return False
+            s.add(User(company=self.company, username=username, name=name, role=role, password_hash=password_hash,
+                       vehicle_id=vehicle_id if role == "driver" else None, created_at=_now(), must_change_password=True))
+            return True
+
+    def change_user(self, username, **fields):
+        """Change name, role, vehicle_id or status of an account of this company; returns it, or None if there is none.
+        ValueError if the company would be left without an active admin. A new status ends every session of the user."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            team = s.scalars(select(User).where(User.company == self.company).with_for_update()).all()
+            u = next((x for x in team if x.username == username), None)
+            if u is None:
+                return None
+            admins = [x.username for x in team if (x.role, x.status) == ("logistics_admin", "active")]
+            after = (fields.get("role", u.role), fields.get("status", u.status))
+            if admins == [u.username] and after != ("logistics_admin", "active"):
+                raise ValueError("a company needs at least one active admin: make someone else admin first")
+            for k, v in fields.items():
+                setattr(u, k, v)
+            if u.role != "driver":
+                u.vehicle_id = None
+            if u.role != "employee":
+                s.execute(delete(TruckAssignment).where(TruckAssignment.company == self.company,
+                                                        TruckAssignment.username == u.username))
+            if "status" in fields:
+                s.execute(delete(Login).where(Login.username == u.username))
+            out = self._user_dict(u)
+        self.logins_changed()
+        return out
 
     def get_user(self, username):
         """Platform: any account by its username, with the password hash. Only for signing in."""
@@ -336,14 +384,17 @@ class Store:
         u = self.get_user(username)
         return u if u and u["company"] == self.company else None
 
-    def set_password(self, username, password_hash):
-        """Also ends every session of that user."""
+    def set_password(self, username, password_hash, temporary=False, instead_of=None):
+        """Also ends every session of that user. temporary: they must choose their own at the next sign-in.
+        instead_of: only if this is still the saved hash (someone else may just have reset it). True if saved."""
         with self.wlock, Session(self.engine) as s, s.begin():
-            u = s.get(User, username)
-            if u is not None:
-                u.password_hash = password_hash
-                s.execute(delete(Login).where(Login.username == u.username))
+            u = s.get(User, username, with_for_update=True)
+            if u is None or (instead_of and u.password_hash != instead_of):
+                return False
+            u.password_hash, u.must_change_password = password_hash, temporary
+            s.execute(delete(Login).where(Login.username == u.username))
         self.logins_changed()
+        return True
 
     def list_users(self):
         with Session(self.engine) as s:
@@ -356,11 +407,17 @@ class Store:
         disabled account): auth.Sessions then forgets what it has cached."""
         self.logins["version"] = object()
 
-    def add_login(self, token_hash, username, company, now, expires):
+    def add_login(self, token_hash, username, company, now, expires, password_hash=None):
+        """False if the account was disabled, or its password (hash) changed, since the sign-in was checked."""
         with self.wlock, Session(self.engine) as s, s.begin():
+            if username is not None:
+                u = s.get(User, username, with_for_update=True)
+                if u is None or u.status != "active" or (password_hash and u.password_hash != password_hash):
+                    return False
             s.execute(delete(Login).where(Login.expires_at <= now))          # clean up the expired ones
             s.add(Login(token_hash=token_hash, username=username, company=company, created_at=now, seen_at=now,
                         expires_at=expires))
+            return True
 
     def get_login(self, token_hash):
         """The session and its account as it is now (user None: a guest, or the account is gone), or None."""

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { FlaskConical, LogOut, MonitorX, Moon, Search, Sparkles, Sun, Pause, Play, Gauge, Presentation } from 'lucide-react'
+import { FlaskConical, KeyRound, LogOut, MonitorX, Moon, Search, Sparkles, Sun, Pause, Play, Gauge, Presentation } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { Switch } from '@/components/ui/switch'
@@ -9,10 +9,11 @@ import type { FleetState, User } from '@/lib/types'
 import { Logo, Panel } from './fm'
 import { VehicleGlyph } from './VehicleSymbols'
 
-export type Page = 'overview' | 'shift' | 'map' | 'fleet' | 'orders' | 'activity' | 'reports' | 'settings' | 'gtm'
+export type Page = 'overview' | 'companies' | 'shift' | 'map' | 'fleet' | 'orders' | 'activity' | 'reports' | 'settings' | 'gtm'
 
 const NAV: { id: Page; label: string; show?: (u: User) => boolean }[] = [
   { id: 'overview', label: 'Overview', show: u => u.role === 'superadmin' },
+  { id: 'companies', label: 'Companies', show: u => u.role === 'superadmin' },
   { id: 'shift', label: 'My shift', show: u => u.role === 'employee' },
   { id: 'map', label: 'Map' }, { id: 'fleet', label: 'Fleet' }, { id: 'orders', label: 'Orders' },
   { id: 'activity', label: 'AI activity' }, { id: 'reports', label: 'Reports', show: u => can.history(u.role) },
@@ -44,7 +45,7 @@ function StatusPills({ state }: { state: FleetState }) {
   )
 }
 
-export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEvent, onWhatIf, onControl, theme, onTheme, onLogout, onLogoutAll, extra,
+export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEvent, onWhatIf, onControl, theme, onTheme, onLogout, onLogoutAll, onChangePassword, extra,
   lite, liteAuto, liteReason, onLite, onLiteReset, onTour }: {
   onTour?: () => void
   state: FleetState | null
@@ -60,6 +61,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
   onTheme: () => void
   onLogout: () => void
   onLogoutAll?: () => void
+  onChangePassword?: () => void
   extra?: ReactNode
   lite: boolean
   liteAuto: boolean
@@ -250,6 +252,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
           <DropdownMenuSeparator />
           {!liteAuto && <DropdownMenuItem onSelect={onLiteReset} className="rounded-[10px]"><Gauge className="size-4" />Lite mode: let FleetMind decide</DropdownMenuItem>}
           {onTour && <DropdownMenuItem onSelect={onTour} className="rounded-[10px]"><Presentation className="size-4" />Demo tour (5 min)</DropdownMenuItem>}
+          {onChangePassword && <DropdownMenuItem onSelect={onChangePassword} className="rounded-[10px]"><KeyRound className="size-4" />Change password</DropdownMenuItem>}
           <DropdownMenuItem onSelect={onLogout} className="rounded-[10px]"><LogOut className="size-4" />Sign out</DropdownMenuItem>
           {onLogoutAll && <DropdownMenuItem onSelect={onLogoutAll} className="rounded-[10px]"><MonitorX className="size-4" />Log out on all devices</DropdownMenuItem>}
         </DropdownMenuContent>

@@ -18,7 +18,8 @@ import { AiTeam } from '@/components/AiTeam'
 import { VehicleSheet } from '@/components/VehicleSheet'
 import { WhatIfDialog, type WhatIfStart } from '@/components/WhatIf'
 import { Tour } from '@/components/Tour'
-import { ApprovalDialog, LogoutAllDialog, MessageDialog } from '@/components/Dialogs'
+import { ApprovalDialog, ChangePasswordDialog, LogoutAllDialog, MessageDialog } from '@/components/Dialogs'
+import { ForcedPasswordChange, PASSWORD_TEXT } from '@/components/ChangePassword'
 import { Chat } from '@/components/Chat'
 import { VehicleSymbols } from '@/components/VehicleSymbols'
 import { Btn } from '@/components/fm'
@@ -31,9 +32,10 @@ import { FleetPage } from '@/pages/Fleet'
 import { ActivityPage } from '@/pages/Activity'
 import { ShiftPage } from '@/pages/Shift'
 import { OverviewPage } from '@/pages/Overview'
+import { CompaniesPage } from '@/pages/Companies'
 import { SettingsPage } from '@/pages/Settings'
 
-const PAGES: Page[] = ['overview', 'shift', 'map', 'fleet', 'orders', 'activity', 'reports', 'settings', 'gtm']
+const PAGES: Page[] = ['overview', 'companies','shift', 'map', 'fleet', 'orders', 'activity', 'reports', 'settings', 'gtm']
 /** null = your home screen: My shift for dispatchers, the map for everyone else. */
 const pageFromHash = (): Page | null => {
   const p = location.hash.replace(/^#\/?/, '') as Page
@@ -61,11 +63,11 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [booting, setBooting] = useState(true)
   const { theme, toggle } = useTheme()
-  const feed = useFleet(!!user && user.role !== 'driver')
+  const feed = useFleet(!!user && user.role !== 'driver' && !user.must_change_password)
   const s = feed.state
   const [pageChoice, setPageState] = useState<Page | null>(pageFromHash)
   const home: Page = user?.role === 'employee' ? 'shift' : user?.role === 'superadmin' ? 'overview' : 'map'
-  const notMine = (pageChoice === 'shift' && user?.role !== 'employee') || (pageChoice === 'overview' && user?.role !== 'superadmin')
+  const notMine = (pageChoice === 'shift' && user?.role !== 'employee') || ((pageChoice === 'overview' || pageChoice === 'companies') && user?.role !== 'superadmin')
     || (pageChoice === 'settings' && user?.role !== 'logistics_admin')
   const page: Page = !pageChoice || notMine ? home : pageChoice
   const [selected, setSelected] = useState<string | null>(null)
@@ -80,6 +82,7 @@ export default function App() {
   const [chat, setChat] = useState<{ open: boolean; q: { text: string; key: number } | null }>({ open: false, q: null })
   const [newOrder, setNewOrder] = useState(false)
   const [askLogoutAll, setAskLogoutAll] = useState(false)
+  const [askPassword, setAskPassword] = useState(false)
   const liteMode = useLite()
   const lite = liteMode.lite
   const top = useRef<HTMLDivElement>(null)
@@ -88,7 +91,7 @@ export default function App() {
   // ---- sign-in ----
   useEffect(() => {
     me().then(u => { setUser(u); setBooting(false) })
-    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false) })
+    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false); setAskPassword(false) })
   }, [])
   useEffect(() => {
     if (user?.role === 'driver') location.replace('driver.html' + location.search)   // drivers get the phone page
@@ -231,6 +234,8 @@ export default function App() {
   if (booting) return null
   if (!user) return <><VehicleSymbols /><Login onSignedIn={setUser} /></>
   if (user.role === 'driver') return null
+  const signOut = async () => { await logout(); setUser(null) }
+  if (user.must_change_password) return <ForcedPasswordChange user={user} onDone={setUser} onSignOut={signOut} />
 
   const alerts = s ? serviceAlerts(s).filter(a => !dismissed.has(a.key)) : []
   const sheetPad = vehicle ? (lite ? 120 : 260) : 40
@@ -259,7 +264,7 @@ export default function App() {
             onEvent={type => write('/api/event', { type, vehicle_id: selected }, 'Event started. Watch the AI team.')}
             onWhatIf={() => setWhatIf(selected ? { kind: 'breakdown', vehicle: selected } : { kind: 'breakdown' })}
             onControl={(action, value) => write('/api/control', { action, value })}
-            theme={theme} onTheme={toggle} onLogout={async () => { await logout(); setUser(null) }}
+            theme={theme} onTheme={toggle} onLogout={signOut} onChangePassword={user.role === 'guest' ? undefined : () => setAskPassword(true)}
             onLogoutAll={user.role === 'guest' ? undefined : () => setAskLogoutAll(true)} />
           {(feed.offline || alerts.length > 0) && (
             <div className={cn('mx-auto mt-2 flex w-[min(640px,calc(100%-24px))] flex-col gap-2', lite && 'mt-3')}>
@@ -295,7 +300,8 @@ export default function App() {
             {page === 'gtm' && can.gtm(role) && <GtmPage />}
             {page === 'reports' && can.history(role) && <ReportsPage state={s} onSettings={() => setPage('settings')} />}
             {page === 'overview' && role === 'superadmin' && <OverviewPage state={s} />}
-            {page === 'settings' && can.admin(role) && <SettingsPage state={s} />}
+            {page === 'companies' && role === 'superadmin' && <CompaniesPage />}
+            {page === 'settings' && can.admin(role) && <SettingsPage state={s} me={user.username} />}
             {page === 'shift' && (
               <ShiftPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onReview={a => setApprovalId(a.id)}
                 onAttention={onAttention} onMessage={setMsgFor} />
@@ -340,6 +346,8 @@ export default function App() {
       <MessageDialog vehicle={msgFor} driver={s?.vehicles.find(v => v.id === msgFor)?.driver ?? 'the driver'}
         onClose={() => setMsgFor(null)}
         onSend={async text => { const r = await write(`/api/vehicles/${encodeURIComponent(msgFor!)}/message`, { text }, 'Message sent'); if (r) setMsgFor(null) }} />
+      {askPassword && <ChangePasswordDialog user={user} onClose={() => setAskPassword(false)}
+        onDone={u => { setUser(u); setAskPassword(false); toast.success(PASSWORD_TEXT.done) }} />}
       {askLogoutAll && <LogoutAllDialog onClose={() => setAskLogoutAll(false)}
         onConfirm={async () => {
           try { await logoutAll(); setAskLogoutAll(false); setUser(null) }

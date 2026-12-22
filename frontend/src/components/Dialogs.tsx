@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Copy } from 'lucide-react'
+import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { TEAM, eur } from '@/lib/fleet'
-import type { Approval } from '@/lib/types'
+import type { Approval, User } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { PASSWORD_TEXT, PasswordForm } from './ChangePassword'
 import { Badge, Btn } from './fm'
 
 const box = 'glass max-w-[520px] rounded-[22px] border-0 p-6 text-ink sm:max-w-[520px]'
@@ -56,6 +59,89 @@ export function ApprovalDialog({ approval, onClose, onDecide }: {
             </Btn>
           </div>
         ) : <p className="rounded-[14px] bg-chip p-3 text-[13px] font-semibold">{a.blocked_reason}</p>}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** A small form. An error from onSubmit is shown in it; onSubmit closes the dialog itself. */
+export function FormDialog({ title, help, submit, danger, onClose, onSubmit, children }: {
+  title: string
+  help: string
+  submit: string
+  danger?: boolean
+  onClose: () => void
+  onSubmit: () => Promise<void>
+  children?: ReactNode
+}) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  return (
+    <Dialog open onOpenChange={o => { if (!o && !busy) onClose() }}>
+      <DialogContent className={cn(box, 'max-h-full overflow-y-auto')}>
+        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{title}</DialogTitle>
+        <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">{help}</DialogDescription>
+        <form className="flex flex-col gap-3" onSubmit={async e => {
+          e.preventDefault()
+          setBusy(true)
+          setErr(null)
+          try { await onSubmit() } catch (x) { setErr(x instanceof Error ? x.message : String(x)) } finally { setBusy(false) }
+        }}>
+          {children}
+          {err && <p role="alert" className="text-[13px] font-semibold text-act-text">{err}</p>}
+          <div className="mt-1 flex gap-2.5">
+            <Btn type="button" size="lg" disabled={busy} onClick={onClose}>Cancel</Btn>
+            <Btn type="submit" tone={danger ? 'danger' : 'primary'} size="lg" className="flex-1" disabled={busy}>{submit}</Btn>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function ConfirmDialog({ confirm, onConfirm, ...p }: {
+  title: string; help: string; confirm: string; danger?: boolean; onClose: () => void; onConfirm: () => Promise<void>
+}) {
+  return <FormDialog {...p} submit={confirm} onSubmit={onConfirm} />
+}
+
+export interface NewPassword { name: string; username: string; password: string }
+
+/** Shown once: the server keeps only a hash. A click beside it doesn't close it, so it isn't lost by accident. */
+export function TemporaryPasswordDialog({ name, username, password, onClose }: NewPassword & { onClose: () => void }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <Dialog open onOpenChange={o => { if (!o) onClose() }}>
+      <DialogContent className={box} onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()}>
+        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">Temporary password for {name}</DialogTitle>
+        <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
+          Give it to them yourself. It is shown only now. They choose their own password when they sign in.
+        </DialogDescription>
+        <dl className="rounded-[14px] bg-chip p-4 text-[14px]">
+          <dt className="text-[13px] text-muted-ink">Username</dt>
+          <dd className="font-bold break-all select-all">{username}</dd>
+          <dt className="mt-2 text-[13px] text-muted-ink">Temporary password</dt>
+          <dd className="font-mono text-[20px] font-bold break-all select-all">{password}</dd>
+        </dl>
+        <div className="flex flex-wrap gap-2.5">
+          <Btn size="lg" onClick={async () => {
+            try { await navigator.clipboard.writeText(password); setCopied(true) }
+            catch { toast.error('Couldn’t copy it. Select the password and copy it yourself.') }
+          }}><Copy className="size-4" />{copied ? 'Copied' : 'Copy password'}</Btn>
+          <Btn tone="primary" size="lg" className="flex-1" onClick={onClose}>Done</Btn>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function ChangePasswordDialog({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: (u: User) => void }) {
+  return (
+    <Dialog open onOpenChange={o => { if (!o) onClose() }}>
+      <DialogContent className={box}>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{PASSWORD_TEXT.title}</DialogTitle>
+        <DialogDescription className="text-[14px] text-muted-ink">{PASSWORD_TEXT.help}</DialogDescription>
+        <PasswordForm user={user} onDone={onDone} onCancel={onClose} />
       </DialogContent>
     </Dialog>
   )

@@ -9,6 +9,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
 import { api, ApiError, logout, logoutAll, me, onLoginRequired } from '@/lib/api'
 import type { DriverHours, User } from '@/lib/types'
+import { PasswordForm } from '@/components/ChangePassword'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
 import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
@@ -87,6 +88,7 @@ export default function DriverApp() {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)   // null = form closed
   const [askLogoutAll, setAskLogoutAll] = useState(false)
+  const [askPassword, setAskPassword] = useState(false)
   const flushing = useRef(false)
 
   useEffect(() => { document.documentElement.lang = lang }, [lang])
@@ -94,7 +96,7 @@ export default function DriverApp() {
 
   useEffect(() => {
     me().then(u => { setUser(u); setBooting(false) })
-    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false) })
+    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false); setAskPassword(false) })
   }, [])
 
   const refresh = useCallback(async () => {
@@ -132,7 +134,7 @@ export default function DriverApp() {
   }, [refresh, t.sent])
 
   useEffect(() => {
-    if (!user || user.role !== 'driver') return
+    if (!user || user.role !== 'driver' || user.must_change_password) return     // what waits on the phone keeps waiting
     refresh()
     flush()
     const timer = window.setInterval(() => { refresh(); flush() }, 3000)
@@ -206,6 +208,20 @@ export default function DriverApp() {
       ))}
     </div>
   )
+
+  if (user.must_change_password || askPassword) {
+    const forced = !!user.must_change_password
+    return (
+      <Shell>
+        <Header title={forced ? t.pw.forcedTitle : t.pw.title} sub="" right={langBtn} />
+        <section className="mx-4 flex flex-col gap-3 rounded-[18px] bg-[var(--fm-solid)] p-4">
+          <p className="text-[14px] text-[var(--fm-park-text)]">{forced ? t.pw.forcedHelp : t.pw.help}</p>
+          <PasswordForm user={user} text={t.pw} onDone={u => { setUser(u); setAskPassword(false); toast.success(t.pw.done) }}
+            onCancel={async () => { if (forced) { await logout(); setUser(null) } else setAskPassword(false) }} />
+        </section>
+      </Shell>
+    )
+  }
 
   if (!d) {
     return <Shell><Header title={t.loading} sub="" right={langBtn} />{offline && <OfflineNote t={t} queued={queue.length} />}</Shell>
@@ -359,6 +375,7 @@ export default function DriverApp() {
       ) : (
         <div className="mx-auto mb-4 flex flex-wrap justify-center gap-x-5 text-[13px] font-bold text-muted-ink">
           <button onClick={async () => { await logout(); setUser(null) }} className="min-h-11 underline">{t.signOut}</button>
+          <button onClick={() => setAskPassword(true)} className="min-h-11 underline">{t.pw.title}</button>
           <button onClick={() => setAskLogoutAll(true)} className="min-h-11 underline">{t.signOutAll}</button>
         </div>
       )}
