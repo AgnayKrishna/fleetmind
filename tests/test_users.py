@@ -344,6 +344,15 @@ def test_a_new_company_from_creation_to_a_working_dispatcher():
         tenants._t.pop(cid)
 
 
+def test_the_screens_are_in_both_apps():
+    from tests.test_frontend import bundle
+    for needle in ("Add a user", "reset-password","It is shown only now", "Create the first admin", "Choose your own password",
+                   "/api/auth/password", "must_change_password"):
+        assert needle in bundle()[1], needle
+    for needle in ("Choose your own password", "Izvēlies savu paroli", "Придумайте свой пароль", "Mainīt paroli", "Сменить пароль"):
+        assert needle in bundle("/driver.html")[1], needle
+
+
 def test_the_demo_accounts_and_their_seeding(tmp_path):
     st = Store(f"sqlite:///{tmp_path / 'fm.db'}")
     app_module.seed_demo_users(st, env={})
