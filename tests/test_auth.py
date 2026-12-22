@@ -36,6 +36,8 @@ def client_for(username=None):
 def test_passwords_are_hashed_with_salt():
     h1, h2 = auth.hash_password("secret"), auth.hash_password("secret")
     assert h1 != h2 and "secret" not in h1 and h1.startswith("pbkdf2_sha256$")
+    real = re.search(r"^_ITER = ([\d_]+)$", Path(auth.__file__).read_text(encoding="utf-8"), re.M)
+    assert int(real.group(1)) >= 200_000                  # conftest lowers it for the tests only
     assert auth.verify_password("secret", h1) and not auth.verify_password("wrong", h1)
     assert not auth.verify_password("secret", "garbage")
     stored = store.get_user("admin")["password_hash"]
