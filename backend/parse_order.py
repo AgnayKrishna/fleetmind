@@ -62,8 +62,9 @@ PALLETS = re.compile(r"(\d+)\s*(?:euro ?)?(?:pallets?|paletes?|palet\w*|палл
 URGENT = re.compile(r"\b(?:urgent\w*|asap|as soon as possible|rush|express|steidz\w*|срочн\w*)\b")
 DEADLINE = re.compile(r"\b(?:by|before|until|till|no later than|latest|lidz|до|не позднее)\s*(\d{1,2})[:.](\d{2})\b")
 COMPANY = re.compile(r"\b(SIA|AS|UAB|OÜ|OU|OOO|ООО)\s+[\"“'«]?([A-ZĀČĒĢĪĶĻŅŠŪŽА-Я][\w&.\- ]{1,40}?)[\"”'»]?(?=[,.\n]|$| -| \()")
-FROM_LINE = re.compile(r"^\s*(?:from|no|от)\s*:\s*\"?([^<\n\"]{2,60}?)\"?\s*(?:<[^>]*>)?\s*$", re.I | re.M)
-SIGN_OFF = re.compile(r"^\s*(?:best regards|kind regards|regards|thanks|thank you|br|ar cie\w+|paldies|с уважением|спасибо)[,!.]*\s*$\n\s*([^\n]{2,60})", re.I | re.M)
+# [ \t] where a line starts or ends, not \s: that runs over empty lines, and a message of only those took seconds
+FROM_LINE = re.compile(r"^[ \t]*(?:from|no|от)[ \t]*:\s*\"?([^<\n\"]{2,60}?)\"?\s*(?:<[^>]*>)?\s*$", re.I | re.M)
+SIGN_OFF = re.compile(r"^[ \t]*(?:best regards|kind regards|regards|thanks|thank you|br|ar cie\w+|paldies|с уважением|спасибо)[,!.]*[ \t]*$\n\s*([^\n]{2,60})", re.I | re.M)
 
 CARGO_WORDS = [
     (r"fertili|mesl|удобрен", "fertiliser bags"),
