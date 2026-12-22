@@ -1,0 +1,4 @@
+-r requirements.txt
+# A real PostgreSQL for the tests (no installation needed). Without it the PostgreSQL tests are skipped.
+pixeltable-pgserver>=0.7
+playwright>=1.49

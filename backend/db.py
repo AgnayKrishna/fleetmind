@@ -1,4 +1,4 @@
-"""SQLite storage (SQLAlchemy) so orders, approvals, agent decisions and GTM leads survive restarts.
+"""Storage (SQLAlchemy: PostgreSQL, or SQLite locally and in tests) so orders, approvals, agent decisions and GTM leads survive restarts.
 
 The simulation itself is unchanged: it keeps running in memory. A background thread copies
 new and changed orders, approvals and decision log lines into the database every couple of
@@ -6,7 +6,8 @@ seconds (Store.sync). After a restart the live sim starts fresh as before, but t
 kept, order / approval numbers carry on where they stopped, and approvals that were still
 pending are marked "expired" (their actions belonged to the old run and can't be applied).
 
-DATABASE_URL overrides the location (default: sqlite file backend/fleetmind.db, not in git).
+DATABASE_URL picks the database (postgresql://... on the live site). Default: the SQLite file backend/fleetmind.db,
+not in git. The tables are made and changed by migrations: see backend/migrate.py.
 """
 import json
 import os
@@ -16,8 +17,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, Boolean, Float, Integer, String, Text, create_engine, func, inspect, select, text
+from sqlalchemy import JSON, Boolean, Float, Integer, TypeDecorator, create_engine, func, select
+from sqlalchemy import String as _String
+from sqlalchemy import Text as _Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+from . import migrate
 
 DEFAULT_URL = f"sqlite:///{Path(__file__).resolve().parent / 'fleetmind.db'}"
 DECISION_KINDS = ("decision", "llm", "approval", "alert", "gtm")   # log lines worth keeping
@@ -27,8 +32,37 @@ def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+class String(TypeDecorator):
+    """Text that always fits. PostgreSQL refuses NUL characters and text longer than the column (SQLite doesn't), and
+    one such value would stop every later save, so both are cut here."""
+    impl, cache_ok = _String, True
+
+    def process_bind_param(self, value, dialect):
+        return value if value is None else str(value).replace("\x00", "")[:self.impl.length]
+
+
+class Text(TypeDecorator):
+    impl, cache_ok = _Text, True
+
+    def process_bind_param(self, value, dialect):
+        return value if value is None else str(value).replace("\x00", "")
+
+
+def _to_json(value):
+    return json.dumps(value).replace("\\u0000", "")
+
+
 class Base(DeclarativeBase):
     pass
+
+
+def make_engine(url=None):
+    url = migrate.normal_url(url or os.getenv("DATABASE_URL") or DEFAULT_URL)
+    if url.startswith("sqlite"):
+        return create_engine(url, json_serializer=_to_json, connect_args={"check_same_thread": False, "timeout": 15})
+    # pre_ping and recycle: hosts close idle connections, and a database restart must not break the app
+    return create_engine(url, json_serializer=_to_json, pool_pre_ping=True, pool_recycle=300, pool_size=10,
+                         max_overflow=10, connect_args={"connect_timeout": 10})
 
 
 class Order(Base):
@@ -190,11 +224,8 @@ def _fingerprint(d):
 
 class Store:
     def __init__(self, url=None):
-        url = url or os.getenv("DATABASE_URL") or DEFAULT_URL
-        self.engine = create_engine(url, connect_args={"check_same_thread": False, "timeout": 15}
-                                    if url.startswith("sqlite") else {})
-        Base.metadata.create_all(self.engine)
-        self._migrate()
+        self.engine = make_engine(url)
+        migrate.upgrade(self.engine)
         self.run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         self.wlock = threading.Lock()    # one writer at a time
         self.slock = threading.Lock()    # one sync at a time (background thread + API)
@@ -207,14 +238,6 @@ class Store:
             # approvals left pending by the previous run can't be applied any more
             for a in s.scalars(select(Approval).where(Approval.state == "pending")):
                 a.state, a.updated_at = "expired", _now()
-
-    def _migrate(self):
-        """Add columns that newer versions introduced to a database made by an older one."""
-        insp = inspect(self.engine)
-        have = {c["name"] for c in insp.get_columns("approvals")}
-        if "decided_by" not in have:
-            with self.engine.begin() as con:
-                con.execute(text("ALTER TABLE approvals ADD COLUMN decided_by VARCHAR(120)"))
 
     # ---------- users ----------
     def seed_users(self, users, hasher):

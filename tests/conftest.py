@@ -46,3 +46,34 @@ def _the_background_simulation_stands_still():
     with world.lock:
         world.paused = True
     yield
+
+
+@pytest.fixture(scope="session")
+def pg_server():
+    """A real PostgreSQL in a temporary folder (requirements-dev.txt), or the one in TEST_POSTGRES_URL."""
+    given = os.getenv("TEST_POSTGRES_URL")
+    if given:
+        yield given
+        return
+    pgserver = pytest.importorskip("pixeltable_pgserver")
+    server = pgserver.get_server(tempfile.mkdtemp(prefix="fm-pg-"))
+    yield server.get_uri()
+    server.cleanup()
+
+
+@pytest.fixture
+def pg_url(pg_server):
+    """A new, empty PostgreSQL database for one test."""
+    import uuid
+
+    from sqlalchemy import create_engine, make_url, text
+
+    from backend.migrate import normal_url
+    base, name = make_url(normal_url(pg_server)), f"fm_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(base, isolation_level="AUTOCOMMIT")
+    with admin.connect() as con:
+        con.execute(text(f"CREATE DATABASE {name}"))
+    yield base.set(database=name).render_as_string(hide_password=False)
+    with admin.connect() as con:
+        con.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
+    admin.dispose()
