@@ -449,10 +449,12 @@ interface Draft {
   dropoff: { key: string; name: string; said: string; check: boolean } | null
   weight: number | null; weight_estimated: boolean; cargo: string; urgent: boolean; deadline: string | null
   customer: string | null; found: string[]; missing: string[]; ready: boolean; check: string[]
+  suggestions: { field: 'pickup' | 'dropoff' | 'weight' | 'cargo' | 'deadline' | 'customer'; value: string | number; label: string; quote: string }[]
 }
+const FIELD_NAMES = { pickup: 'Pickup', dropoff: 'Drop-off', weight: 'Weight', cargo: 'Cargo', deadline: 'Deadline', customer: 'Customer' }
 
-/** Orders from pasted text: read an email or message (simple rules on the server, no paid AI), check the draft,
- *  then Create order. Nothing is created before that button. */
+/** Orders from pasted text: read an email or message (simple rules on the server; Claude only suggests what they
+ *  couldn't read, if it is on), check the draft, then Create order. Nothing is created before that button. */
 function PasteOrderDialog({ places, initial, onClose, onCreate }: {
   places: { key: string; name: string }[]
   initial?: string
@@ -496,8 +498,24 @@ function PasteOrderDialog({ places, initial, onClose, onCreate }: {
         {draft && <>
           <section aria-label="What FleetMind read" className="rounded-[14px] bg-[var(--fm-solid)] p-3 text-[13px] leading-[1.55]">
             {draft.found.length > 0 && <ul className="list-disc pl-5">{draft.found.map(x => <li key={x}>{x}</li>)}</ul>}
-            {draft.missing.length > 0 && <p className="mt-1 font-bold text-watch-text">Not in the message: {draft.missing.join(', ')}. Fill it in below.</p>}
+            {draft.missing.length > 0 && <p className="mt-1 font-bold text-watch-text">{draft.suggestions.length > 0 ? 'Not clear' : 'Not in the message'}: {draft.missing.join(', ')}. Fill it in below.</p>}
           </section>
+          {draft.suggestions.length > 0 && (
+            <section aria-label="AI suggestions" className="flex flex-col gap-2 rounded-[14px] border border-line p-3 text-[13px]">
+              <p className="font-bold">AI suggestions. Check each one against the message.</p>
+              {draft.suggestions.map(s => {
+                const used = f[s.field] === String(s.value)
+                return (
+                  <div key={s.field} className="flex items-center justify-between gap-3">
+                    <span className="min-w-0 break-words"><b>{FIELD_NAMES[s.field]}: {s.label}</b>
+                      <span className="block text-muted-ink">“{s.quote}”</span></span>
+                    <Btn type="button" disabled={used} aria-label={`Use ${FIELD_NAMES[s.field]}: ${s.label}`}
+                      onClick={() => setF(x => ({ ...x, [s.field]: String(s.value) }))}>{used ? 'Used' : 'Use'}</Btn>
+                  </div>
+                )
+              })}
+            </section>
+          )}
           <form className="grid grid-cols-2 gap-3" onSubmit={async e => {
             e.preventDefault()
             if (!valid) return
