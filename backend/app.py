@@ -9,7 +9,6 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -18,7 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AfterValidator, BaseModel
+from pydantic import BaseModel
 
 from . import (auth, invoices, llm, parse_order, photos, quotes, report, services, setup_import, telegram_bot,
                whatif)
@@ -27,9 +26,6 @@ from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
 from .sim import clock_str
 from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
-from .untrusted import plain
-
-Text = Annotated[str, AfterValidator(plain)]      # one line that people typed: no control or invisible characters
 
 # The map's worker is docs/assets/maplibre-gl-worker-*.mjs. Browsers refuse a module worker that isn't
 # served as JavaScript, and some systems' MIME tables don't know .mjs.
@@ -77,7 +73,7 @@ login_limiter = auth.LoginLimiter()
 for _t in tenants.all():
     _t.start()
     _t.world.add_log("Orchestrator", f"FleetMind online with {len(_t.world.vehicles)} vehicles. Agent mode: "
-                     f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'rules engine, Claude API for exceptions'}.get(llm.status()['mode'], 'rules engine')}.")
+                     f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'Claude API (Sonnet + Haiku)'}.get(llm.status()['mode'], 'rules engine')}.")
 gtm.start()   # drafts only leads that have no saved draft yet
 
 
@@ -280,11 +276,11 @@ def me(request: Request):
 
 # ---------- driver phone view ----------
 class ProofIn(BaseModel):
-    receiver: Text | None = None
+    receiver: str | None = None
     signed: bool = False
     photos: int = 0          # how many photos the driver took (the images go up separately: POST /api/driver/photo)
     damaged: bool = False
-    note: Text | None = None
+    note: str | None = None
 
 
 class DriverActionIn(BaseModel):
@@ -293,7 +289,7 @@ class DriverActionIn(BaseModel):
 
 
 class ProblemIn(BaseModel):
-    note: Text = ""
+    note: str = ""
 
 
 def _driver_vehicle(t, request):
@@ -380,7 +376,7 @@ def driver_problem(p: ProblemIn, request: Request):
 
 # ---------- companies (FleetMind staff) ----------
 class CompanyIn(BaseModel):
-    name: Text
+    name: str
     mode: str = "live"          # live (its own fleet, starts empty) | simulation (the sample fleet)
 
 
@@ -564,7 +560,7 @@ def actions(request: Request):
 
 
 class UndoIn(BaseModel):
-    reason: Text | None = None      # why: kept as company memory
+    reason: str | None = None       # why: kept as company memory
     ask_first: bool = False         # company admin: this kind of action needs approval from now on
 
 
@@ -973,7 +969,7 @@ def company_memory(request: Request):
 
 class SettingsIn(BaseModel):
     approval_limit_eur: float | None = None
-    company_name: Text | None = None
+    company_name: str | None = None
     pricing_diesel_eur_l: float | None = None
     pricing_electricity_eur_kwh: float | None = None
     pricing_driver_eur_h: float | None = None
@@ -981,7 +977,7 @@ class SettingsIn(BaseModel):
     pricing_toll_van_eur_km: float | None = None
     pricing_margin_pct: float | None = None
     ask_first: list[str] | None = None     # action kinds that need approval (World.ACTION_KINDS)
-    company_address: Text | None = None
+    company_address: str | None = None
     company_reg_no: str | None = None
     company_vat_no: str | None = None
     telegram_on: bool | None = None
@@ -1098,7 +1094,7 @@ def _user_view(t, u):
 
 
 def _person_name(name):
-    return plain(name, 120)
+    return " ".join(name.split())[:120]
 
 
 def _no_such_user():
@@ -1258,11 +1254,11 @@ class OrderIn(BaseModel):
     pickup: str
     dropoff: str
     weight: int
-    cargo: Text | None = None
+    cargo: str | None = None
     priority: str = "normal"
     price_eur: float | None = None     # company admin only; default: the quote
     deadline: str | None = None        # "HH:MM"; default: the usual time window
-    customer: Text | None = None
+    customer: str | None = None
 
 
 class ParseIn(BaseModel):
@@ -1274,7 +1270,7 @@ class AssignIn(BaseModel):
 
 
 class MessageIn(BaseModel):
-    text: Text
+    text: str
 
 
 @app.post("/api/orders")
@@ -1308,9 +1304,7 @@ def parse_order_text(request: Request, p: ParseIn):
     t = request.state.tenant
     if len(p.text) > 5000:
         return JSONResponse({"ok": False, "error": "paste at most 5000 characters"}, status_code=422)
-    with t.world.lock:
-        places = dict(t.world.locations)
-    return {"ok": True, "draft": parse_order.suggest(p.text, parse_order.parse(p.text, places), places, t.id)}
+    return {"ok": True, "draft": parse_order.parse(p.text, t.world.locations)}
 
 
 @app.get("/api/orders/board")
