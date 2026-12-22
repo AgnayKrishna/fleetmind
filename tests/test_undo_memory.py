@@ -170,14 +170,15 @@ def test_ask_first_makes_a_low_risk_decision_an_approval():
 
 
 def test_agents_get_the_reasons_next_time(monkeypatch):
-    aid = reversible("reroute")
-    client_for("admin").post(f"/api/actions/{aid}/undo", json={"reason": "Drivers know a faster local road"})
-    prompts = []
+    aid = reversible("assign")
+    client_for("admin").post(f"/api/actions/{aid}/undo", json={"reason": "This driver doesn't know the port"})
+    prompts, opts = [], [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]
     monkeypatch.setattr(llm, "enabled", lambda: True)
     monkeypatch.setattr(llm, "ask_json", lambda prompt, role=None: prompts.append(prompt) or None)
-    team._decide("traffic", "Test traffic 3", {"zone": "x"}, "Route Agent", [{"id": "go", "label": "Reroute"}],
-                 {"id": "go", "why": "faster"}, [], lambda c: "low", lambda c: None, kind="reroute")
-    assert prompts and all("Drivers know a faster local road" in p for p in prompts)
+    for now in (None, lambda: {"a": "low", "b": "low"}):               # only an exception goes to Claude
+        team._decide("urgent_order", "Test order", {}, "Dispatch Agent", opts, {"id": "a", "why": "faster"}, [],
+                     lambda c: "low", lambda c: None, kind="assign", now=now)
+    assert len(prompts) == 1 and "This driver doesn't know the port" in prompts[0]
 
 
 def test_service_trips_ask_first():

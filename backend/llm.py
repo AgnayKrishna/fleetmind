@@ -3,16 +3,26 @@ or through the Claude API with the official anthropic SDK (a paid API key).
 
 AGENT_MODE env var:
   auto   (default) use Claude Code if the `claude` command exists, else rules
-  claude force Claude Code
-  api    Claude API with ANTHROPIC_API_KEY from the environment (never committed).
-         Sonnet for the Orchestrator and GTM, Haiku for the specialists. A failed call
-         returns None, so the caller falls back to its rules answer. Tokens and an
-         estimated cost are logged for every call.
+  claude force Claude Code: the owner's own demo. Also answers the chat and writes the GTM drafts
+  api    Claude API with ANTHROPIC_API_KEY from the environment (never committed). Only for exceptions
+         (breakdowns, conflicts, messy orders), and only through ai.py: checked output, timeouts and a daily
+         cost cap per company. Without the key everything runs on rules
   rules  never call an LLM (use this on Railway)
 
-API settings: API_ORCHESTRATOR_MODEL (default claude-sonnet-5-5), API_SPECIALIST_MODEL
-(default claude-haiku-5-5), API_MAX_TOKENS (1024), and prices in USD per million tokens
-API_PRICE_<ROLE>_IN / _OUT (defaults below are estimates; check the current price list).
+This file only carries a request there and an answer back. What is asked, what an answer may do and what it may cost
+is in ai.py. Nothing here logs a prompt or an answer.
+
+API settings: API_ORCHESTRATOR_MODEL (decisions, default claude-sonnet-5-5), API_SPECIALIST_MODEL (order messages, default
+claude-haiku-5-5), API_MAX_TOKENS (2048, thinking included), API_EFFORT (low; empty for a model without effort), and,
+only if the price list below is out of date, API_PRICE_<ROLE>_IN / _OUT in USD per million tokens.
+
+Docs read 2026-12-22, checked again 2026-12-23:
+  models   https://platform.claude.com/docs/en/models/overview
+  prices   https://platform.claude.com/docs/en/about-claude/pricing
+  answers  https://platform.claude.com/docs/en/build-with-claude/structured-outputs (guaranteed to follow the schema up to
+           Claude 5.5; claude-sonnet-5-6 costs the same but may miss it, so 5.5 stays the default)
+  effort   https://platform.claude.com/docs/en/build-with-claude/effort
+  the CLI  https://code.claude.com/docs/en/cli-reference
 """
 import glob
 import json
@@ -23,19 +33,20 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections import deque
+from collections import deque, namedtuple
 
 MODELS = {"orchestrator": os.getenv("ORCHESTRATOR_MODEL", "sonnet"),
           "specialist": os.getenv("SPECIALIST_MODEL", "haiku")}
 API_MODELS = {"orchestrator": os.getenv("API_ORCHESTRATOR_MODEL", "claude-sonnet-5-5"),
               "specialist": os.getenv("API_SPECIALIST_MODEL", "claude-haiku-5-5")}
-# USD per million tokens (input, output). Estimates: set the env vars to the current prices.
-API_PRICES = {"orchestrator": (float(os.getenv("API_PRICE_ORCHESTRATOR_IN", "3")),
-                               float(os.getenv("API_PRICE_ORCHESTRATOR_OUT", "15"))),
-              "specialist": (float(os.getenv("API_PRICE_SPECIALIST_IN", "1")),
-                             float(os.getenv("API_PRICE_SPECIALIST_OUT", "5")))}
-API_MAX_TOKENS = int(os.getenv("API_MAX_TOKENS", "1024"))
-TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT", "120"))
+# USD per million tokens (input, output), standard prices. Haiku 5.5 costs more above 100,000 tokens; ai.py sends far less.
+PRICES = {"claude-fable-5-2": (8, 40), "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20), "claude-opus-5": (5, 25),
+          "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10), "claude-sonnet-5": (2, 10),
+          "claude-sonnet-4-6": (3, 15), "claude-haiku-5-5": (0.10, 0.50), "claude-haiku-4-5": (1, 5)}
+UNKNOWN_PRICE = (15, 75)       # a model that isn't listed counts as the dearest one, so the cap still holds
+API_MAX_TOKENS = int(os.getenv("API_MAX_TOKENS", "2048"))
+API_EFFORT = os.getenv("API_EFFORT", "low").strip()
+TIMEOUT = int(os.getenv("CLAUDE_TIMEOUT", "60"))
 
 log = logging.getLogger("fleetmind.llm")
 _status = {"mode": "rules", "claude_path": None, "calls": 0, "errors": 0, "last_error": None,
@@ -66,7 +77,7 @@ def _find_claude():
 def _make_client():
     """Official SDK client. The key is read from ANTHROPIC_API_KEY by the SDK; it is never logged."""
     import anthropic
-    return anthropic.Anthropic(timeout=TIMEOUT, max_retries=1)
+    return anthropic.Anthropic(max_retries=0)        # ai.py gives every call its timeout and decides about a retry
 
 
 def init():
@@ -111,7 +122,12 @@ def public_status():
 
 
 def enabled():
-    return _status["mode"] in ("claude", "api")
+    """Free questions (chat, GTM drafts): only with the owner's own subscription, never on the paid API."""
+    return _status["mode"] == "claude"
+
+
+def api_ready():
+    return _status["mode"] == "api" and _client is not None
 
 
 def model_label(role):
@@ -121,49 +137,79 @@ def model_label(role):
     return f"Claude {MODELS[role].capitalize()} via Claude Code"
 
 
+def prices(role):
+    """USD per million tokens (input, output) of this role's API model."""
+    listed = PRICES.get(API_MODELS[role], UNKNOWN_PRICE)
+    return tuple(float(os.getenv(f"API_PRICE_{role.upper()}_{way}") or p) for way, p in zip(("IN", "OUT"), listed))
+
+
 def estimate_cost(role, input_tokens, output_tokens):
-    p_in, p_out = API_PRICES[role]
+    p_in, p_out = prices(role)
     return (input_tokens * p_in + output_tokens * p_out) / 1_000_000
 
 
-def _ask_api(prompt, role):
-    model = API_MODELS[role]
+Reply = namedtuple("Reply", "text stop_reason input_tokens output_tokens")     # tokens None: the usage is not known
+
+
+class CallFailed(Exception):
+    """outcome: "timeout" or "error". retry: worth one more try. billed: Anthropic may still charge for it."""
+    def __init__(self, outcome, why, retry=False, billed=True):
+        super().__init__(why)
+        self.outcome, self.why, self.retry, self.billed = outcome, why, retry, billed
+
+
+def send(system, prompt, schema, role, timeout):
+    """One Claude API request, no retry. The answer is JSON that should follow the schema; ai.py checks it."""
+    import anthropic
+    config = {"format": {"type": "json_schema", "schema": schema}} | ({"effort": API_EFFORT} if API_EFFORT else {})
     try:
-        msg = _client.messages.create(model=model, max_tokens=API_MAX_TOKENS,
-                                      messages=[{"role": "user", "content": prompt}])
-        text = "".join(getattr(b, "text", "") for b in msg.content if getattr(b, "type", "") == "text").strip()
-        u = msg.usage
-        tin, tout = int(getattr(u, "input_tokens", 0) or 0), int(getattr(u, "output_tokens", 0) or 0)
-        cost = estimate_cost(role, tin, tout)
-        rec = {"model": model, "role": role, "input_tokens": tin, "output_tokens": tout,
-               "cost_usd": round(cost, 6), "stop_reason": getattr(msg, "stop_reason", None)}
-        with _lock:
-            _status["calls"] += 1
-            _status["usage"]["input_tokens"] += tin
-            _status["usage"]["output_tokens"] += tout
-            _status["usage"]["cost_usd"] += cost
-            _calls.append(rec)
-        log.info("Claude API %s (%s): %d in / %d out tokens, about $%.5f", model, role, tin, tout, cost)
-        return text or None
-    except Exception as e:  # noqa: BLE001 - any failure -> caller uses its rules answer
-        with _lock:
-            _status["calls"] += 1
+        msg = _client.messages.create(model=API_MODELS[role], max_tokens=API_MAX_TOKENS, system=system, timeout=timeout,
+                                      messages=[{"role": "user", "content": prompt}], output_config=config)
+    except anthropic.APITimeoutError:
+        raise CallFailed("timeout", "no answer in time", retry=True) from None
+    except anthropic.APIStatusError as e:
+        code = e.status_code
+        raise CallFailed("error", f"HTTP {code}", retry=code in (408, 409, 429) or code >= 500,
+                         billed=code >= 500 and code != 529) from None
+    except anthropic.APIConnectionError:
+        raise CallFailed("error", "no connection", retry=True) from None
+    except Exception as e:  # noqa: BLE001 - the caller falls back to the rules
+        raise CallFailed("error", type(e).__name__) from None
+    texts = [b.text for b in msg.content if getattr(b, "type", "") == "text"]
+    u = getattr(msg, "usage", None)
+    tin = [getattr(u, k, None) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")]
+    tout = getattr(u, "output_tokens", None)
+    known = tin[0] is not None and tout is not None
+    return Reply(texts[-1] if texts else "", getattr(msg, "stop_reason", None),
+                 sum(int(x or 0) for x in tin) if known else None, int(tout) if known else None)
+
+
+def record(role, tin=0, tout=0, cost=0.0, error=None):
+    """Totals since the start, for FleetMind's own staff (status). error: a short reason, never a prompt or an answer."""
+    with _lock:
+        _status["calls"] += 1
+        if error:
             _status["errors"] += 1
-            _status["last_error"] = f"{type(e).__name__}: {e}"[:300]
-        log.warning("Claude API call failed (%s), falling back to rules: %s", model, type(e).__name__)
-        return None
+            _status["last_error"] = error[:300]
+        _status["usage"]["input_tokens"] += tin
+        _status["usage"]["output_tokens"] += tout
+        _status["usage"]["cost_usd"] += cost
+        _calls.append({"model": API_MODELS[role], "role": role, "input_tokens": tin, "output_tokens": tout,
+                       "cost_usd": round(cost, 6), "error": error})
+
+
+# No tools, no MCP servers, no skills: a hijacked answer is only text. "" switches every built-in tool off.
+CLI_FLAGS = ["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
 
 
 def ask(prompt: str, role: str = "specialist") -> str | None:
-    """Send one prompt to Claude (Code CLI or API). Returns text or None on failure."""
+    """Send one prompt to Claude Code (your subscription). Returns text, or None on failure and in every other mode."""
     if not enabled():
         return None
-    if _status["mode"] == "api":
-        return _ask_api(prompt, role)
     env = dict(os.environ)
     # Make sure the CLI uses the subscription login, never a billed API key.
     env.pop("ANTHROPIC_API_KEY", None)
-    cmd = [_status["claude_path"], "-p", "--output-format", "json", "--model", MODELS[role]]
+    cmd = [_status["claude_path"], "-p", "--output-format", "json", "--model", MODELS[role], *CLI_FLAGS]
     try:
         res = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
                              timeout=TIMEOUT, cwd=_workdir, env=env)
