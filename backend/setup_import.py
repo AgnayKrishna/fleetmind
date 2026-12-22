@@ -16,13 +16,17 @@ import csv
 import io
 import re
 import zipfile
+import zlib
 from xml.etree import ElementTree as ET
 
 from .data import DEPOTS, LOCATIONS, VEHICLE_DIMENSIONS, VEHICLE_TYPES
+from .untrusted import plain
 
 KINDS = ("depots", "vehicles", "drivers")
 MAX_BYTES = 1_000_000
 MAX_ROWS = 500
+MAX_COLS = 100
+MAX_PART = 10_000_000       # bytes of one unpacked part of an Excel file: a tiny zip can unpack to gigabytes
 
 # column -> other names people use in their spreadsheets (compared lower case, spaces/_/- ignored)
 COLUMNS = {
@@ -105,7 +109,10 @@ def read_csv(data):
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
     except csv.Error:          # one column, or the sniffer can't tell: Latvian Excel uses ";"
         dialect = _Semicolon if sample.count(";") > sample.count(",") else csv.excel
-    return [row for row in csv.reader(io.StringIO(text), dialect)]
+    try:
+        return [row[:MAX_COLS] for row in csv.reader(io.StringIO(text), dialect)]
+    except csv.Error:
+        raise ValueError("the file can't be read as CSV: check the quotes (\") in it")
 
 
 class _Semicolon(csv.excel):
@@ -124,17 +131,27 @@ def _col_index(ref):
     return n - 1
 
 
+def _xml(z, name):
+    """One part of the Excel file. Never one that is huge or defines its own entities: Excel doesn't write those."""
+    if z.getinfo(name).file_size > MAX_PART:
+        raise ValueError("the Excel file is too big when unpacked; keep only the sheet with the list")
+    raw = z.read(name)
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or b"\0" in raw[:100]:        # \0: UTF-16, which could hide them
+        raise ET.ParseError("not an Excel part")
+    return ET.fromstring(raw)
+
+
 def read_xlsx(data):
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
         names = set(z.namelist())
         shared = []
         if "xl/sharedStrings.xml" in names:
-            for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", _NS):
+            for si in _xml(z, "xl/sharedStrings.xml").findall("m:si", _NS):
                 shared.append("".join(t.text or "" for t in si.iter(f"{{{_NS['m']}}}t")))
         sheet = _first_sheet(z, names)
-        root = ET.fromstring(z.read(sheet))
-    except (zipfile.BadZipFile, KeyError, ET.ParseError):
+        root = _xml(z, sheet)
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, RuntimeError, EOFError, zlib.error):    # damaged or locked
         raise ValueError("this doesn't look like an Excel .xlsx file; save it as .xlsx or .csv and try again")
     rows = []
     for r in root.iter(f"{{{_NS['m']}}}row"):
@@ -142,7 +159,8 @@ def read_xlsx(data):
         for c in r.findall("m:c", _NS):
             t, v = c.get("t"), c.find("m:v", _NS)
             if t == "s" and v is not None:
-                val = shared[int(v.text)] if v.text and int(v.text) < len(shared) else ""
+                n = int(v.text) if re.fullmatch(r"[0-9]{1,9}", v.text or "") else len(shared)
+                val = shared[n] if n < len(shared) else ""
             elif t == "inlineStr":
                 val = "".join(x.text or "" for x in c.iter(f"{{{_NS['m']}}}t"))
             elif t == "b" and v is not None:
@@ -151,7 +169,8 @@ def read_xlsx(data):
                 val = v.text if v is not None and v.text is not None else ""
                 if re.fullmatch(r"-?\d+\.0+", val):
                     val = val.split(".")[0]           # Excel stores 12000 as 12000.0
-            cells[_col_index(c.get("r"))] = val
+            if (i := _col_index((c.get("r") or "")[:10])) < MAX_COLS:       # a cell in column ZZZZZZ would fill the memory
+                cells[i] = val
         if cells:
             rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
     return rows
@@ -160,9 +179,9 @@ def read_xlsx(data):
 def _first_sheet(z, names):
     """Path of the workbook's first sheet (workbook.xml order), falling back to sheet1.xml."""
     try:
-        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        wb = _xml(z, "xl/workbook.xml")
         first = wb.find("m:sheets/m:sheet", _NS)
-        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        rels = _xml(z, "xl/_rels/workbook.xml.rels")
         target = next(r.get("Target") for r in rels if r.get("Id") == first.get(_REL))
         path = target.lstrip("/") if target.startswith("/") else "xl/" + target
         if path in names:
@@ -213,7 +232,7 @@ def check(kind, table, known=None):
         if col and col not in columns:
             columns[col] = i
         elif str(table[0][i]).strip():
-            ignored.append(str(table[0][i]).strip())
+            ignored.append(plain(table[0][i], 60))
     missing = [c for c in REQUIRED[kind] if c not in columns]
     if missing:
         errors.append({"row": 1, "column": None, "message": "missing column" + ("s" if len(missing) > 1 else "")
@@ -226,7 +245,7 @@ def check(kind, table, known=None):
     seen = {}
     depot_keys = dict(known["depots"])
     for n, raw in body:
-        cell = {c: str(raw[i]).strip() if i < len(raw) else "" for c, i in columns.items()}
+        cell = {c: plain(raw[i], 200) if i < len(raw) else "" for c, i in columns.items()}
         errs_before = len(errors)
 
         def err(col, msg):

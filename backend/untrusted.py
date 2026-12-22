@@ -18,7 +18,7 @@ MAX_ITEMS, MAX_DEPTH = 100, 6
 _INVISIBLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef]")
 _EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+")
 _PHONE = re.compile(r"\+\d[\d ()\-]{6,18}\d|(?<!\d)[26]\d(?:[ -]?\d{3}){2}(?!\d)")       # +371 ..., 29 123 456
-_SUSPICIOUS = re.compile(r"[<>{}\[\]`@\\|]|://|www\.|\b[\w-]{2,}\.[a-z]{2,}\b|^[=+\-]", re.I)
+_SUSPICIOUS = re.compile(r"[<>{}\[\]`@\\|]|://|www\.|\b[\w-]+\.[a-z]{2,}\b|^[=+\-]", re.I)
 
 
 def plain(text, limit=None, lines=False):

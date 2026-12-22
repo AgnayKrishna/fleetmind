@@ -2,6 +2,10 @@
 paid API, and no side effects: the draft only becomes an order when a person checks it and presses
 Create order (POST /api/orders). English, Latvian and Russian.
 
+If the rules can't find something an order needs, suggest() asks Claude for the open fields (ai.py), when it is on.
+Its answers are suggestions next to the draft, each with the words of the message it comes from; the draft itself
+stays as the rules read it until a person takes a suggestion over. Never a price.
+
 What it reads:
 - places (the app's known places, incl. Latvian case endings and Russian names) and which one is the
   pickup or the drop-off ("from X to Y", "no X uz Y", "из X в Y", "load at", "deliver to"...);
@@ -14,7 +18,9 @@ What it reads:
 import re
 import unicodedata
 
+from . import ai
 from .data import LOCATIONS
+from .untrusted import plain
 
 PALLET_KG = 400      # estimate when only a pallet count is given
 
@@ -131,7 +137,7 @@ def _number(s, unit):
 def parse(text, places=None):
     """places: {key: (name, lat, lon)} of the company; a place it added itself is found by its name."""
     places = LOCATIONS if places is None else places
-    text = (text or "")[:5000]
+    text = plain(text, 5000, lines=True)
     t = _norm(text)
     if len(t) != len(text):       # rare letters whose lower case is longer: quote from the normalised text
         text = t
@@ -173,7 +179,8 @@ def parse(text, places=None):
     if weight is None and pal:
         weight, estimated = int(pal.group(1)) * PALLET_KG, True
         found.append(f"Weight: about {weight:,} kg, estimated from {pal.group(1)} pallets x {PALLET_KG} kg")
-    if weight is not None and not 1 <= weight <= 40000:
+    impossible = weight is not None and not 1 <= weight <= 40000
+    if impossible:
         found.append(f"Weight {weight:,} kg is more than one truck carries (40 t); split it into several orders")
         weight = None
     if weight is None:
@@ -183,6 +190,7 @@ def parse(text, places=None):
     cargo = next((name for pat, name in CARGO_WORDS if re.search(pat, t)), None)
     if pal and cargo in (None, "pallets of groceries") and not re.search(r"grocer|food|partik|продукт", t):
         cargo = f"{pal.group(1)} pallets"
+    no_cargo = not cargo
     if cargo:
         found.append(f"Cargo: {cargo}")
     else:
@@ -210,7 +218,28 @@ def parse(text, places=None):
         found.append(f"Customer: {customer}")
 
     ready = draft["pickup"] is not None and draft["dropoff"] is not None and weight is not None
+    unread = {"pickup": not draft["pickup"], "dropoff": not draft["dropoff"], "weight": weight is None and not impossible,
+              "cargo": no_cargo, "deadline": not deadline, "customer": not customer}
     return {"pickup": draft["pickup"], "dropoff": draft["dropoff"], "weight": weight, "weight_estimated": estimated,
             "cargo": cargo, "urgent": urgent, "deadline": deadline, "customer": customer,
             "found": found, "missing": missing, "ready": ready,
-            "check": [x for x in ("pickup", "dropoff") if draft[x] and draft[x]["check"]] + (["weight"] if estimated else [])}
+            "check": [x for x in ("pickup", "dropoff") if draft[x] and draft[x]["check"]] + (["weight"] if estimated else []),
+            "open": [f for f, yes in unread.items() if yes], "suggestions": []}
+
+
+NEEDED = {"pickup", "dropoff", "weight", "cargo"}       # an order without a deadline or customer is a normal one
+
+
+def suggest(text, draft, places=None, company=None):
+    """The draft with Claude's suggestions for its open fields: [{"field", "value", "label", "quote"}]. Nothing else in
+    it changes. No call if the rules found everything an order needs. Takes seconds: never call it under world.lock."""
+    places = LOCATIONS if places is None else places
+    if not NEEDED & set(draft["open"]):
+        return draft
+    got = ai.read_order(company, text, draft["open"], {k: v[0] for k, v in places.items()}).value or {}
+    ends = {r: (draft[r] or {}).get("key") or got.get(r, {}).get("value") for r in ("pickup", "dropoff")}
+    if ends["pickup"] == ends["dropoff"]:                # the same place twice: one of them is wrong
+        got = {f: s for f, s in got.items() if f not in ends}
+    label = {"pickup": lambda k: places[k][0], "dropoff": lambda k: places[k][0], "weight": lambda kg: f"{kg:,} kg"}
+    return draft | {"suggestions": [{"field": f, "value": s["value"], "label": label.get(f, str)(s["value"]),
+                                     "quote": s["quote"]} for f, s in got.items()]}

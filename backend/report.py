@@ -14,6 +14,8 @@ Sources (all saved per ISO week by backend/db.py, so a restart doesn't lose the 
 import csv
 import io
 
+from .untrusted import csv_cell
+
 # Minutes a dispatcher typically spends doing one of these by hand (FleetMind's estimate, said in the report):
 # finding a free, right-sized truck and calling the driver; checking traffic and sending a new route;
 # booking a service slot; writing to a customer about a delay.
@@ -65,15 +67,18 @@ def build(week, events, autonomy, kinds, company, simulated=True):
 def to_csv(r):
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\r\n")
-    w.writerow([f"FleetMind savings report: {r['company']}", f"week {r['week']} ({r['from']} to {r['to']})"])
+
+    def row(*cells):
+        w.writerow([csv_cell(c) for c in cells])        # a name can't become a formula
+    row(f"FleetMind savings report: {r['company']}", f"week {r['week']} ({r['from']} to {r['to']})")
     if r.get("note"):
-        w.writerow([r["note"]])
-    w.writerow([])
-    w.writerow(["Figure", "Value", "Unit", "Sample data", "Based on", "How it was worked out"])
+        row(r["note"])
+    row()
+    row("Figure", "Value", "Unit", "Sample data", "Based on", "How it was worked out")
     for f in r["figures"]:
-        w.writerow([f["label"], f["value"], f["unit"], "yes" if f["sample"] else "no", f["basis"], f["how"]])
-    w.writerow([])
-    w.writerow(["Kind of decision", "Handled automatically", "Minutes each by hand", "Minutes saved"])
+        row(f["label"], f["value"], f["unit"], "yes" if f["sample"] else "no", f["basis"], f["how"])
+    row()
+    row("Kind of decision", "Handled automatically", "Minutes each by hand", "Minutes saved")
     for k in r["by_kind"]:
-        w.writerow([k["label"], k["auto"], k["minutes_each"], k["minutes"]])
+        row(k["label"], k["auto"], k["minutes_each"], k["minutes"])
     return "﻿" + out.getvalue()          # BOM: Excel opens it as UTF-8
