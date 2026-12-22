@@ -3,6 +3,7 @@ Pure functions: they get the file, the company's vehicles and what is already sa
 
   preview("fuel", ...)     card transactions. Fuel goes in "rows"; AdBlue, washing, tolls and so on in "other".
   preview("mileage", ...)  odometer readings.
+  hide_money(...)          any of these results without prices, for everyone but the company admin.
   summary(...)             per vehicle and period: litres, cost, km, L/100 km and cost per km, or the reason why not.
 
 Every row has a stable "key": save it with a unique rule per company, pass the saved keys to the next preview, and
@@ -10,6 +11,7 @@ the same or an overlapping file adds nothing. Only the last 4 digits of a card n
 
 It follows setup_import.py (same upload size, same error list), but reads Excel files as a stream with limits, so a
 small file that unpacks to gigabytes is refused. Formulas are never run and links to other files are never opened.
+Rows with an error are left out, the good ones can be saved. Driver names are never read.
 """
 import csv
 import hashlib
@@ -17,7 +19,6 @@ import io
 import re
 import unicodedata
 import zipfile
-import zlib
 from datetime import date, datetime, timedelta
 from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
@@ -117,6 +118,9 @@ VAT_RATES = {5, 7, 9, 12, 19, 20, 21, 22, 23, 24, 25, 25.5, 27}
 _LOOKALIKE = str.maketrans("АВЕКМНОРСТУХ", "ABEKMHOPCTYX")     # Cyrillic letters typed in a number plate
 
 
+NO_RESULT = "(formula without a saved result)"
+
+
 class Num(str):
     """A number cell of an Excel file: the point is always the decimal sign, and a date is a day count."""
 
@@ -128,7 +132,7 @@ def _plain(s):
 
 
 def _norm(s):
-    return re.sub(r"[\s_\-./(),:;*#№\[\]\"']+", "", _plain(s))
+    return re.sub(r"[\s_\-./(),:;*#№·•∙⋅\[\]\"']+", "", _plain(s))
 
 
 _NAMES = {kind: {_norm(a): col for col, names in cols.items() for a in names} for kind, cols in COLUMNS.items()}
@@ -186,10 +190,14 @@ def read_csv(data):
     return rows
 
 
+class _Refused(ValueError):
+    """Our own clear message about an Excel file."""
+
+
 class _Part:
     """Base of the small stream readers: no tree in memory, and no DOCTYPE (that is where entity tricks live)."""
     def doctype(self, *_):
-        raise ValueError("the Excel file contains a DOCTYPE, which Excel never writes; save it again as .xlsx")
+        raise _Refused("the Excel file contains a DOCTYPE, which Excel never writes; save it again as .xlsx")
 
     def start(self, tag, attrs):
         self.open(tag.rsplit("}", 1)[-1], attrs)
@@ -284,7 +292,7 @@ class _Sheet(_Text):
 
     def value(self, text):
         if not text:                      # a formula is never calculated here: only Excel's saved result is read
-            return "(formula without a saved result)" if self.formula else ""
+            return NO_RESULT if self.formula else ""
         if self.kind == "s":
             i = int(text) if re.fullmatch(r"[0-9]{1,9}", text) else -1
             return self.shared[i].strip() if 0 <= i < len(self.shared) else ""
@@ -304,7 +312,7 @@ def _parse(z, name, target):
         while chunk := f.read(65536):
             size += len(chunk)
             if size > MAX_PART:
-                raise ValueError("the Excel file unpacks to far too much data; save only the needed rows and try again")
+                raise _Refused("the Excel file unpacks to far too much data; save only the needed rows and try again")
             parser.feed(chunk)
     return parser.close()
 
@@ -324,8 +332,9 @@ def read_xlsx(data):
                 path = "xl/worksheets/sheet1.xml"
             shared = _parse(z, "xl/sharedStrings.xml", _Strings()).items if "xl/sharedStrings.xml" in names else []
             return _parse(z, path, _Sheet(shared)).rows, book.d1904
-    except (zipfile.BadZipFile, KeyError, ET.ParseError, zlib.error, EOFError, RuntimeError, NotImplementedError,
-            LookupError):
+    except _Refused:
+        raise
+    except Exception:                    # a damaged zip raises almost anything: zlib, struct, seek and encoding errors
         raise ValueError("this doesn't look like an Excel .xlsx file; save it as .xlsx or .csv and try again")
 
 
@@ -334,13 +343,13 @@ def safe_text(raw, limit=80):
     """Text that is safe to keep, show and export: no control characters, no card number, and a leading = + - @
     gets a ' in front, so a spreadsheet shows it as text instead of running it."""
     s = "".join(" " if unicodedata.category(c)[0] == "C" else c for c in str(raw or ""))
-    s = re.sub(r"[0-9](?:[ \-]?[0-9]){11,}", lambda m: "*" + re.sub(r"[^0-9]", "", m.group())[-4:], s)
     s = " ".join(s.split())
+    s = re.sub(r"[0-9](?:[ .\-\u2010-\u2015/_]{0,3}[0-9]){11,}", lambda m: "*" + re.sub(r"[^0-9]", "", m.group())[-4:], s)
     return ("'" + s if s[:1] in tuple("=+-@＝＋－＠") else s)[:limit]
 
 
 _UNITS = (r"(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|huf|ron|bgn|uah|rub|byn|€|\$|£|zł|zl|₽|₴|руб|"
-          r"l|ltr|litri|litres|liters|л|литров|kwh|квтч|km|км|%)\.?")
+          r"l|ltr|litri|litres|liters|л|литров|kwh|квт[·*]?ч|km|км|%)\.?")
 _GROUPED = re.compile(r"([0-9]{1,3})([ '.,])[0-9]{3}(?:\2[0-9]{3})*(?:([.,])[0-9]+)?")
 
 
@@ -351,7 +360,7 @@ def _bare(raw):
     for _ in range(2):                                     # -12 EUR, EUR -12, 12-, (12)
         s = re.sub(rf"^{_UNITS}\s*|\s*{_UNITS}$", "", s).strip()
         if len(s) > 1 and (s[0] == "-" or s[-1] == "-" or s[0] + s[-1] == "()") and not neg:
-            neg, s = True, s.strip("-() ")
+            neg, s = True, (s[1:] if s[0] == "-" else s[:-1] if s[-1] == "-" else s[1:-1]).strip()
     return neg, s
 
 
@@ -454,7 +463,8 @@ def _time_cell(raw):
 
 # ---------------- vehicles, products and cards ----------------
 def _plate(s):
-    return re.sub(r"[^A-Z0-9]", "", str(s or "").upper().translate(_LOOKALIKE))
+    """Without spaces, dashes and case. Every letter stays, so a plate with a strange one matches no vehicle."""
+    return re.sub(r"[\W_]+", "", str(s or "").upper().translate(_LOOKALIKE))
 
 
 class _Vehicles:
@@ -502,6 +512,22 @@ def _key(*parts):
     return hashlib.sha256("|".join("" if p is None else str(p) for p in parts).encode()).hexdigest()[:32]
 
 
+# ---------------- hiding money ----------------
+MONEY = ("amount", "net", "vat", "vat_rate", "currency", "cost", "costs", "other_costs", "cost_per_km")
+
+
+def hide_money(x):
+    """A copy without any money, for everyone but the company admin. x: a preview, a row, a summary or a list of them.
+    The errors and warnings about money columns stay, without their text, because that can name a price."""
+    if isinstance(x, (list, tuple)):
+        return [hide_money(i) for i in x]
+    if not isinstance(x, dict):
+        return x
+    if "message" in x and x.get("column") in MONEY:
+        return x | {"message": "a problem with the money in this row: ask the company admin"}
+    return {k: hide_money(v) for k, v in x.items() if k not in MONEY}
+
+
 # ---------------- the preview ----------------
 def _find_header(table, kind):
     """(index of the header row, {column: position}, {column: header text}, ignored names, currency in a header)"""
@@ -511,7 +537,7 @@ def _find_header(table, kind):
         for pos, text in enumerate(cells):
             h = _norm(text)
             col = _NAMES[kind].get(h)
-            if not col and (m := re.fullmatch(r"(.+?)(eur|usd|gbp|pln|sek|nok|dkk|rub|€)", h)):    # "Summa, EUR"
+            if not col and (m := re.fullmatch(r"(.+?)(eur|usd|gbp|chf|pln|sek|nok|dkk|czk|huf|ron|bgn|uah|rub|byn|руб|[€$£₽₴])", h)):    # "Summa, EUR"
                 col = _NAMES[kind].get(m[1])
                 if col in ("amount", "net"):
                     currency = currency or _currency(m[2])
@@ -567,6 +593,8 @@ def preview(kind, filename, data, vehicles, now, *, readings=None, existing_keys
         raise ValueError("the decimal sign must be a comma or a point")
     if currency not in CURRENCIES:
         raise ValueError(f"unknown currency {safe_text(currency, 10)}")
+    if isinstance(now, datetime) and now.tzinfo:
+        now = now.astimezone(RIGA).replace(tzinfo=None)
     if not isinstance(now, datetime):
         now = datetime(now.year, now.month, now.day, 23, 59)
     table, d1904 = read_table(filename, data)
@@ -612,10 +640,15 @@ def preview(kind, filename, data, vehicles, now, *, readings=None, existing_keys
         else:
             seen[row["key"]] = n
             good.append(row)
-    bad = _check_odometers(good, readings or {}, out["errors"])
+    bad = _check_odometers(good, readings or {}, out["errors" if kind == "mileage" else "warnings"])
     for row in good:
-        if row["_row"] not in bad:
-            out["rows" if row.get("category", "fuel") == "fuel" else "other"].append(row)
+        if row["_row"] in bad:
+            if kind == "mileage":
+                continue
+            row["odometer_km"] = None
+        out["rows" if row.get("category", "fuel") == "fuel" else "other"].append(row)
+    if kind == "fuel":
+        _check_consumption(out["rows"], ctx["vehicles"].all, out["warnings"])
     if ctx["no_currency"]:
         out["warnings"].insert(0, {"row": head_row, "column": "currency",
                                    "message": f"some rows name no currency: {currency} is used"})
@@ -644,6 +677,9 @@ def _file_sign(body, columns):
     return signs.pop() if len(signs) == 1 else None
 
 
+LEFT_EMPTY = ". The purchase is kept, its odometer is left empty"
+
+
 def _check_row(n, cell, ctx):
     """One checked row. Problems go to the error list; the caller drops a row that added an error."""
     out = ctx["out"]
@@ -654,7 +690,7 @@ def _check_row(n, cell, ctx):
     def warn(col, msg):
         out["warnings"].append({"row": n, "column": col, "message": msg})
 
-    def num(col, whole=False):
+    def num(col, whole=False, bad=err):
         if not cell.get(col):
             return None
         try:
@@ -663,14 +699,18 @@ def _check_row(n, cell, ctx):
             out["needs"]["decimal"] = True
             err(col, str(e))
         except ValueError:
-            err(col, f"{LABELS.get(col, col)} must be a number, not \"{safe_text(cell[col], 30)}\"")
+            said = NO_RESULT if cell[col] == NO_RESULT else f"\"{safe_text(cell[col], 30)}\""
+            bad(col, f"{LABELS.get(col, col)} must be a number, not {said}")
         return None
 
     row = {"_row": n, "vehicle_id": _row_vehicle(cell, ctx["vehicles"], err)}
     row["date"], row["time"] = _row_date(cell, ctx, err)
-    km = num("odometer", whole=True)
+    # a driver's typing mistake at the pump doesn't make the purchase wrong: it stays, without the odometer
+    bad_km = err if ctx["kind"] == "mileage" else lambda col, msg: warn(col, msg + LEFT_EMPTY)
+    km = num("odometer", True, bad_km)
     if km is not None and not 0 <= km <= MAX_KM:
-        err("odometer", f"odometer must be between 0 and {MAX_KM}")
+        bad_km("odometer", f"odometer must be between 0 and {MAX_KM}")
+        km = None
     if ctx["kind"] == "mileage":
         if not cell["odometer"]:
             err("odometer", "odometer is empty")
@@ -694,7 +734,7 @@ def _row_vehicle(cell, vehicles, err):
     if not found:
         return err(col, f"{LABELS.get(col, col)} is empty")
     ids = set().union(*found.values())
-    if not ids:
+    if not ids or not found.get("plate", ids):             # an unknown plate stays unknown, whatever the other column says
         return err(col, f"unknown vehicle {safe_text(cell[col], 20)}: add it to the fleet first")
     if len(ids) > 1:
         return err(col, f"{safe_text(cell[col], 20)} fits more than one vehicle ({', '.join(sorted(ids)[:4])}): "
@@ -758,6 +798,13 @@ def _check_purchase(row, cell, ctx, num, err, warn):
         rate = None
     money = "amount" if cell.get("amount") else "net"
     if not cell.get("amount") and net is not None:
+        if vat is not None and net < 0 < vat:
+            vat = -vat
+        if vat is not None and (abs(vat) > abs(net) * 0.28 + 0.01 or vat * net < 0):
+            warn("vat", "the VAT doesn't fit the amount: left empty")
+            vat = None
+        if vat is None and rate is None and ({"vat", "vat_rate"} & set(cell)):
+            warn("net", "this amount is without VAT")
         amount = net + vat if vat is not None else net * (1 + rate / 100) if rate is not None else net
     if not cell.get("amount") and not cell.get("net"):
         err("amount", "amount is empty")
@@ -845,16 +892,16 @@ def _reading_problem(a, b):
     return None
 
 
-def _check_odometers(rows, readings, errors):
+def _check_odometers(rows, readings, problems):
     """Check each new reading against the saved ones and the good ones before it. Returns the bad row numbers."""
     bad, by_vehicle = set(), {}
     for r in rows:
         if r.get("odometer_km") is not None:
             by_vehicle.setdefault(r["vehicle_id"], []).append((*_stamp(r["date"], r["time"]), r["odometer_km"],
                                                                f"row {r['_row']}", r["_row"]))
-    hint = ". Correct it, or leave the odometer empty" if rows and "category" in rows[0] else ""
+    hint = LEFT_EMPTY if rows and "category" in rows[0] else ""
     for vid, new in by_vehicle.items():
-        saved = [(*_stamp(day), km, "saved reading", None) for day, km in readings.get(vid, ())]
+        saved = [(*_stamp(day), km, "saved reading", None) for day, km in readings.get(vid, ()) if km is not None]
         order = lambda x: (x[0], x[1] or "", x[2])                                               # noqa: E731
         last, later = None, sorted(saved, key=order)
         for x in sorted(saved + new, key=order):
@@ -868,14 +915,36 @@ def _check_odometers(rows, readings, errors):
                 problem = f"is higher than a later reading: {nxt[2]:g} km on {nxt[0]:%d.%m.%Y} (saved reading)"
             if problem:
                 bad.add(x[4])
-                errors.append({"row": x[4], "column": "odometer",
-                               "message": f"odometer {x[2]} {problem}{hint}"})
+                problems.append({"row": x[4], "column": "odometer",
+                                 "message": f"odometer {x[2]} {problem}{hint}"})
             elif last is None or x[2] >= last[2]:
                 last = x
     return bad
 
 
+def _check_consumption(rows, vehicles, warnings):
+    """Warn when the fuel and the km of a vehicle in this file can't both be right. What was in the tank before and
+    after isn't known, so one full tank more or less is always allowed."""
+    by_vehicle = {}
+    for r in rows:
+        by_vehicle.setdefault(r["vehicle_id"], []).append(r)
+    for vid, own in by_vehicle.items():
+        s = _vehicle_summary(vid, own, (), _stamp(min(r["date"] for r in own))[0], _stamp(max(r["date"] for r in own))[0])
+        for name, unit in PER_100KM:
+            if s[name] is None or vehicles[vid].get("unit", unit) != unit:
+                continue
+            tank = (vehicles[vid].get("tank") or 600) / s["km"] * 100
+            lo, hi = CONSUMPTION[unit]
+            if s[name] - tank > hi or s[name] + tank < lo:
+                last = max((r for r in own if r["odometer_km"] is not None), key=lambda r: r["odometer_km"])
+                warnings.append({"row": last["_row"], "column": "odometer", "message":
+                                 f"{vid}: {s[name]:g} {unit} per 100 km over {s['km']} km can't be right: check the "
+                                 "odometer, the quantities and the number plates"})
+
+
 # ---------------- summary ----------------
+PER_100KM = (("l_per_100km", "L"), ("kwh_per_100km", "kWh"))
+CONSUMPTION = {"L": (3, 90), "kWh": (8, 300)}      # per 100 km, from a small van to a heavy truck; outside = a wrong number
 MIN_KM = 100                     # below this, L/100 km says more about the last fill than about the vehicle
 
 
@@ -884,7 +953,7 @@ def summary(rows, start, end, readings=None, vehicle_ids=None):
 
     L/100 km and cost per km use only the fuel bought after the first odometer reading of the period, up to the last
     one: the first fill pays for km driven before it. It is an average, because a tank isn't always filled up.
-    Each value that the data can't support is None, with the reason in "reasons"."""
+    Each value that the data can't support is None, with the reason in "reasons". "warning": an absurd L/100 km."""
     start, end = _stamp(start)[0], _stamp(end)[0]
     if end < start:
         raise ValueError("the period ends before it starts")
@@ -915,11 +984,11 @@ def _vehicle_summary(vid, rows, points, start, end):
             costs[r["currency"]] = round(costs.get(r["currency"], 0) + (r["amount"] or 0), 2)
         return costs
 
-    out = {"vehicle_id": vid, "start": start.isoformat(), "end": end.isoformat(), "fills": len(fuel),
+    out = {"vehicle_id": vid, "start": start.isoformat(), "end": end.isoformat(), "fills": sum(not r.get("refund") for r in fuel),
            "litres": quantity(fuel, "L"), "kwh": quantity(fuel, "kWh"), "costs": money(fuel),
            "other_costs": money(r for r in rows if r.get("category", "fuel") != "fuel"), "cost": None,
            "currency": None, "km": None, "l_per_100km": None, "kwh_per_100km": None, "cost_per_km": None,
-           "reasons": reasons}
+           "warning": None, "reasons": reasons}
     if len(out["costs"]) == 1:
         (out["currency"], out["cost"]), = out["costs"].items()
     else:
@@ -945,10 +1014,12 @@ def _vehicle_summary(vid, rows, points, start, end):
         reasons.update(dict.fromkeys(ratios, why))
         return out
     used = [r for r in fuel if odo[0][0] < at(r["date"], r.get("time")) <= odo[-1][0]]
-    for name, unit in (("l_per_100km", "L"), ("kwh_per_100km", "kWh")):
+    for name, unit in PER_100KM:
         q = quantity(used, unit)
         if q and q > 0:
             out[name] = round(q / out["km"] * 100, 1)
+            if not CONSUMPTION[unit][0] <= out[name] <= CONSUMPTION[unit][1]:
+                out["warning"] = f"{out[name]:g} {unit} per 100 km isn't plausible: check the odometer and the quantities"
         else:
             reasons[name] = f"no {'litres' if unit == 'L' else 'kWh'} bought between the first and the last reading"
     costs = money(used)

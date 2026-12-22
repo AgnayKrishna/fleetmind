@@ -91,6 +91,7 @@ def test_an_old_odometer():
     assert r["status"] == "unknown" and r["odometer_old"] and "60 days old" in r["text"] and r["km_left"] == 20_000
     assert sd.check(OIL, TODAY, 141_000, days_ago(60))["status"] == "overdue"                  # it can only be worse now
     assert sd.check(OIL, TODAY, 120_000, days_ago(10))["status"] == "ok"
+    assert sd.check(OIL, TODAY, 120_000, days_ago(-3))["status"] == "unknown"                  # dated in the future
     pts = [(days_ago(80), 130_000), (days_ago(60), 134_000), (days_ago(40), 138_000)]          # 200 km a day
     r = sd.check(OIL, TODAY, readings=pts)
     assert r["status"] == "due soon" and "probably due soon" in r["text"] and "estimate" in r["text"]

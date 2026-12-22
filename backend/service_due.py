@@ -112,6 +112,8 @@ def check(rule, today, odometer=None, odometer_date=None, readings=(), last=None
         rule = clean_rule({**rule, "last_km": last.get("km"), "last_date": last.get("date")})
     pts = _points(readings, today)
     read_on = _day(odometer_date)
+    if read_on and read_on > today:        # a reading from the future proves nothing
+        read_on = odometer = None
     if odometer is None and pts:
         read_on, odometer = pts[-1]
     age = max(0, (today - read_on).days) if read_on and odometer is not None else 0

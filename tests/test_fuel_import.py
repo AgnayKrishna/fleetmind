@@ -2,9 +2,10 @@
 summary per vehicle. Pure functions, no app and no database."""
 import io
 import json
+import random
 import time
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -197,6 +198,14 @@ def test_plates_match_loosely_but_never_two_vehicles():
     assert fuel("01.12.2026;T9;50;80;EUR", vehicles={v["id"]: v for v in FLEET})["rows"]        # world.vehicles works
 
 
+def test_a_plate_is_never_guessed():
+    fleet = [{"id": "1234"}, {"id": "T9", "plate": "GH-9999"}]
+    one_error(fuel("01.12.2026;Ж1234;50;80;EUR", vehicles=fleet), "plate", "unknown vehicle")       # a letter isn't dropped
+    r = run("date;vehicle;plate;litres;amount;currency\n01.12.2026;T9;ZZ-1;50;80;EUR\n01.12.2026;T9;;50;80;EUR\n", vehicles=fleet)
+    one_error(r, "plate", "unknown vehicle ZZ-1")
+    assert [x["vehicle_id"] for x in r["rows"]] == ["T9"]
+
+
 # ---------------- checks ----------------
 @pytest.mark.parametrize("line,column,words", [
     ("21.12.2026;AB-1234;50;80;EUR", "date", "in the future"),
@@ -213,8 +222,6 @@ def test_plates_match_loosely_but_never_two_vehicles():
     ("01.12.2026;AB-1234;50;;EUR", "amount", "amount is empty"),
     ("01.12.2026;AB-1234;fifty;80;EUR", "litres", "must be a number"),
     ("01.12.2026;AB-1234;50;80;XXX", "currency", "unknown currency"),
-    ("01.12.2026;AB-1234;50;80;EUR;-5", "odometer", "between 0"),
-    ("01.12.2026;AB-1234;50;80;EUR;9000000", "odometer", "between 0"),
     ("01.12.2026;AB-1234;1;99999;EUR;;AdBlue", "amount", "for one purchase")])
 def test_wrong_rows(line, column, words):
     r = fuel(line)
@@ -261,6 +268,24 @@ def test_vat():
     assert r["rows"][0]["vat"] is None and "VAT doesn't fit" in r["warnings"][0]["message"]
     r = run("date;plate;litres;net;currency\n01.12.2026;AB-1234;50;80;EUR\n")
     assert "without VAT" in r["warnings"][0]["message"]
+    r = run(head.format("net;vat") + "01.12.2026;AB-1234;50;80;500;EUR\n02.12.2026;AB-1234;50;80;;EUR\n03.12.2026;AB-1234;-50;-100;21;EUR\n")
+    assert [(x["amount"], x["vat"]) for x in r["rows"]] == [(80, None), (80, None), (-121, -21)]
+    assert sum("is without VAT" in w["message"] for w in r["warnings"]) == 2
+
+
+def test_money_can_be_hidden():
+    r = fuel("01.12.2026;AB-1234;50;81,37;EUR;1000", "02.12.2026;AB-1234;50;7777;EUR", "03.12.2026;AB-1234;50;83,19;EUR;1200")
+    s = fi.summary(r["rows"], "2026-12-01", "2026-12-31")
+    text = json.dumps([fi.hide_money(r), fi.hide_money(s)])
+    for money in ("81.37", "83.19", "7777", "155.54", "164.56", "EUR", "cost"):
+        assert money not in text.replace('"cost" ', ""), money
+    assert fi.hide_money(r)["rows"][0]["quantity"] == 50 and fi.hide_money(s)[0]["l_per_100km"] == 25
+    assert fi.hide_money(r)["errors"][0]["row"] == 3 and r["rows"][0]["amount"] == 81.37           # the original stays
+
+
+def test_the_currency_in_a_russian_header():
+    r = run("Дата;Госномер;Литры;Сумма, руб\n01.12.2026;AB-1234;50;4000\n")
+    assert r["rows"][0]["currency"] == "RUB" and not r["warnings"]
 
 
 # ---------------- odometer ----------------
@@ -287,9 +312,29 @@ def test_two_readings_on_one_day():
     assert "goes backwards" in r["errors"][0]["message"] and r["errors"][0]["row"] == 3
 
 
-def test_fuel_with_a_wrong_odometer_says_how_to_import_it():
-    r = fuel("11.12.2026;AB-1234;50;80;EUR;500", readings={"AB-1234": [("2026-12-10T08:00", 100_000)]})
-    one_error(r, "odometer", "leave the odometer empty")
+@pytest.mark.parametrize("typed,words", [("500", "goes backwards"), ("-5", "between 0"), ("9000000", "between 0"),
+                                         ("abc", "must be a number"), ("190000", "jumps too far")])
+def test_a_purchase_with_a_wrong_odometer_is_kept_without_it(typed, words):
+    r = fuel(f"11.12.2026;AB-1234;50;80;EUR;{typed}", readings={"AB-1234": [("2026-12-10T08:00", 100_000), ("2026-12-09", None)]})
+    assert not r["errors"] and [(x["quantity"], x["odometer_km"]) for x in r["rows"]] == [(50, None)]
+    w, = r["warnings"]
+    assert w["column"] == "odometer" and words in w["message"] and "left empty" in w["message"]
+    one_error(km(f"11.12.2026;AB-1234;{typed}", readings={"AB-1234": [("2026-12-10", 100_000)]}), "odometer", words)
+
+
+def test_absurd_consumption_is_flagged():
+    def said(*lines):
+        r = fuel(*lines)
+        assert len(r["rows"]) == len(lines) and not r["errors"]
+        return [w for w in r["warnings"] if "per 100 km" in w["message"]]
+    w, = said("01.12.2026;CD-5678;70;110;EUR;1000", "02.12.2026;CD-5678;70;110;EUR;1040", "03.12.2026;CD-5678;75;115;EUR;1080",
+              "04.12.2026;CD-5678;75;115;EUR;1120")                                  # 220 L in 120 km
+    assert w["row"] == 5 and "183.3 L per 100 km over 120 km" in w["message"]
+    assert said("01.12.2026;CD-5678;70;110;EUR;1000", "05.12.2026;CD-5678;50;80;EUR;8000")       # 50 L in 7000 km
+    assert not said("01.12.2026;CD-5678;10;16;EUR;1000", "02.12.2026;CD-5678;80;128;EUR;1100")   # a full tank after a small fill
+    assert not said("01.12.2026;AB-1234;400;640;EUR;1000", "04.12.2026;AB-1234;500;800;EUR;2700")
+    s, = fi.summary([buy("2026-12-01", 50, 80, 1000), buy("2026-12-02", 500, 800, 1200)], "2026-12-01", "2026-12-31")
+    assert s["l_per_100km"] == 250 and "isn't plausible" in s["warning"]
 
 
 # ---------------- importing twice ----------------
@@ -404,6 +449,30 @@ def test_card_numbers_never_leave_in_full():
     assert "1111" not in text and "2222" not in text and r["rows"][0]["card_last4"] == "3456"
     assert fi.card_last4("****1234") == "1234" and fi.card_last4("1234********") is None
     assert fi.card_last4(fi.Num("7002111122223456")) is None                      # Excel rounds after 15 digits
+
+
+@pytest.mark.parametrize("card", ["7002\u00a01111\u00a02222\u00a03456", "7002.1111.2222.3456", "7002  1111  2222  3456",
+                                  "7002\u20131111\u20132222\u20133456", "7002/1111/2222/3456", "7002\u200b1111\u200b2222\u200b3456"])
+def test_card_numbers_with_other_separators_are_masked(card):
+    assert fi.safe_text(f"Card {card} used") == "Card *3456 used"
+
+
+def test_damaged_excel_files_give_a_clear_error():
+    good, rnd = xlsx([["Date", "Vehicle", "Km"], [46357, "T9", 5]]), random.Random(1)
+    for _ in range(1500):
+        data = bytearray(good)
+        for _ in range(rnd.randint(1, 6)):
+            data[rnd.randrange(len(data))] = rnd.randrange(256)
+        try:
+            run(bytes(data[:rnd.randrange(4, len(data))] if rnd.random() < 0.2 else data), "mileage", "f.xlsx")
+        except ValueError as e:                                       # never another exception
+            assert "Excel" in str(e), e
+
+
+def test_a_time_with_a_zone_as_now():
+    now = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+    data = b"date;vehicle;km\n20.12.2026 13:30;T9;5\n"                       # 14:00 in Riga
+    assert fi.preview("mileage", "f.csv", data, FLEET, now)["rows"]
 
 
 def test_wrong_options():
