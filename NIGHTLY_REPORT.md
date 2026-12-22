@@ -994,3 +994,19 @@ Newest at the bottom.
 **Questions**
 - The Tonight and Daytime lists have been empty since 2026-12-14. Please add tasks, or move one from Later (LV/RU/EN, phone/tablet/accessibility, frontend walkthrough) into Tonight or Daytime.
 - The open questions from earlier reports still stand: the invoice prefix, the payment term, and where to save each user's language.
+
+## 2026-12-22, finish plan: Block 0 and finish.bat
+
+**Done**
+- Claude Code updated to 2.1.355. `night.bat` and `day.bat` name `claude-opus-5-6`. Both old scheduled tasks are disabled.
+- Flaky tests: they raced with the app's background simulation, which could dispatch a freed order again between two
+  checks. Tests now run with it paused, and Pause in the app takes effect under the world lock.
+- The real companies' sales data is out of git. It loads from `backend/gtm_leads.local.json` and
+  `backend/gtm_drafts.local.json` (ignored), or from `GTM_LEADS` / `GTM_DRAFTS`. The repo has five made-up companies.
+- `finish.bat` works through FINISH_PLAN.md (rules in `scripts/finish_loop.py`). The task "FleetMind Finish Plan" starts
+  it at login until 24 December 18:00 Riga time. To stop it, create a file named `STOP_FINISH` in the project folder.
+
+**For the owner**
+- The Claude Code sign-in can end any time until 25 December. Run `claude auth login`, otherwise the runs will fail.
+- The real sales data is still in older commits and on `main`, so also on the live site, until Block 6.
+- After Block 6 a host without `GTM_LEADS` shows the made-up companies in the GTM tab.
