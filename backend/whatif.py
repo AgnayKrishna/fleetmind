@@ -27,7 +27,7 @@ STEP_MIN = 2.0
 DEFAULT_REPAIR_MIN = 150       # typical roadside repair in the sim's fault list, plus waiting for the mechanic
 DEFAULT_REPAIR_EUR = 400       # typical repair (the sim's faults cost 120-600) ...
 SKIP = ("lock", "router", "periodic_hook", "event_hook", "rng", "log", "actions", "approvals", "messages",
-        "memory", "history", "_ctx", "autonomy_events", "report_events")
+        "memory", "history", "_ctx", "autonomy_events", "report_events", "team")
 
 
 class _SyncRouter:
@@ -43,7 +43,7 @@ def clone(world, seed=1):
     w.__dict__.update(state)
     w.lock = threading.RLock()
     w.router = _SyncRouter()
-    w.periodic_hook = w.event_hook = None
+    w.periodic_hook = w.event_hook = w.team = None
     w.rng = random.Random(seed)
     w.log = deque(maxlen=50)
     w.actions, w.approvals, w.messages, w.memory, w.history = {}, {}, deque(maxlen=10), [], []

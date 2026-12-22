@@ -57,6 +57,8 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       if (k) { demoKey = k.trim(); writeStore('fleetKey', demoKey); return api<T>(path, body) }
     }
   }
+  // 503: the server is being updated and saved nothing. Like no connection: a waiting change stays in the queue.
+  if (r.status === 503) throw new Error((data as { error?: string }).error || 'The server is being updated')
   if (!r.ok) throw new ApiError(r.status, (data as { error?: string }).error || `Error ${r.status}`)
   return data as T
 }

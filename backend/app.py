@@ -6,6 +6,7 @@ import re
 import secrets
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -75,7 +76,14 @@ for _t in tenants.all():
                      f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'Claude API (Sonnet + Haiku)'}.get(llm.status()['mode'], 'rules engine')}.")
 gtm.start()   # drafts only leads that have no saved draft yet
 
-app = FastAPI(title="FleetMind")
+
+@asynccontextmanager
+async def lifespan(_app):
+    yield
+    await run_in_threadpool(tenants.stop)       # a clean shutdown (SIGTERM, Ctrl+C) saves everything one last time
+
+
+app = FastAPI(title="FleetMind", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # Optional password. When DEMO_KEY is set, anything that changes the fleet or calls Claude
@@ -122,10 +130,21 @@ async def require_role(request: Request, call_next):
     request.state.tenant = tenants.get(user["company"])       # the only company this request can reach
     if request.state.tenant is None:
         return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
+    writes, st = request.method == "POST", request.state.tenant.store
+    if writes and st.replaced:
+        return _updating()
     response = await call_next(request)
+    if writes and not await run_in_threadpool(st.still_mine):      # never say "saved" for something that won't be
+        return _updating()
     if user["role"] in auth.NO_MONEY:
         response = await _without_money(response)
     return response
+
+
+def _updating():
+    """A newer process saves this company now (db.Store.take_over): a change made here would be lost."""
+    return JSONResponse({"ok": False, "error": "FleetMind is being updated: try again in a moment"}, status_code=503,
+                        headers={"Retry-After": "5"})
 
 
 async def _without_money(response):
@@ -320,7 +339,7 @@ def order_photo(request: Request, jid: str, pid: str):
         job = t.world.jobs.get(jid)
         meta = next((m for m in (job or {}).get("photos") or [] if m["id"] == pid), None)
     if not meta:
-        saved = t.store.get_order(jid)                    # after a restart the order is only in the database
+        saved = t.store.get_order(jid)                    # delivered before yesterday: only in the database
         meta = next((m for m in ((saved or {}).get("data") or {}).get("photos") or [] if m["id"] == pid), None)
     hit = photos.load(t.id, jid, pid, meta["kind"]) if meta else None
     if not hit:
@@ -626,7 +645,7 @@ def demo_sample_remove(request: Request):
     """End the tour: the sample orders leave the board, the vehicles and the saved history."""
     t = request.state.tenant
     ids = t.world.remove_sample_orders(by=request.state.user["name"])
-    t.store.delete_orders(ids)
+    t.store.sync(t.world, forget=ids)
     return {"ok": True, "removed": ids}
 
 
@@ -700,14 +719,13 @@ def setup_save(f: SetupFileIn, request: Request):
     key, idf = SETUP_KEYS[f.kind], SETUP_ID[f.kind]
     merged = {r[idf]: r for r in t.saved_setup()[key]} | {r[idf]: r for r in rows}     # same id = updated
     who = request.state.user["name"]
-    changed = setup_import.apply(t.world, f.kind, rows)
-    t.store.set_setting(key, list(merged.values()), by=who)
+    changed, removed, saved = setup_import.apply(t.world, f.kind, rows), [], {key: list(merged.values())}
     t.world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
                   f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
-    removed = []
     if f.kind == "vehicles" and f.replace_sample:
         removed = t.remove_sample_fleet({r["id"] for r in merged.values()}, by=who)
-        t.store.set_setting(REPLACE_KEY, True, by=who)
+        saved[REPLACE_KEY] = True
+    t.store.sync(t.world, settings=saved, by=who)          # the file's rows and the fleet they made, together
     return {"ok": True, "kind": f.kind, "saved": len(rows), "removed": removed, **changed}
 
 
@@ -931,6 +949,8 @@ async def telegram_webhook(request: Request):
     given = request.headers.get("x-telegram-bot-api-secret-token", "")
     if not secret or not secrets.compare_digest(given.encode(), secret.encode()):
         return JSONResponse({"ok": False, "error": "wrong secret"}, status_code=403)
+    if not await run_in_threadpool(lambda: all([t.store.still_mine() for t in tenants.all()])):
+        return _updating()                     # Telegram sends it again, to the new process
     try:
         update = await request.json()
     except ValueError:

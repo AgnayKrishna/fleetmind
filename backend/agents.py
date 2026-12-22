@@ -8,6 +8,9 @@ Orchestrator (Claude Sonnet) receives every event, calls the specialists it need
 Specialists can only choose from options the rules engine has already checked
 (capacity, driver hours, EV range, health), so an LLM can never pick an
 impossible action. In rules mode the same pipeline runs without the LLM.
+
+What a decision does is a named function at the end of this file (sim.a_task), so an approval, an Undo or a Redo
+still works after a restart.
 """
 import json
 import random
@@ -16,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import llm, services
 from .data import PRICES
-from .sim import LOAD_MIN, MOVING, clock_str
+from .sim import LOAD_MIN, MOVING, a_task, clock_str, run_task, task
 
 AGENTS = {
     "Orchestrator": "Coordinates all agents, applies the risk policy, talks to the fleet manager.",
@@ -46,6 +49,7 @@ class AgentTeam:
         self.busy = threading.Lock()
         world.periodic_hook = self.periodic
         world.event_hook = self.trigger
+        world.team = self
 
     # ================= public =================
     def trigger(self, kind, vehicle_id=None, source="dashboard"):
@@ -59,27 +63,31 @@ class AgentTeam:
         return {"ok": True, "event": kind}
 
     def resolve(self, appr_id, option_id, approved=True, by=None):
-        """by: the logged-in user who decided ({"name", "username", "role"}), stored and logged."""
+        """by: the logged-in user who decided ({"name", "username", "role"}), stored and logged. All under one lock, so
+        a save never has the decision without what it did."""
+        with self.w.lock:
+            return self._resolve(appr_id, option_id, approved, by)
+
+    def _resolve(self, appr_id, option_id, approved, by):
         w = self.w
         who = f"{by['name']} ({by['username']}, {by['role']})" if by else "Fleet manager"
-        with w.lock:
-            a = w.approvals.get(appr_id)
-            if not a or a["state"] != "pending":
-                return {"ok": False, "error": "approval not found or already handled"}
-            if not approved:
-                a["state"] = "rejected"
-                option_id = a.get("fallback")
-            else:
-                if option_id not in [o["id"] for o in a["options"]]:
-                    option_id = a["recommended"]
-                a["state"] = "approved"
-            a["decision"], a["decided_at"], a["decided_by"] = option_id, clock_str(w.sim), who
-            w.kpi["approvals_done"] += 1
+        a = w.approvals.get(appr_id)
+        if not a or a["state"] != "pending":
+            return {"ok": False, "error": "approval not found or already handled"}
+        if not approved:
+            a["state"] = "rejected"
+            option_id = a.get("fallback")
+        else:
+            if option_id not in [o["id"] for o in a["options"]]:
+                option_id = a["recommended"]
+            a["state"] = "approved"
+        a["decision"], a["decided_at"], a["decided_by"] = option_id, clock_str(w.sim), who
+        w.kpi["approvals_done"] += 1
         label = next((o["label"] for o in a["options"] if o["id"] == option_id), option_id)
         w.add_log("Fleet manager", f"{'Approved' if approved else 'Rejected'} by {who}: {a['title']} -> {label}",
                   "approval")
         if option_id:
-            w.apply_approved(appr_id, a["apply"], option_id)     # actions it records count as approved
+            w.apply_approved(appr_id, run_task, w, a["apply"], option_id)     # actions it records count as approved
         return {"ok": True, "decided_by": who}
 
     # ================= pipeline =================
@@ -91,7 +99,7 @@ class AgentTeam:
 
     def _decide(self, event, title, situation, decider, options, rule_choice, advisors, risk_of, apply,
                 fallback=None, kind=None):
-        """Shared flow: specialists -> orchestrator -> risk policy -> apply or approval.
+        """Shared flow: specialists -> orchestrator -> risk policy -> apply (a task(world, option id)) or approval.
         kind: the action kind (World.ACTION_KINDS). If the company set "Ask me first" for it, it is never
         applied automatically. What people said when they undid this kind before goes to the LLM too."""
         w = self.w
@@ -152,7 +160,7 @@ class AgentTeam:
             risk = "high"
             summary = f"{summary} (Ask me first is on for {w.ACTION_KINDS[kind].lower()}.)"
         if risk == "low":
-            apply(choice)
+            run_task(w, apply, choice)
             w.kpi["auto_decisions"] += 1
             w.add_log("Orchestrator", f"Low risk, applied automatically: {summary}", "decision",
                       model=model_label("orchestrator") if llm.enabled() else "rules engine")
@@ -202,98 +210,24 @@ class AgentTeam:
                 'Answer as {"final_choice": "<option id>", "risk": "low" or "high", '
                 '"summary": "<one sentence for the fleet manager>"}')
 
-    def _still_free(self, vid, job, origin=None):
-        """Approvals can wait a while; if the chosen vehicle got busy, take the next best one."""
+    def _still_free(self, vid, job, origin=None, bump=None):
+        """Approvals can wait a while: the chosen vehicle if it can still take the job (from order `bump`, if that was
+        the plan), otherwise the next best free one, or None. Returns a dispatch candidate."""
         w = self.w
-        if w.vehicles[vid]["status"] == "idle":
-            return vid
-        cands = w.dispatch_candidates(job, origin=origin, limit=1)
-        if cands:
-            w.add_log("Dispatch Agent", f"{vid} is no longer free, sending {cands[0]['vehicle']} instead.", "decision")
-            return cands[0]["vehicle"]
-        return None
-
-    # ================= undo helpers (AI activity) =================
-    @staticmethod
-    def _undo_reroute(vids, zone_id):
-        """Back to the fastest route, straight through the incident."""
-        def undo(w):
-            done = []
-            for vid in vids:
-                x = w.vehicles.get(vid)
-                if not x or zone_id not in x["avoid_zones"]:
-                    continue
-                x["avoid_zones"].discard(zone_id)
-                st = x["after_route"] if x["status"] == "routing" else x["status"]
-                t = w.target_of(x, st)
-                if st in MOVING and t:
-                    w.request_route(x, t["lat"], t["lon"], st)
-                done.append(vid)
-            if not done:
-                return None
-            return f"{', '.join(done)} take the fastest route again and drive through the incident (slower there)."
-        return undo
-
-    @staticmethod
-    def _undo_service_trip(vid):
-        def undo(w):
-            v = w.vehicles.get(vid)
-            heading = v and (v["status"] == "to_depot" or (v["status"] == "routing" and v["after_route"] == "to_depot"))
-            if not heading or not v.get("service_pending") or v["job_id"]:
-                return None
-            v["service_pending"] = False
-            v["status"], v["after_route"] = "idle", None
-            v["route"], v["cum"], v["route_km"], v["pos_km"] = [], [], 0.0, 0.0
-            v["route_token"] += 1
-            v["service_snooze_until"] = w.sim + 240
-            return f"{vid} stays available for jobs; the Maintenance Agent asks again in 4 hours."
-        return undo
-
-    # ================= redo helpers (AI activity: put an undone action back) =================
-    @staticmethod
-    def _redo_reroute(vids, zone_id):
-        """Drive around the incident again, if it is still there and the vehicles are still on the road."""
-        def redo(w):
-            zone = next((z for z in w.zones if z["id"] == zone_id and z.get("until", w.sim + 1) > w.sim), None)
-            if not zone:
-                return False, "the incident is over, so there is nothing to drive around any more."
-            done = []
-            for vid in vids:
-                x = w.vehicles.get(vid)
-                st = x and (x["after_route"] if x["status"] == "routing" else x["status"])
-                t = x and w.target_of(x, st)
-                if not x or st not in MOVING or not t:
-                    continue
-                x["avoid_zones"].add(zone_id)
-                w.request_route(x, t["lat"], t["lon"], st, alternatives=True, pick=1)
-                done.append(vid)
-            if not done:
-                return False, f"{', '.join(vids)} {'is' if len(vids) == 1 else 'are'} no longer driving to that stop."
-            return True, f"{', '.join(done)} drive around {zone['label']} again."
-        return redo
-
-    @staticmethod
-    def _redo_service_trip(vid):
-        """Send the vehicle for service again, if it is free."""
-        def redo(w):
-            v = w.vehicles.get(vid)
-            if not v:
-                return False, f"{vid} is no longer in the fleet."
-            if v["status"] == "to_depot" or v.get("service_pending"):
-                return False, f"{vid} is already on its way for service."
-            if v["status"] != "idle" or v.get("job_id"):
-                return False, (f"{vid} is busy now ({v['status'].replace('_', ' ')}"
-                               f"{', ' + v['job_id'] if v.get('job_id') else ''}). The Maintenance Agent asks again when "
-                               "it is free.")
-            v["service_pending"], v["service_snooze_until"] = True, 0
-            d = w.loc(v["home"])
-            w.request_route(v, d["lat"], d["lon"], "to_depot")
-            return True, f"{vid} goes to {d['name']} for service again."
-        return redo
+        cands = w.dispatch_candidates(job, allow_bump=bool(bump), origin=origin, limit=100)
+        best = next((c for c in cands if c["vehicle"] == vid and c["bumps_job"] in (None, bump)), None)
+        if not best and (best := next((c for c in cands if not c["bumps_job"]), None)):
+            w.add_log("Dispatch Agent", f"{vid} is no longer free, sending {best['vehicle']} instead.", "decision")
+        return best
 
     # ================= events =================
-    def _target_of(self, v):
-        return self.w.target_of(v) or self.w.loc(v["home"])
+    @staticmethod
+    def _heads_into(x, zone):
+        """The vehicle's road ahead goes through the incident."""
+        if x["status"] not in MOVING or not x["route"]:
+            return False
+        pts = [p for p, c in zip(x["route"], x["cum"]) if c >= x["pos_km"]]
+        return any(services.haversine(p[0], p[1], zone["lat"], zone["lon"]) < zone["radius_km"] for p in pts[::2])
 
     def _traffic(self, vehicle_id, source):
         w = self.w
@@ -312,10 +246,7 @@ class AgentTeam:
             w.zones.append(zone)
             affected = []
             for x in w.vehicles.values():
-                if x["status"] not in MOVING or not x["route"]:
-                    continue
-                pts = [p for p, c in zip(x["route"], x["cum"]) if c >= x["pos_km"]]
-                if any(services.haversine(p[0], p[1], lat, lon) < zone["radius_km"] for p in pts[::2]):
+                if self._heads_into(x, zone):
                     rem = x["route_km"] - x["pos_km"]
                     job = w.jobs.get(x["job_id"]) if x["job_id"] else None
                     affected.append({"vehicle": x["id"], "remaining_km": round(rem, 1),
@@ -338,31 +269,10 @@ class AgentTeam:
 
         for o in options:
             o["cost_eur"] = extra_cost if o["id"] == "reroute_all" else 0
-
-        def apply(choice):
-            moved = []
-            with w.lock:
-                for a in affected:
-                    if choice == "wait" or (choice == "reroute_urgent" and not a["urgent"]):
-                        continue
-                    x = w.vehicles[a["vehicle"]]
-                    if x["status"] not in MOVING:
-                        continue
-                    x["avoid_zones"].add(zone["id"])
-                    t = self._target_of(x)
-                    self._count_late_avoided(x, a)
-                    w.request_route(x, t["lat"], t["lon"], x["status"], alternatives=True, pick=1)
-                    moved.append(x["id"])
-            text = f"Applied '{self._label(options, choice)}' for {len(affected)} vehicle(s)."
-            w.add_log("Route Agent", text, "decision")
-            if moved:
-                w.record_action("Route Agent", f"Rerouted {', '.join(moved)} around {zone['label']}.", moved,
-                                undo=self._undo_reroute(moved, zone["id"]), kind="reroute",
-                                redo=self._redo_reroute(moved, zone["id"]))
-
         self._decide("traffic", f"Traffic incident near {place}", situation, "Route Agent", options, rule,
                      [("Fuel & Cost Agent", f"Detour adds {extra_km:.0f} km (about EUR {extra_cost} fuel); a late delivery costs EUR {PRICES['late_penalty_eur']}.")],
-                     lambda c: "low", apply, kind="reroute")
+                     lambda c: "low", task("apply_reroute", affected=affected, zone_id=zone["id"], labels=labels_of(options)),
+                     kind="reroute")
 
     def _count_late_avoided(self, x, a):
         """Savings report: a reroute "avoided a late delivery" when the order would have missed its deadline
@@ -413,28 +323,12 @@ class AgentTeam:
         rule = {"id": "notify_extend" if at_risk else "continue",
                 "why": f"{len(at_risk)} deliveries would miss their window; telling customers early avoids penalties."}
 
-        def apply(choice):
-            with w.lock:
-                if choice in ("notify_extend", "hold_long_haul"):
-                    for r in at_risk:
-                        j = w.jobs[r["job"]]
-                        j["window_end"] += 60
-                        j["customer_notified"] = True
-                if choice == "hold_long_haul":
-                    for jid in long_haul:
-                        w.jobs[jid]["hold"] = True
-                        w.jobs[jid]["hold_until"] = w.storm["until"] if w.storm else w.sim
-            w.add_log("Dispatch Agent", f"Applied '{self._label(options, choice)}'.", "decision")
-            if choice in ("notify_extend", "hold_long_haul") and at_risk:
-                # customers have been told: a message already sent can't be taken back
-                w.record_action("Dispatch Agent", f"Told {len(at_risk)} customer(s) about weather delays and "
-                                "extended their time windows by 60 min.", sorted({r["vehicle"] for r in at_risk}),
-                                kind="customer_notice")
-
         self._decide("weather", "Severe weather warning for Latvia", situation, "Route Agent", options, rule,
                      [("Maintenance Agent", f"Cold weather: check tyres and brakes on trucks; {len(evs)} EVs lose about 20% range below 0°C."),
                       ("Fuel & Cost Agent", f"Slower speeds raise fuel use per hour; late penalty is EUR {PRICES['late_penalty_eur']} per job.")],
-                     lambda c: "high" if c == "hold_long_haul" else "low", apply, kind="customer_notice")
+                     lambda c: "high" if c == "hold_long_haul" else "low",
+                     task("apply_weather", at_risk=at_risk, long_haul=long_haul, labels=labels_of(options)),
+                     kind="customer_notice")
 
     def _breakdown(self, vehicle_id, source):
         w = self.w
@@ -464,6 +358,7 @@ class AgentTeam:
                     job["transfer_from"] = {"key": "BREAKDOWN", "name": f"breakdown site of {v['id']}",
                                             "lat": v["lat"], "lon": v["lon"]}
                 job["status"], job["vehicle"], job["hold"] = "pending", None, True
+                job["deciding"] = True                # until there is a decision or an approval (see snapshot.py)
                 cands = w.dispatch_candidates(job, origin=job.get("transfer_from"), limit=3)
             else:
                 cands = []
@@ -490,30 +385,14 @@ class AgentTeam:
                     "why": f"{best['vehicle']} is closest that fits {job['weight']:,} kg with enough driver hours and range."}
         else:
             rule = {"id": "wait_repair", "why": "No feasible replacement vehicle right now."}
-        jid, broken_id = job["id"], v["id"]
-
-        def apply(choice):
-            with w.lock:
-                j = w.jobs[jid]
-                j["hold"] = False
-                if choice.startswith("assign:"):
-                    w.vehicles[broken_id]["job_id"] = None
-                    vid = self._still_free(choice.split(":", 1)[1], j, origin=j.get("transfer_from"))
-                    if not vid:
-                        w.add_log("Dispatch Agent", f"No vehicle free any more for {jid}; it goes back to the queue.", "alert")
-                        return
-                    w.assign(vid, jid)
-                else:
-                    j["status"], j["vehicle"] = j.get("prev_status", "assigned"), broken_id
-                    j.pop("transfer_from", None)
-            w.add_log("Dispatch Agent", f"{jid}: {self._label(options, choice)}.", "decision")
-
         self._decide("breakdown", f"Breakdown of {v['id']} carrying {job['id']}", situation, "Dispatch Agent",
                      options, rule,
                      [("Maintenance Agent", f"Fault '{fault}': repair about {repair_min} min plus tow, EUR {total_cost}. Health now {v['health']}%."),
                       ("Fuel & Cost Agent", f"Late penalty EUR {PRICES['late_penalty_eur']} vs replacement fuel cost "
                        f"EUR {cands[0]['energy_cost_eur'] if cands else 'n/a'}.")],
-                     lambda c: "high", apply, fallback=None)
+                     lambda c: "high", task("apply_breakdown", jid=job["id"], broken_id=v["id"], labels=labels_of(options)),
+                     fallback=None)
+        job.pop("deciding", None)
 
     def _urgent(self, vehicle_id, source):
         w = self.w
@@ -522,13 +401,13 @@ class AgentTeam:
             drop = random.choice(["VALMIERA", "JELGAVA", "OGRE", "SIGULDA", "TUKUMS", "BAUSKA", "CESIS"])
             job = w.new_job(urgent=True, pickup=pickup, dropoff=drop, weight=random.randint(800, 9000))
             job["cargo"] = random.choice(["medical supplies", "spare parts for a stopped factory line", "frozen food"])
-            job["hold"] = True
+            job["hold"] = job["deciding"] = True
             cands = w.dispatch_candidates(job, allow_bump=True, limit=3)
         w.add_log("Orchestrator", f"URGENT order {job['id']}: {job['weight']:,} kg {job['cargo']}, "
                   f"{job['pickup']['name']} -> {job['dropoff']['name']}, deadline {clock_str(job['window_end'])[-5:]}.", "alert")
         if not cands:
             with w.lock:
-                job["hold"] = False
+                job["hold"] = job["deciding"] = False
             w.add_log("Dispatch Agent", "No feasible vehicle right now; the order stays in the queue.", "alert")
             return
         options = [{"id": f"assign:{c['vehicle']}", "label": f"Send {c['vehicle']} ({c['type']})",
@@ -549,29 +428,11 @@ class AgentTeam:
             c = by_id.get(choice)
             return "high" if (not c or c["bumps_job"] or not c["on_time"]) else "low"
 
-        def apply(choice):
-            c = by_id[choice]
-            with w.lock:
-                w.jobs[jid]["hold"] = False
-                vid = c["vehicle"]
-                if not c["bumps_job"]:
-                    vid = self._still_free(vid, w.jobs[jid])
-                    if not vid:
-                        w.add_log("Dispatch Agent", f"No vehicle free any more for {jid}; it stays first in the queue.", "alert")
-                        return
-                    c = dict(c, vehicle=vid)
-                w.assign(vid, jid, bump=c["bumps_job"])
-            text = f"{jid} assigned to {c['vehicle']}" + (f"; {c['bumps_job']} returned to the queue."
-                                                         if c["bumps_job"] else ".")
-            w.add_log("Dispatch Agent", text, "decision")
-            w.record_action("Dispatch Agent", f"Urgent order {text}", [c["vehicle"]],
-                            undo=w._undo_assignment(c["vehicle"], jid), job=jid, kind="assign",
-                            redo=w._redo_assignment(c["vehicle"], jid))
-
         self._decide("urgent_order", f"Urgent order {jid}", situation, "Dispatch Agent", options, rule,
                      [("Route Agent", f"Best ETA {best['eta'][-5:]} vs deadline {clock_str(job['window_end'])[-5:]}."),
                       ("Fuel & Cost Agent", f"Trip energy cost about EUR {best['energy_cost_eur']}.")],
-                     risk, apply, kind="assign")
+                     risk, task("apply_urgent", jid=jid, bumps={c["vehicle"]: c["bumps_job"] for c in cands}), kind="assign")
+        job.pop("deciding", None)
 
     def _send_for_service(self, v, due, approved=False):
         w = self.w
@@ -583,31 +444,19 @@ class AgentTeam:
         text = (f"{v['id']} due for service ({max(0, due)} km left, health "
                 f"{v['health']}%). Sent to {d['name']}{' (approved)' if approved else ' while idle'}.")
         w.add_log("Maintenance Agent", text, "decision")
-        w.record_action("Maintenance Agent", text, [v["id"]], undo=self._undo_service_trip(v["id"]), kind="service_trip",
-                        redo=self._redo_service_trip(v["id"]))
+        w.record_action("Maintenance Agent", text, [v["id"]], undo=task("undo_service_trip", vid=v["id"]),
+                        kind="service_trip", redo=task("redo_service_trip", vid=v["id"]))
 
     def _propose_service(self, v, due):
         """Ask me first (service trips): an approval; Not now snoozes the vehicle for 3 sim hours."""
         w, vid = self.w, v["id"]
         v["service_proposed"] = True
-
-        def apply(choice):
-            with w.lock:
-                x = w.vehicles[vid]
-                x["service_proposed"] = False
-                if choice != "send":
-                    x["service_snooze_until"] = w.sim + 180
-                    return
-                if x["status"] != "idle":
-                    w.add_log("Maintenance Agent", f"{vid} is busy now; it goes for service when it is free again.", "info")
-                    return
-                self._send_for_service(x, x["service_km"] - x["km_since_service"], approved=True)
-
         w.propose("service_trip", "Maintenance Agent", f"Send {vid} for service?",
                   f"{vid} has {max(0, round(due))} km to its service and {v['health']}% health. It is idle now; "
                   f"sending it to {w.loc(v['home'])['name']} keeps it off the road for a while.",
                   [{"id": "send", "label": f"Send {vid} now", "cost_eur": 0},
-                   {"id": "later", "label": "Not now (ask again in 3 h)", "cost_eur": 0}], "send", apply, fallback="later")
+                   {"id": "later", "label": "Not now (ask again in 3 h)", "cost_eur": 0}], "send",
+                  task("apply_service", vid=vid), fallback="later")
 
     # ================= periodic background checks (rules, no LLM) =================
     def periodic(self, w, now):
@@ -696,3 +545,188 @@ class AgentTeam:
         return (f"{snap['clock']}: {len(snap['vehicles'])} vehicles ({', '.join(f'{n} {s}' for s, n in c.items())}). "
                 f"{k['delivered']} delivered, on-time {k['on_time_pct']}%, {len(snap['jobs'])} open jobs, "
                 f"{len(snap['approvals'])} approvals waiting. Ask about a vehicle (e.g. LV-T03), costs, late jobs, EVs or maintenance.")
+
+
+def labels_of(options):
+    return {o["id"]: o["label"] for o in options}
+
+
+# ================= what the decisions do (choice: the option id) =================
+@a_task
+def apply_reroute(w, choice, affected, zone_id, labels):
+    with w.lock:
+        zone = next((z for z in w.zones if z["id"] == zone_id and z["until"] > w.sim), None)
+        if not zone:
+            w.add_log("Route Agent", "The traffic incident is over, so nobody was rerouted.", "decision")
+            return
+        moved = []
+        for a in affected:
+            x = w.vehicles.get(a["vehicle"])
+            if choice == "wait" or (choice == "reroute_urgent" and not a["urgent"]) \
+                    or not x or x["job_id"] != a["job"] or not w.team._heads_into(x, zone):
+                continue
+            x["avoid_zones"].add(zone_id)
+            t = w.target_of(x) or w.loc(x["home"])
+            w.team._count_late_avoided(x, a)
+            w.request_route(x, t["lat"], t["lon"], x["status"], alternatives=True, pick=1)
+            moved.append(x["id"])
+        w.add_log("Route Agent", f"Applied '{labels.get(choice, choice)}' for "
+                  f"{len(affected) if choice == 'wait' else len(moved)} vehicle(s).", "decision")
+        if moved:
+            w.record_action("Route Agent", f"Rerouted {', '.join(moved)} around {zone['label']}.", moved, kind="reroute",
+                            undo=task("undo_reroute", vids=moved, zone_id=zone_id),
+                            redo=task("redo_reroute", vids=moved, zone_id=zone_id))
+
+
+@a_task
+def undo_reroute(w, vids, zone_id):
+    """Back to the fastest route, straight through the incident."""
+    done = []
+    for vid in vids:
+        x = w.vehicles.get(vid)
+        if not x or zone_id not in x["avoid_zones"]:
+            continue
+        x["avoid_zones"].discard(zone_id)
+        st = x["after_route"] if x["status"] == "routing" else x["status"]
+        t = w.target_of(x, st)
+        if st in MOVING and t:
+            w.request_route(x, t["lat"], t["lon"], st)
+        done.append(vid)
+    if not done:
+        return None
+    return f"{', '.join(done)} take the fastest route again and drive through the incident (slower there)."
+
+
+@a_task
+def redo_reroute(w, vids, zone_id):
+    """Drive around the incident again, if it is still there and the vehicles are still on the road."""
+    zone = next((z for z in w.zones if z["id"] == zone_id and z.get("until", w.sim + 1) > w.sim), None)
+    if not zone:
+        return False, "the incident is over, so there is nothing to drive around any more."
+    done = []
+    for vid in vids:
+        x = w.vehicles.get(vid)
+        st = x and (x["after_route"] if x["status"] == "routing" else x["status"])
+        t = x and w.target_of(x, st)
+        if not x or st not in MOVING or not t:
+            continue
+        x["avoid_zones"].add(zone_id)
+        w.request_route(x, t["lat"], t["lon"], st, alternatives=True, pick=1)
+        done.append(vid)
+    if not done:
+        return False, f"{', '.join(vids)} {'is' if len(vids) == 1 else 'are'} no longer driving to that stop."
+    return True, f"{', '.join(done)} drive around {zone['label']} again."
+
+
+@a_task
+def apply_weather(w, choice, at_risk, long_haul, labels):
+    with w.lock:
+        told, held = [], 0
+        if choice in ("notify_extend", "hold_long_haul"):
+            for r in at_risk:
+                j = w.jobs.get(r["job"])
+                if j and j["status"] != "delivered":
+                    j["window_end"] += 60
+                    j["customer_notified"] = True
+                    told.append(r)
+        if choice == "hold_long_haul" and w.storm:
+            for j in filter(None, map(w.jobs.get, long_haul)):
+                if j["status"] == "pending":
+                    j["hold"], j["hold_until"] = True, w.storm["until"]
+                    held += 1
+        note = " The storm is over, so no order was held." if choice == "hold_long_haul" and not w.storm else ""
+        w.add_log("Dispatch Agent", f"Applied '{labels.get(choice, choice)}'.{note}", "decision")
+        if told:         # a message already sent can't be taken back: no undo
+            w.record_action("Dispatch Agent", f"Told {len(told)} customer(s) about weather delays and "
+                            "extended their time windows by 60 min.", sorted({r["vehicle"] for r in told}),
+                            kind="customer_notice")
+
+
+@a_task
+def apply_breakdown(w, choice, jid, broken_id, labels):
+    with w.lock:
+        j, v = w.still_waiting(jid), w.vehicles.get(broken_id)
+        if not j:
+            return
+        j["hold"] = False
+        repairing = bool(v) and v["status"] == "broken" and v["job_id"] == jid
+        if choice == "wait_repair" and repairing:
+            j["status"], j["vehicle"] = j.get("prev_status", "assigned"), broken_id
+            j.pop("transfer_from", None)
+        else:                     # another vehicle, or the same one if it was repaired while this waited
+            if repairing:
+                v["job_id"] = None
+            c = w.team._still_free(broken_id if choice == "wait_repair" else choice.split(":", 1)[1], j,
+                                   origin=j.get("transfer_from"))
+            if not c:
+                w.add_log("Dispatch Agent", f"No vehicle free any more for {jid}; it goes back to the queue.", "alert")
+                return
+            w.assign(c["vehicle"], jid)
+        w.add_log("Dispatch Agent", f"{jid}: {labels.get(choice, choice)}.", "decision")
+
+
+@a_task
+def apply_urgent(w, choice, jid, bumps):
+    """bumps: {vehicle: the order it would give up, or None}."""
+    vid = choice.split(":", 1)[1]
+    with w.lock:
+        j = w.still_waiting(jid)
+        if not j:
+            return
+        j["hold"] = False
+        c = w.team._still_free(vid, j, bump=bumps.get(vid))
+        if not c:
+            w.add_log("Dispatch Agent", f"No vehicle free any more for {jid}; it stays first in the queue.", "alert")
+            return
+        w.assign(c["vehicle"], jid, bump=c["bumps_job"])
+        text = f"{jid} assigned to {c['vehicle']}" + (f"; {c['bumps_job']} returned to the queue." if c["bumps_job"] else ".")
+        w.add_log("Dispatch Agent", text, "decision")
+        w.record_assignment(f"Urgent order {text}", c["vehicle"], jid)
+
+
+@a_task
+def apply_service(w, choice, vid):
+    with w.lock:
+        x = w.vehicles.get(vid)
+        if not x:
+            w.add_log("Maintenance Agent", f"{vid} is no longer in the fleet, so this decision changed nothing.", "alert")
+            return
+        x["service_proposed"] = False
+        if choice != "send":
+            x["service_snooze_until"] = w.sim + 180
+        elif x["status"] != "idle":
+            w.add_log("Maintenance Agent", f"{vid} is busy now; it goes for service when it is free again.", "info")
+        else:
+            w.team._send_for_service(x, x["service_km"] - x["km_since_service"], approved=True)
+
+
+@a_task
+def undo_service_trip(w, vid):
+    v = w.vehicles.get(vid)
+    heading = v and (v["status"] == "to_depot" or (v["status"] == "routing" and v["after_route"] == "to_depot"))
+    if not heading or not v.get("service_pending") or v["job_id"]:
+        return None
+    v["service_pending"] = False
+    v["status"], v["after_route"] = "idle", None
+    v["route"], v["cum"], v["route_km"], v["pos_km"] = [], [], 0.0, 0.0
+    v["route_token"] += 1
+    v["service_snooze_until"] = w.sim + 240
+    return f"{vid} stays available for jobs; the Maintenance Agent asks again in 4 hours."
+
+
+@a_task
+def redo_service_trip(w, vid):
+    """Send the vehicle for service again, if it is free."""
+    v = w.vehicles.get(vid)
+    if not v:
+        return False, f"{vid} is no longer in the fleet."
+    if v["status"] == "to_depot" or v.get("service_pending"):
+        return False, f"{vid} is already on its way for service."
+    if v["status"] != "idle" or v.get("job_id"):
+        return False, (f"{vid} is busy now ({v['status'].replace('_', ' ')}"
+                       f"{', ' + v['job_id'] if v.get('job_id') else ''}). The Maintenance Agent asks again when "
+                       "it is free.")
+    v["service_pending"], v["service_snooze_until"] = True, 0
+    d = w.loc(v["home"])
+    w.request_route(v, d["lat"], d["lon"], "to_depot")
+    return True, f"{vid} goes to {d['name']} for service again."

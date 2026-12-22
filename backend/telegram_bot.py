@@ -25,6 +25,7 @@ import time
 from datetime import datetime, timezone
 
 LINK_TTL_S = 15 * 60
+SENT_KEY = "telegram_summary_day"        # the day of the last daily summary
 HELP_DRIVER = ("FleetMind driver bot\n/job: today's job\n/arrived: arrived at the stop\n/loaded: loading done\n"
                "/delivered [name of the receiver]: delivery done\n/help: this list")
 HELP_ADMIN = "FleetMind admin bot\n/summary: today so far\nYou also get a daily summary.\n/help: this list"
@@ -96,7 +97,7 @@ class Bot:
         self.w, self.store, self.transport = world, store, transport
         self._users = users or store.get_user
         self._codes, self._lock = {}, threading.Lock()
-        self._last_summary_day = None
+        self._last_summary_day = store.get_settings({SENT_KEY: None})[SENT_KEY]     # not again after a restart
 
     def get_user(self, username):
         """The account as it is now, or None (also when it is disabled)."""
@@ -239,9 +240,10 @@ class Bot:
         at = at or self.summary_at()
         m = re.fullmatch(r"(\d{1,2}):(\d{2})", at.strip())
         hh, mm = (int(m.group(1)), int(m.group(2))) if m else (18, 0)
-        if (now.hour, now.minute) < (hh, mm) or self._last_summary_day == now.date():
+        if (now.hour, now.minute) < (hh, mm) or self._last_summary_day == now.date().isoformat():
             return False
-        self._last_summary_day = now.date()
+        self._last_summary_day = now.date().isoformat()
+        self.store.set_setting(SENT_KEY, self._last_summary_day, by="Telegram bot")
         return True
 
     def start(self, every_s=60):

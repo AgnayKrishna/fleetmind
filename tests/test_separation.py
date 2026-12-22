@@ -79,8 +79,10 @@ def client(username, password=PASSWORD):
 
 
 def everything_of(t):
-    """All of a company, in memory and in the database, as one string."""
+    """All of a company, in memory and in the database, as one string. Saved first, so the 2 s sync can't make a
+    difference; its sign of life (saved_at) isn't data."""
     w = t.world
+    t.store.sync(w)
     with w.lock:
         live = {"vehicles": w.vehicles, "jobs": w.jobs, "approvals": {k: a["state"] for k, a in w.approvals.items()},
                 "actions": {k: a["state"] for k, a in w.actions.items()}, "messages": list(w.messages), "kpi": w.kpi,
@@ -90,7 +92,8 @@ def everything_of(t):
     with Session(t.store.engine) as s:
         for table in db.Base.metadata.sorted_tables:
             if "company" in table.columns:
-                rows = [str(tuple(r)) for r in s.execute(select(table).where(table.c.company == t.id))]
+                cols = [c for c in table.c if c.name != "saved_at"]
+                rows = [str(tuple(r)) for r in s.execute(select(*cols).where(table.c.company == t.id))]
                 out += table.name + "\n".join(sorted(rows))
     return out
 
