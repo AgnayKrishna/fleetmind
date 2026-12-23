@@ -11,6 +11,8 @@ from datetime import date, timedelta
 from html import escape
 from pathlib import Path
 
+from .untrusted import plain
+
 VAT_RATE = 0.21               # Latvian standard VAT (PVN) rate
 PAYMENT_DAYS = 14
 CURRENCY = "EUR"
@@ -34,16 +36,16 @@ def build(order, settings, seq, issued=None):
     net = round(float(job["price_eur"]), 2)
     vat = round(net * VAT_RATE, 2)
     place = lambda n: str(n).split(" (")[0]                        # noqa: E731  "Riga depot (Kekava)" -> "Riga depot"
-    desc = (f"Road freight {place(order['pickup'])} to {place(order['dropoff'])}, {int(order['weight']):,} kg "
-            f"{order.get('cargo') or 'goods'}" + (", urgent" if order.get("priority") == "urgent" else "")
-            + f" (order {order['id']})")
+    desc = plain(f"Road freight {place(order['pickup'])} to {place(order['dropoff'])}, {int(order['weight']):,} kg "
+                 f"{order.get('cargo') or 'goods'}" + (", urgent" if order.get("priority") == "urgent" else "")
+                 + f" (order {order['id']})")
     return {
         "number": number_for(seq, issued.year), "seq": seq, "order_id": order["id"],
         "issued": issued.isoformat(), "due": (issued + timedelta(days=PAYMENT_DAYS)).isoformat(),
         "currency": CURRENCY,
-        "seller": {"name": settings["company_name"], "address": settings["company_address"],
+        "seller": {"name": plain(settings["company_name"]), "address": plain(settings["company_address"]),
                    "reg_no": settings["company_reg_no"], "vat_no": settings["company_vat_no"]},
-        "buyer": {"name": (job.get("customer") or "").strip() or "Customer (not given on the order)"},
+        "buyer": {"name": plain(job.get("customer")) or "Customer (not given on the order)"},
         "lines": [{"description": desc, "quantity": 1, "unit_price": net, "net": net}],
         "net": net, "vat_rate": VAT_RATE, "vat": vat, "total": round(net + vat, 2),
         "sample": bool(job.get("sample")),

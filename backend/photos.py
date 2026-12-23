@@ -1,27 +1,46 @@
-"""Delivery photos from the driver's phone, kept on the server's disk.
+"""Delivery photos from the driver's phone, kept in the private bucket, or on the server's disk when none is set.
 
-Files go to PHOTO_DIR (default backend/photos, not in git) as <company>/<order>/<photo id>.<jpg|png|webp>. Each upload is
-checked: at most MAX_BYTES, and the bytes must really be a JPEG, PNG or WebP image (the file's own signature is
-read; the name or the browser's type are not trusted). At most MAX_PER_ORDER photos per order. The driver page
-shrinks photos to about 1600 px JPEG before sending, so a photo is usually 150-400 kB.
+The bucket is set with S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_KEY_ID and S3_SECRET (see storage.py). There a photo is
+photos/<company>/<order>/<photo id>.<jpg|png|webp>; on the disk the same under PHOTO_DIR (default backend/photos, not in
+git). Each upload is checked: at most MAX_BYTES, and the bytes must really be a JPEG, PNG or WebP image (the file's own
+signature is read; the name or the browser's type are not trusted). At most MAX_PER_ORDER photos per order. The driver
+page shrinks photos to about 1600 px JPEG before sending, so a photo is usually 150-400 kB.
 
-Note: on Render's free plan the disk is wiped on every redeploy or restart, so photos don't last there. A paid
-persistent disk (mounted at PHOTO_DIR) or object storage would be needed for real use.
+Photos from before the bucket are still found on the disk. To move them:
+
+    python -m backend.photos move          shows what would move, changes nothing
+    python -m backend.photos move --yes    moves them; a local file is deleted only after its copy was read back
+
+Note: on Render's free plan the disk is wiped on every redeploy or restart, so real use needs the bucket.
 """
 import base64
+import logging
 import os
 import re
 import secrets
+import sys
 from pathlib import Path
 
+from starlette.exceptions import HTTPException
+
+from . import storage
 from .db import DEFAULT_COMPANY
 
+log = logging.getLogger(__name__)
 MAX_BYTES = 5_000_000
 MAX_PER_ORDER = 10
 TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 _ORDER = re.compile(r"[A-Za-z0-9-]{1,16}")
 _PHOTO = re.compile(r"[0-9a-f]{16}")
 _COMPANY = re.compile(r"[a-z0-9-]{1,64}")
+
+
+class PhotoStoreError(HTTPException):
+    """The photo store doesn't work now. As an HTTP error, so a route that doesn't catch it still answers "not saved":
+    the driver page then shows "Photo not sent"."""
+
+    def __init__(self, text):
+        super().__init__(502, text)
 
 
 def photo_dir():
@@ -60,26 +79,123 @@ def decode(content_b64):
     return data, kind
 
 
+def _store():
+    return storage.open_store("photos", photo_dir())
+
+
+def _name(company, order_id, photo_id, kind):
+    """The file's name in the store, or None if any part is not what we make ourselves."""
+    if not _ORDER.fullmatch(order_id or "") or not _PHOTO.fullmatch(photo_id or "") or kind not in TYPES \
+            or not _COMPANY.fullmatch(company or ""):
+        return None
+    return f"{company}/{order_id}/{photo_id}.{kind}"
+
+
+def _on_disk(company, name):
+    """The local file, also one from before companies existed (without the company's folder), or None."""
+    places = [photo_dir() / name] + ([photo_dir() / name.split("/", 1)[1]] if company == DEFAULT_COMPANY else [])
+    for path in places:
+        try:
+            return path.read_bytes()
+        except OSError:
+            continue
+    return None
+
+
 def save(company, order_id, data, kind):
-    """Write the file; returns the photo id."""
-    if not _ORDER.fullmatch(order_id or "") or not _COMPANY.fullmatch(company or ""):
-        raise ValueError("bad order id")
+    """Save the photo; returns its id. PhotoStoreError: it was NOT saved."""
     pid = secrets.token_hex(8)
-    folder = photo_dir() / company / order_id
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{pid}.{kind}").write_bytes(data)
+    name = _name(company, order_id, pid, kind)
+    if not name:
+        raise ValueError("bad order id")
+    try:
+        _store().put(name, data, TYPES[kind])
+    except storage.StorageError as e:
+        log.error("a delivery photo was not saved: %s", e)
+        raise PhotoStoreError("the photo was not saved, try again in a moment") from None
     return pid
 
 
 def load(company, order_id, photo_id, kind):
-    """(bytes, media type) or None. Ids are checked, so a path can't leave PHOTO_DIR."""
-    if not _ORDER.fullmatch(order_id or "") or not _PHOTO.fullmatch(photo_id or "") or kind not in TYPES \
-            or not _COMPANY.fullmatch(company or ""):
+    """(bytes, media type) or None. Ids are checked, so a path can't leave the photo store. PhotoStoreError: the bucket
+    doesn't answer, so nobody knows whether the photo is there."""
+    name = _name(company, order_id, photo_id, kind)
+    if not name:
         return None
-    places = [photo_dir() / company / order_id] + ([photo_dir() / order_id] if company == DEFAULT_COMPANY else [])
-    for folder in places:                      # the second one: photos from before companies existed
+    try:
+        store = _store()
+        data = _on_disk(company, name)          # first: a photo leaves the disk only once it is in the bucket
+        if data is None and store.kind == "bucket":
+            data = store.get(name)
+    except storage.StorageError as e:
+        log.error("a delivery photo could not be read: %s", e)
+        raise PhotoStoreError("the photo can't be opened now, try again in a moment") from None
+    return None if data is None else (data, TYPES[kind])
+
+
+def link(company, order_id, photo_id, kind, seconds=storage.LINK_S):
+    """An address that opens this photo for a few minutes, or None when load() has to send it (no bucket, or the photo is
+    still on the disk). It doesn't check that the photo exists. Only for someone who may see the order; never log it."""
+    name = _name(company, order_id, photo_id, kind)
+    if not name:
+        return None
+    try:
+        store = _store()
+        return None if store.kind == "disk" or _on_disk(company, name) is not None else store.link(name, seconds)
+    except storage.StorageError as e:
+        log.error("no link to a delivery photo: %s", e)
+        raise PhotoStoreError("the photo can't be opened now, try again in a moment") from None
+
+
+def move(go=False):
+    """Move the photos on the disk to the bucket: {"moved" or "to move", "bytes", "skipped", "failed"}. Safe to repeat
+    and to stop halfway. skipped: files that are no delivery photo; they stay where they are."""
+    store = _store()
+    if store.kind != "bucket":
+        raise storage.NotConfigured("no bucket is set (S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_KEY_ID, S3_SECRET)")
+    root, n = photo_dir(), {"moved" if go else "to move": 0, "bytes": 0, "skipped": 0, "failed": 0}
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        parts = path.relative_to(root).parts
+        if len(parts) == 2:
+            parts = (DEFAULT_COMPANY, *parts)             # from before companies existed
+        name = _name(parts[0], parts[1], path.stem, path.suffix[1:]) if len(parts) == 3 else None
         try:
-            return (folder / f"{photo_id}.{kind}").read_bytes(), TYPES[kind]
-        except OSError:
+            data = path.read_bytes() if name else b""
+            if not name or kind_of(data) != path.suffix[1:]:
+                n["skipped"] += 1
+                continue
+            if go:
+                there = store.get(name)
+                if there is None:
+                    store.put(name, data, TYPES[path.suffix[1:]])
+                    there = store.get(name)
+                if there != data:                        # another photo has this name, or it came back damaged
+                    n["failed"] += 1
+                    continue
+                path.unlink()
+        except (storage.StorageError, OSError) as e:
+            log.error("a photo stays on the disk: %s", e if isinstance(e, storage.StorageError) else type(e).__name__)
+            n["failed"] += 1
             continue
-    return None
+        n["moved" if go else "to move"] += 1
+        n["bytes"] += len(data)
+    return n
+
+
+def main(argv):
+    if argv not in (["move"], ["move", "--yes"]):
+        print("python -m backend.photos move [--yes]")
+        return 2
+    try:
+        n = move(go="--yes" in argv)
+    except storage.StorageError as e:
+        print(f"nothing was moved: {e}")
+        return 1
+    print(", ".join(f"{k}: {v}" for k, v in n.items()))
+    if "to move" in n:
+        print("this was only a check; to move them: python -m backend.photos move --yes")
+    return 1 if n["failed"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -24,6 +24,8 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from .untrusted import plain
+
 LINK_TTL_S = 15 * 60
 SENT_KEY = "telegram_summary_day"        # the day of the last daily summary
 HELP_DRIVER = ("FleetMind driver bot\n/job: today's job\n/arrived: arrived at the stop\n/loaded: loading done\n"
@@ -160,7 +162,7 @@ class Bot:
         """One Telegram update (dict). Sends the reply and returns its text (None when there is nothing to answer)."""
         msg = (update or {}).get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
-        text = " ".join(str(msg.get("text") or "").split())[:300]
+        text = plain(msg.get("text"), 300)
         if chat is None or not text:
             return None
         reply = self._reply(chat, text) if self.company_on() else OFF_TEXT
@@ -265,7 +267,7 @@ def job_text(view, short=False):
     if not job:
         lines = [f"{v['id']}: no job right now. Wait for dispatch."]
     else:
-        lines = [f"{v['id']}: order {job['id']}, {job['weight']:,} kg {job['cargo']}"
+        lines = [f"{v['id']}: order {job['id']}, {job['weight']:,} kg {plain(job['cargo'], 80)}"
                  + (" (URGENT)" if job["priority"] == "urgent" else "") + (" (dangerous goods)" if job["hazmat"] else ""),
                  f"{job['pickup']} -> {job['dropoff']}, deadline {job['deadline']}"]
         if nxt:

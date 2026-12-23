@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from . import hours, service_due, services, tracking
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
+from .untrusted import plain
 
 MOVING = ("to_pickup", "to_dropoff", "to_depot", "to_fuel")
 TIMED = ("loading", "unloading", "break", "refuel", "service", "broken")
@@ -242,7 +243,7 @@ class World:
         with self.lock:
             self.seq["log"] += 1
             self.log.append({"id": self.seq["log"], "t": clock_str(self.sim), "agent": agent,
-                             "kind": kind, "text": text, "model": model, "extra": extra})
+                             "kind": kind, "text": plain(text), "model": model, "extra": extra})
 
     # ---------------- jobs ----------------
     def new_job(self, urgent=False, pickup=None, dropoff=None, weight=None):
