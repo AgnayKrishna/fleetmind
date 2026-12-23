@@ -8,7 +8,7 @@ When a run ends (usage limit, error or done) it waits 15 minutes and starts the 
   - every task in Blocks 0-5 of FINISH_PLAN.md is ticked or marked blocked ([!], or "Blocked: ..." under it)
   - a file named STOP_FINISH exists in the project folder (a run in progress is ended too)
   - 5 runs in a row ended without a commit and without a usage-limit message
-  - it is 24 December 2026, 18:00 in Riga (a run in progress is ended too)
+  - it is 25 December 2026, 18:00 in Riga (a run in progress is ended too)
 Work a stopped run left uncommitted stays on disk; the next run is told to check and finish it.
 Logs: nightly_logs/finish_<time>.txt per run, nightly_logs/finish_loop.txt for the loop itself.
 """
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "nightly_logs"
 PLAN = ROOT / "FINISH_PLAN.md"
 STOP_FILE = ROOT / "STOP_FINISH"
-END = datetime(2026, 12, 24, 16, 0, tzinfo=timezone.utc)        # 18:00 in Riga (UTC+2 in winter)
+END = datetime(2026, 12, 25, 16, 0, tzinfo=timezone.utc)        # 18:00 in Riga (UTC+2 in winter)
 WAIT_S = 15 * 60
 MAX_EMPTY_RUNS = 5
 MODEL = "claude-opus-5-6"
@@ -97,7 +97,7 @@ def stop_reason(now=None):
     if STOP_FILE.exists():
         return "the file STOP_FINISH exists"
     if (now or datetime.now(timezone.utc)) >= END:
-        return "it is past 24 December 18:00 Riga time"
+        return "it is past 25 December 18:00 Riga time"
     return None
 
 

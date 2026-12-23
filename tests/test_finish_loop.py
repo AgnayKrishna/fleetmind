@@ -52,7 +52,7 @@ def test_stops_when_the_plan_is_done():
 
 def test_stop_file_and_end_time(tmp_path, monkeypatch):
     monkeypatch.setattr(fl, "STOP_FILE", tmp_path / "STOP_FINISH")
-    assert fl.END == datetime(2026, 12, 24, 18, 0, tzinfo=timezone(timedelta(hours=2)))
+    assert fl.END == datetime(2026, 12, 25, 18, 0, tzinfo=timezone(timedelta(hours=2)))
     before = fl.END - timedelta(minutes=1)
     assert fl.stop_reason(before) is None and "18:00" in fl.stop_reason(fl.END)
     (tmp_path / "STOP_FINISH").touch()
