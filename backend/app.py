@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -17,10 +18,10 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel
 
-from . import (auth, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import, telegram_bot,
-               tracking, whatif)
+from . import (ai, auth, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import,
+               telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
@@ -28,6 +29,9 @@ from .sim import clock_str
 from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
 from .trackers import inbox
 from .trackers.base import TrackerError
+from .untrusted import plain
+
+Text = Annotated[str, AfterValidator(plain)]      # one line that people typed: no control or invisible characters
 
 # The map's worker is docs/assets/maplibre-gl-worker-*.mjs. Browsers refuse a module worker that isn't
 # served as JavaScript, and some systems' MIME tables don't know .mjs.
@@ -49,6 +53,7 @@ _load_dotenv()
 llm.init()
 tenants = Tenants(Store())
 demo = tenants.get(DEFAULT_COMPANY)       # the public demo company, also where guests look
+ai.plug_in(cap_of=tenants.ai_cap)         # before any company starts: its own daily AI cap, asked before every call
 gtm = GtmAgent(demo.world, demo.store)    # FleetMind's own sales outreach (super admin only)
 
 
@@ -75,7 +80,7 @@ login_limiter = auth.LoginLimiter()
 for _t in tenants.all():
     _t.start()
     _t.world.add_log("Orchestrator", f"FleetMind online with {len(_t.world.vehicles)} vehicles. Agent mode: "
-                     f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'Claude API (Sonnet + Haiku)'}.get(llm.status()['mode'], 'rules engine')}.")
+                     f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'rules engine, Claude API for exceptions'}.get(llm.status()['mode'], 'rules engine')}.")
 gtm.start()   # drafts only leads that have no saved draft yet
 
 
@@ -163,7 +168,7 @@ async def _without_money(response):
 
 
 class LoginIn(BaseModel):
-    username: str
+    username: Text
     password: str
 
 
@@ -278,11 +283,11 @@ def me(request: Request):
 
 # ---------- driver phone view ----------
 class ProofIn(BaseModel):
-    receiver: str | None = None
+    receiver: Text | None = None
     signed: bool = False
     photos: int = 0          # how many photos the driver took (the images go up separately: POST /api/driver/photo)
     damaged: bool = False
-    note: str | None = None
+    note: Text | None = None
 
 
 class DriverActionIn(BaseModel):
@@ -291,7 +296,7 @@ class DriverActionIn(BaseModel):
 
 
 class ProblemIn(BaseModel):
-    note: str = ""
+    note: Text = ""
 
 
 def _driver_vehicle(t, request):
@@ -385,7 +390,7 @@ def driver_problem(p: ProblemIn, request: Request):
 
 # ---------- companies (FleetMind staff) ----------
 class CompanyIn(BaseModel):
-    name: str
+    name: Text
     mode: str = "live"          # live (its own fleet, starts empty) | simulation (the sample fleet)
 
 
@@ -569,7 +574,7 @@ def actions(request: Request):
 
 
 class UndoIn(BaseModel):
-    reason: str | None = None       # why: kept as company memory
+    reason: Text | None = None      # why: kept as company memory
     ask_first: bool = False         # company admin: this kind of action needs approval from now on
 
 
@@ -664,7 +669,7 @@ SETUP_ID = {"depots": "key", "vehicles": "id", "drivers": "name"}
 
 class SetupFileIn(BaseModel):
     kind: str                  # depots | vehicles | drivers
-    filename: str = ""
+    filename: Text = ""
     content_b64: str           # the file, base64 (the dashboard reads it in the browser)
     replace_sample: bool = False   # vehicles only: the imported vehicles replace the 30 sample vehicles
 
@@ -994,7 +999,7 @@ def _change_tracker(request, change):
 
 
 def _units(found):
-    return {"units": [{"id": u.id, "plate": u.plate, "name": u.name} for u in found]}
+    return {"units": [{"id": u.id, "plate": u.plate and plain(u.plate, 40), "name": u.name and plain(u.name, 120)} for u in found]}
 
 
 @app.get("/api/trackers")
@@ -1021,7 +1026,7 @@ def mapon_units(request: Request):
 
 @app.post("/api/trackers/mapon/units")
 def mapon_match(body: MaponUnitsIn, request: Request):
-    units = {u[:40]: vid for u, vid in body.units.items() if vid}
+    units = {plain(u, 40): vid for u, vid in body.units.items() if vid}
     return _change_tracker(request, lambda tr, who: tr.set_units(units, who))
 
 
@@ -1087,7 +1092,7 @@ def company_memory(request: Request):
 
 class SettingsIn(BaseModel):
     approval_limit_eur: float | None = None
-    company_name: str | None = None
+    company_name: Text | None = None
     pricing_diesel_eur_l: float | None = None
     pricing_electricity_eur_kwh: float | None = None
     pricing_driver_eur_h: float | None = None
@@ -1095,12 +1100,13 @@ class SettingsIn(BaseModel):
     pricing_toll_van_eur_km: float | None = None
     pricing_margin_pct: float | None = None
     ask_first: list[str] | None = None     # action kinds that need approval (World.ACTION_KINDS)
-    company_address: str | None = None
+    company_address: Text | None = None
     company_reg_no: str | None = None
     company_vat_no: str | None = None
     telegram_on: bool | None = None
     telegram_summary_at: str | None = None   # HH:MM, UTC
     location_days: int | None = None         # live GPS: days the location history is kept
+    ai_daily_cap_usd: float | None = None    # Claude for exceptions: USD per day, 0 = off, at most AI_DAILY_CAP_USD
 
 
 def check_company_details(body):
@@ -1124,7 +1130,7 @@ def check_company_details(body):
             return None, "a Latvian VAT number is LV and 11 digits, like LV40003012345"
         out["company_vat_no"] = v
     if body.telegram_summary_at is not None:
-        m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", body.telegram_summary_at.strip())
+        m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", body.telegram_summary_at.strip(), re.ASCII)
         if not m:
             return None, "daily summary time: HH:MM, like 18:00"
         out["telegram_summary_at"] = f"{int(m.group(1)):02d}:{m.group(2)}"
@@ -1135,7 +1141,7 @@ def check_company_details(body):
 
 def visible_settings(t, user):
     """Pricing rates (costs and margin) are for the company admin; FleetMind support doesn't get them."""
-    s = t.settings()
+    s = t.settings() | {"ai_daily_cap_usd": t.ai_cap(), "ai_max_cap_usd": ai.default_cap(), "ai_on": ai.on()}
     if user["role"] not in auth.ADMIN_VIEW:
         s = {k: v for k, v in s.items() if not k.startswith("pricing_")}
     return s
@@ -1162,6 +1168,8 @@ def set_settings(body: SettingsIn, request: Request):
         return JSONResponse({"ok": False, "error": "approval limit must be 0 to 100000 EUR"}, status_code=422)
     if body.location_days is not None and not 1 <= body.location_days <= 365:
         return JSONResponse({"ok": False, "error": "location history: 1 to 365 days"}, status_code=422)
+    if body.ai_daily_cap_usd is not None and not 0 <= body.ai_daily_cap_usd <= ai.default_cap():
+        return JSONResponse({"ok": False, "error": f"daily AI limit: 0 (off) to {ai.default_cap():g} USD"}, status_code=422)
     if body.ask_first is not None:
         bad = [k for k in body.ask_first if k not in t.world.ACTION_KINDS]
         if bad:
@@ -1182,6 +1190,10 @@ def set_settings(body: SettingsIn, request: Request):
     if body.location_days is not None:
         t.store.set_setting("location_days", body.location_days, by=who)
         t.world.add_log("Fleet manager", f"{who} set the location history to {body.location_days} days.", "approval")
+    if body.ai_daily_cap_usd is not None:
+        t.store.set_setting("ai_daily_cap_usd", body.ai_daily_cap_usd, by=who)
+        what = "changed the daily limit for Claude" if body.ai_daily_cap_usd else "turned Claude off for the company"
+        t.world.add_log("Fleet manager", f"{who} {what}.", "approval")        # no amount: guests read the log too
     if body.company_name is not None and body.company_name.strip():
         t.store.set_setting("company_name", body.company_name.strip()[:80], by=who)
     for k, v in details.items():
@@ -1218,7 +1230,7 @@ def _user_view(t, u):
 
 
 def _person_name(name):
-    return " ".join(name.split())[:120]
+    return plain(name, 120)
 
 
 def _no_such_user():
@@ -1378,11 +1390,11 @@ class OrderIn(BaseModel):
     pickup: str
     dropoff: str
     weight: int
-    cargo: str | None = None
+    cargo: Text | None = None
     priority: str = "normal"
     price_eur: float | None = None     # company admin only; default: the quote
     deadline: str | None = None        # "HH:MM"; default: the usual time window
-    customer: str | None = None
+    customer: Text | None = None
 
 
 class ParseIn(BaseModel):
@@ -1394,7 +1406,7 @@ class AssignIn(BaseModel):
 
 
 class MessageIn(BaseModel):
-    text: str
+    text: Text
 
 
 @app.post("/api/orders")
@@ -1428,7 +1440,9 @@ def parse_order_text(request: Request, p: ParseIn):
     t = request.state.tenant
     if len(p.text) > 5000:
         return JSONResponse({"ok": False, "error": "paste at most 5000 characters"}, status_code=422)
-    return {"ok": True, "draft": parse_order.parse(p.text, t.world.locations)}
+    with t.world.lock:
+        places = dict(t.world.locations)
+    return {"ok": True, "draft": parse_order.suggest(p.text, parse_order.parse(p.text, places), places, t.id)}
 
 
 @app.get("/api/orders/board")

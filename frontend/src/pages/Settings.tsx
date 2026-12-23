@@ -1,5 +1,5 @@
 // Company settings (company admin only): company details for invoices, pricing rates and the dispatcher approval
-// limit, Ask me first per kind of AI action, Telegram on/off and the daily summary time, and the users and roles.
+// limit, Ask me first per kind of AI action, the daily limit for Claude, Telegram on/off and the daily summary time, and the users and roles.
 // GET/POST /api/settings, GET /api/telegram; users: components/Users.tsx. The server checks the role again on every save.
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
@@ -14,6 +14,7 @@ import { Users } from '@/components/Users'
 type Settings = Record<string, unknown> & {
   company_name: string; company_address: string; company_reg_no: string; company_vat_no: string
   approval_limit_eur: number; ask_first: string[]; telegram_on: boolean; telegram_summary_at: string
+  ai_daily_cap_usd: number; ai_max_cap_usd: number; ai_on: boolean
 }
 interface Telegram { enabled: boolean; linked: string[]; company_on: boolean; summary_at: string }
 
@@ -125,6 +126,22 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
             </li>
           ))}
         </ul>
+      </Section>
+
+      <Section title="Claude for exceptions" help="Breakdowns, conflicts and order messages the rules can't read completely. The rules decide everything else, and also when Claude is off or the limit is reached.">
+        {!s.ai_on && (
+          <p className="rounded-[12px] bg-watch-tint p-3 text-[13px] text-watch-text">
+            Claude isn't connected on this server, so the rules decide everything. Your limit is saved and applies once it is.
+          </p>
+        )}
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Daily limit, $" hint={`0 = off, at most ${s.ai_max_cap_usd}`}>
+            <input type="number" step="any" min={0} max={s.ai_max_cap_usd} className={cn(field, 'w-36')} value={draft.ai_daily_cap_usd ?? ''} onChange={set('ai_daily_cap_usd')} />
+          </Field>
+          <Btn disabled={!draft.ai_daily_cap_usd || Number(draft.ai_daily_cap_usd) === s.ai_daily_cap_usd || busy === 'ai'}
+            onClick={() => save('ai', { ai_daily_cap_usd: Number(draft.ai_daily_cap_usd) }, Number(draft.ai_daily_cap_usd) ? 'Daily limit saved' : 'Claude is off for your company')}>
+            Save limit</Btn>
+        </div>
       </Section>
 
       <Section title="Telegram" help="Drivers can see their job and report progress; you get a daily summary. No prices or costs are sent.">

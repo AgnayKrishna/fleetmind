@@ -6,7 +6,7 @@ import os
 import re
 import threading
 
-from . import auth, quotes, setup_import, snapshot, tracking
+from . import ai, auth, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
 from .db import DEFAULT_COMPANY
 from .sim import World
@@ -21,7 +21,7 @@ class Tenant:
     def __init__(self, info, store):
         self.id, self.info, self.store = info["id"], info, store
         self.world = self._go_on(store.take_over())
-        self.team = AgentTeam(self.world)
+        self.team = AgentTeam(self.world, self.id)
         scan, anomaly = getattr(self.world, "saved_scan", (None, None))
         self.team.next_scan, self.team.anomaly_at = scan or self.team.next_scan, anomaly or self.team.anomaly_at
         self.bot = None
@@ -104,6 +104,11 @@ class Tenant:
         s = self.settings()
         return {k: float(s[k]) for k in quotes.DEFAULTS}
 
+    def ai_cap(self):
+        """USD per day for Claude, 0 = off: the company's own choice, never more than the server allows now."""
+        most, own = ai.default_cap(), self.settings()["ai_daily_cap_usd"]
+        return most if own is None else min(ai.checked_cap(own), most)
+
     def set_ask_first(self, kinds, who):
         kinds = sorted(set(kinds))
         self.store.set_setting("ask_first", kinds, by=who)
@@ -154,6 +159,11 @@ class Tenants:
 
     def get(self, cid):
         return self._t.get(cid)
+
+    def ai_cap(self, cid):
+        """For ai.plug_in. A company that isn't active here gets no AI."""
+        t = self.get(cid)
+        return t.ai_cap() if t else 0.0
 
     def all(self):
         return list(self._t.values())
