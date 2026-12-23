@@ -371,7 +371,7 @@ def _update_vehicle(world, v, r):
     if r.get("driver"):
         v["driver"] = r["driver"]
     if r.get("odometer_km") is not None:
-        v["odometer"] = r["odometer_km"]
+        world.odometer_is(v, r["odometer_km"])
     if free:       # a vehicle on a job keeps its type and depot until it is free (next import or restart)
         if r["type"] != v["type"]:
             spec = VEHICLE_TYPES[r["type"]]

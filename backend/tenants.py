@@ -6,7 +6,7 @@ import os
 import re
 import threading
 
-from . import auth, quotes, setup_import, snapshot, tracking
+from . import auth, fuel_service, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
 from .db import DEFAULT_COMPANY
 from .sim import World
@@ -28,6 +28,8 @@ class Tenant:
         self.tracking = tracking.Tracking(self.id, self.world, store) if info["mode"] == "live" else None    # never in a simulation
         self.world.ask_first_kinds = set(self.settings()["ask_first"]) & set(self.world.ACTION_KINDS)
         self.world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
+        self.world.service_plans = store.load_service_plans()
+        fuel_service.refresh_readings(self)
 
     def _go_on(self, run):
         """The company's world as it was when the app stopped. If that can't be read: a new one, with the orders and
@@ -135,6 +137,13 @@ class Tenant:
     def finish_setup(self, w):
         """A world that goes on has the setup already, except a new type or depot of a vehicle that was on a job when
         the file was imported: that applies once it is free (see setup_import)."""
+        said = {r["id"] for r in self.saved_setup()[SETUP_KEYS["vehicles"]] if r.get("odometer_km") is not None}
+        for v in w.vehicles.values():       # saved before the app knew which odometers are real
+            if not w.SIMULATED and "odo_known" not in v:
+                w.odometer_is(v, v["odometer"])
+                v["odo_known"], v["odo_base"]["at"] = v["id"] in said, 0      # when it was read isn't known: any file is newer
+                if not v["odo_known"]:
+                    del v["odo_base"]
         rows = [{k: x for k, x in r.items() if k not in ("odometer_km", "driver")}
                 for r in self.saved_setup()[SETUP_KEYS["vehicles"]] if r["id"] in w.vehicles]
         setup_import.apply(w, "vehicles", [r for r in rows if (r["type"], r["home_depot"])

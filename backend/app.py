@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (auth, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import, telegram_bot,
+from . import (auth, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import, telegram_bot,
                tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
@@ -373,7 +373,7 @@ def driver_problem(p: ProblemIn, request: Request):
     note = " ".join(p.note.split())[:300]
     t.world.add_log("Fleet manager", f"Driver {request.state.user['name']} reported a problem on {vid}"
                   + (f": \"{note}\"" if note else "."), "alert")
-    return t.team.trigger("breakdown", vid, source="driver")
+    return t.team.trigger("breakdown", vid, source="driver", note=note)
 
 
 # ---------- companies (FleetMind staff) ----------
@@ -1638,6 +1638,9 @@ def control(request: Request, c: ControlIn):
             t.world.speed = max(0.5, min(10.0, c.value))
     return {"ok": True, "paused": t.world.paused, "speed": t.world.speed}
 
+
+# Fuel cards, mileage, service plans and "Back in use" (before the dashboard: that one takes every other address).
+app.include_router(fuel_service.router)
 
 # Serve the dashboard from /docs when running locally.
 DOCS = Path(__file__).resolve().parent.parent / "docs"
