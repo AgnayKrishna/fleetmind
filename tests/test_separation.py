@@ -143,6 +143,7 @@ def calls(b, ids):
         ("POST /api/users/{username}/reset-password", None, {"username": "b-logistics_admin"}),
         ("POST /api/companies/{cid}/admin", {"username": "b-logistics_admin"}, {"cid": b.id}),
         ("POST /api/auth/password", {"current_password": "guess", "new_password": "a-longer-one"}),
+        ("POST /api/telegram/disconnect", {"username": "b-driver"}),
         ("POST /api/telegram/link-code", {"username": "b-driver"}), ("POST /api/telegram/webhook", {}),
         ("POST /api/demo/sample", {}), ("POST /api/demo/sample/remove", {}), ("POST /api/event", {"type": "weather"}),
         ("POST /api/chat", {"message": f"{MARK}-1"}), ("POST /api/control", {"action": "speed", "value": 5}),

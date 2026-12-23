@@ -237,13 +237,8 @@ def test_a_company_name_is_no_formula_in_the_report():
 
 
 def test_telegram_text_is_cleaned():
-    sent = telegram_bot.FakeTransport()
-    bot = telegram_bot.Bot.__new__(telegram_bot.Bot)
-    seen = []
-    bot.transport, bot.company_on = sent, lambda: True
-    bot._reply = lambda chat, text: seen.append(text) or "ok"
-    bot.handle({"message": {"chat": {"id": 1}, "text": f"/delivered\u202e Jānis{BAD_CHARS}\n" + "x" * 5000}})
-    assert seen[0].startswith("/delivered Jānis x") and len(seen[0]) == 300
+    m = telegram_bot.read({"message": {"chat": {"id": 1}, "text": f"/delivered\u202e Jānis{BAD_CHARS}\n" + "x" * 5000}})
+    assert m.text.startswith("/delivered Jānis x") and len(m.text) == 300
 
 
 # ---------------- imported files ----------------

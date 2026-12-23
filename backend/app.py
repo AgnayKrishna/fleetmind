@@ -1,5 +1,6 @@
 """FleetMind API. Run: uvicorn backend.app:app --port 8000"""
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -906,12 +907,24 @@ def savings_csv(request: Request, week: str | None = None):
                     headers={"Content-Disposition": f'attachment; filename="fleetmind-savings-{r["week"]}.csv"'})
 
 
-# ---------- Telegram bot (skeleton, off by default: see backend/telegram_bot.py) ----------
-if telegram_bot.enabled():
-    _transport = telegram_bot.HttpTransport(os.environ["TELEGRAM_BOT_TOKEN"].strip())
-    for _t in tenants.all():
-        _t.bot = telegram_bot.Bot(_t.world, _t.store, _transport, users=_t.store.company_user)
-        _t.bot.start()
+# ---------- Telegram bot (off by default: see backend/telegram_bot.py) ----------
+_telegram = telegram_bot.HttpTransport(os.environ["TELEGRAM_BOT_TOKEN"].strip()) if telegram_bot.enabled() else None
+_telegram_lock = threading.Lock()
+
+
+def _telegram_bot(t):
+    """The company's bot, or None while Telegram is off. A company made since the start gets its bot here."""
+    with _telegram_lock:
+        if t.bot is None and _telegram:
+            t.bot = telegram_bot.Bot(t.world, t.store, _telegram, users=t.store.company_user, tracking=t.tracking, save=t.save)
+            t.bot.start()
+    return t.bot
+
+
+for _t in tenants.all():
+    _telegram_bot(_t)
+if _telegram and telegram_bot.secret_problem(os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()):
+    print("Telegram: " + telegram_bot.secret_problem(os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()))
 
 
 class LinkCodeIn(BaseModel):
@@ -920,19 +933,30 @@ class LinkCodeIn(BaseModel):
 
 @app.get("/api/telegram")
 def telegram_status(request: Request):
-    """Is the bot on, and who is connected (usernames only)."""
+    """Is the bot on, and who is connected (usernames only; also while it is off, so they can be disconnected)."""
     t = request.state.tenant
-    linked = sorted(set(t.bot.links().values())) if t.bot else []
     s = t.settings()
-    return {"ok": True, "enabled": t.bot is not None, "linked": linked,
+    return {"ok": True, "enabled": _telegram_bot(t) is not None, "linked": telegram_bot.linked(t.store),
             "company_on": bool(s["telegram_on"]), "summary_at": s["telegram_summary_at"]}
+
+
+@app.post("/api/telegram/disconnect")
+def telegram_disconnect(request: Request, body: LinkCodeIn):
+    """Company admin: this account's Telegram chat stops working at once, and so does an unused code."""
+    t = request.state.tenant
+    u = t.store.company_user(body.username[:64])
+    if not u:
+        return _no_such_user()
+    if telegram_bot.forget(t.store, t.bot, u["username"]):
+        t.world.add_log("Fleet manager", f"{request.state.user['name']} disconnected {u['name']} from Telegram.", "approval")
+    return {"ok": True, "linked": telegram_bot.linked(t.store)}
 
 
 @app.post("/api/telegram/link-code")
 def telegram_link_code(request: Request, body: LinkCodeIn):
     """Company admin: a one-time code a driver (or the admin) sends the bot as /start CODE."""
     t = request.state.tenant
-    if not t.bot:
+    if not _telegram_bot(t):
         return JSONResponse({"ok": False, "error": "the Telegram bot is off (TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN)"},
                             status_code=409)
     u = t.store.company_user(body.username[:64])
@@ -943,9 +967,10 @@ def telegram_link_code(request: Request, body: LinkCodeIn):
 
 @app.post("/api/telegram/webhook")
 async def telegram_webhook(request: Request):
-    """Telegram -> FleetMind. 404 while the bot is off; the secret header must match when it is on."""
+    """Telegram -> FleetMind. 404 while the bot is off; the secret header must match when it is on. Telegram sends an
+    update again after any answer but 2xx."""
     bots = {t.id: t.bot for t in tenants.all() if t.bot}
-    if not bots:
+    if not bots and not _telegram:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
     given = request.headers.get("x-telegram-bot-api-secret-token", "")
@@ -953,11 +978,28 @@ async def telegram_webhook(request: Request):
         return JSONResponse({"ok": False, "error": "wrong secret"}, status_code=403)
     if not await run_in_threadpool(lambda: all([t.store.still_mine() for t in tenants.all()])):
         return _updating()                     # Telegram sends it again, to the new process
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > telegram_bot.MAX_UPDATE:
+            return JSONResponse({"ok": False, "error": "too big"}, status_code=413)
     try:
-        update = await request.json()
-    except ValueError:
+        update = json.loads(raw)
+    except (ValueError, RecursionError):
         return JSONResponse({"ok": False, "error": "not JSON"}, status_code=400)
-    await run_in_threadpool(telegram_bot.route, bots, update if isinstance(update, dict) else {})
+    if not isinstance(update, dict) or type(update.get("update_id")) is not int:       # without it, repeats can't be seen
+        return {"ok": True}
+
+    def take():
+        found = {t.id: bot for t in tenants.all() if (bot := _telegram_bot(t))}
+        try:
+            telegram_bot.route(found, update)
+        except Exception as e:  # noqa: BLE001 - its text could carry what someone wrote: only its kind is logged
+            logging.getLogger("fleetmind.telegram").error("a Telegram update failed (%s)", type(e).__name__)
+            return False
+        return True
+    if not await run_in_threadpool(take):
+        return JSONResponse({"ok": False, "error": "try again"}, status_code=503)
     return {"ok": True}
 
 
