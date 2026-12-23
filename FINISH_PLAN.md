@@ -45,23 +45,24 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - New Python packages go in requirements.txt, then `wt.py pip NAME`.
 - Commits small steps, so nothing is lost if the run stops. Ends with: what is done, what is not, what the lead must connect.
 
-**Order**
-1. Now. Companies and its separation tests are done, so Block 1 can continue at once next to the standalone modules:
-   - Database lane, one agent: Sessions, then User management, then Restart. One branch per task.
-   - Two agents, `--standalone` (no routes, database models or migrations): (a) `backend/trackers/`: tracker interface, Mapon,
-     Teltonika; (b) TomTom/HERE limits and fallback in `backend/services.py`; (c) fuel card and mileage file import, module
-     and tests only; (d) privacy drafts in `legal/`. Never in `docs/`, which is public.
-2. When all of Block 1 is ticked: Blocks 2-4, three lanes side by side.
-   - Database lane, in this order: live GPS or simulation per company (connects the trackers), fuel and mileage import with
-     service reminders, AI call log with cost, audit log, retention with export and delete.
-   - Files and running it: photo bucket, backup and restore, error logging with health check and status page.
-   - AI and drivers: Claude for exceptions, hostile text, then the Telegram bot and its safety. What needs a new table goes
-     through the database lane.
-   - When those are merged: the security review by a new subagent that wrote none of the code. Then the load test, with
-     nothing else running on this PC.
-3. Block 5: first-run setup and "undo replace the sample fleet" side by side, then the languages, then the phone and
-   accessibility check, then the full walkthrough, then the documents.
-4. Block 6 is never started. The owner says when.
+**Use the whole window**
+- Runs happen only from 24 December 00:00 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
+- Keep all 3 subagents busy. When one finishes, give it the next task straight away, also while you review or merge.
+- Merge and commit each task as soon as the build and tests pass. Do not collect several tasks for one merge.
+- Spend tokens on the tasks. Report entries: a few lines per task. Do not read or review finished work again.
+
+**Order** (set by the owner on 24 December). Take the first task that can run next to the ones already running.
+1. Half-done work: the worktree `fuel-service` (fuel and mileage import with service reminders). `connect-routes` and `ops`
+   hold nothing that is not in `nightly`: remove them. For modules already merged, connect what is missing, then tick.
+2. Telegram bot, then its safety.
+3. Security review, by a new subagent that wrote none of the code. It can review while others build; fixes go in a branch of
+   its own. At the very end, a short second look at only what was merged after it.
+4. LV / RU / EN on every screen. Every screen made or changed after that includes all three languages.
+5. The rest: photo storage; Claude for exceptions; hostile text; AI call log with cost; audit log; backup and restore; error
+   logging with health check and status page; retention with export and delete; first-run setup; undo "Replace the sample
+   fleet"; phone and accessibility check; load test, with nothing else running on this PC; full walkthrough; documents.
+- Still only one running piece at a time may change database models or add a migration.
+- Block 6 is never started. The owner says when.
 
 ## Decisions already made
 

@@ -1,19 +1,23 @@
 """Works through FINISH_PLAN.md with unattended Claude Code runs, one after another. Started by finish.bat.
 
     finish.bat          the loop
+    finish.bat start    the same, after deleting STOP_FINISH; used by the one-time Windows task "FleetMind Finish Start"
     finish.bat test     one short run with the same model and permissions, then stop
     finish.bat test2    the same, with two subagents in their own worktrees (scripts/wt.py)
 
-When a run ends (usage limit, error or done) it waits 15 minutes and starts the next one. It stops when:
+Nothing runs outside the window START-END, however this is started: the owner shares the Claude account.
+After a usage limit or an error it tries again every 15 minutes; after a run that committed, at once. It stops when:
   - every task in Blocks 0-5 of FINISH_PLAN.md is ticked or marked blocked ([!], or "Blocked: ..." under it)
   - a file named STOP_FINISH exists in the project folder (a run in progress is ended too)
   - 5 runs in a row ended without a commit and without a usage-limit message
-  - it is 25 December 2026, 18:00 in Riga (a run in progress is ended too)
+  - it is 24 December 2026, 12:00 in Riga (a run in progress is ended too, with its subagents and everything it started)
 Work a stopped run left uncommitted stays on disk; the next run is told to check and finish it.
 Logs: nightly_logs/finish_<time>.txt per run, nightly_logs/finish_loop.txt for the loop itself.
 """
+import ctypes
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -24,13 +28,18 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "nightly_logs"
 PLAN = ROOT / "FINISH_PLAN.md"
 STOP_FILE = ROOT / "STOP_FINISH"
-END = datetime(2026, 12, 25, 16, 0, tzinfo=timezone.utc)        # 18:00 in Riga (UTC+2 in winter)
+START = datetime(2026, 12, 23, 22, 0, tzinfo=timezone.utc)      # 24 December 00:00 in Riga (UTC+2 in winter)
+END = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)        # 24 December 12:00 in Riga
 WAIT_S = 15 * 60
+SHORT_WAIT_S = 30                        # after a run that committed and did not hit the limit
 MAX_EMPTY_RUNS = 5
 MODEL = "claude-opus-5-6"
 PROMPT = ("Read FINISH_PLAN.md and NIGHTLY_RULES.md. Continue from the first unticked task, all blocks except Block 6. "
           "If an earlier plan run left uncommitted changes, check, finish and commit them; this replaces the STOP rule. "
-          "You are the lead: follow 'Parallel work' in FINISH_PLAN.md, with up to 3 background subagents at once.")
+          "You are the lead: follow 'Parallel work' in FINISH_PLAN.md, with up to 3 background subagents at once. Its "
+          "'Order' decides which task is next. Keep all 3 subagents busy: when one finishes, give it the next task straight "
+          "away. Merge and commit each task as soon as the build and tests pass. Spend tokens on the tasks, not on long "
+          "reports or on reading finished work again.")
 PARALLEL_TEST_PROMPT = (
     "This is a short test of parallel work. Commit nothing. Run each command on its own with Bash. WT means "
     "`.venv/Scripts/python.exe scripts/wt.py`. 1) `WT add selftest-a --standalone` and `WT add selftest-b`. 2) In one "
@@ -93,12 +102,47 @@ def hit_limit(output):
     return bool(LIMIT.search("\n".join(output.strip().splitlines()[-3:])))
 
 
+def outside_window(now=None):
+    now = now or datetime.now(timezone.utc)
+    if now < START:
+        return "the window has not opened: it starts on 24 December 00:00 Riga time"
+    if now >= END:
+        return "the window is closed: it ended on 24 December 12:00 Riga time"
+    return None
+
+
 def stop_reason(now=None):
     if STOP_FILE.exists():
         return "the file STOP_FINISH exists"
-    if (now or datetime.now(timezone.utc)) >= END:
-        return "it is past 25 December 18:00 Riga time"
-    return None
+    return outside_window(now)
+
+
+def open_window():
+    """For the start task: deletes STOP_FINISH, but only inside the window. Returns why not, or None."""
+    while 0 < (START - datetime.now(timezone.utc)).total_seconds() < 120:       # the task fired a moment early
+        time.sleep(1)
+    why = outside_window()
+    if not why:
+        STOP_FILE.unlink(missing_ok=True)
+    return why
+
+
+class Job:
+    """A Windows job: every process a run starts belongs to it, and all of them end with it, also if the loop dies.
+    https://learn.microsoft.com/windows/win32/procthread/job-objects"""
+
+    def __init__(self, process):
+        self.k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.k32.CreateJobObjectW.restype = ctypes.c_void_p
+        self.handle = ctypes.c_void_p(self.k32.CreateJobObjectW(None, None))
+        limits = (ctypes.c_byte * 144)()                            # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 64-bit
+        struct.pack_into("<I", limits, 16, 0x2000)                  # LimitFlags = KILL_ON_JOB_CLOSE
+        self.ok = bool(self.k32.SetInformationJobObject(self.handle, 9, limits, 144)
+                       and self.k32.AssignProcessToJobObject(self.handle, ctypes.c_void_p(int(process._handle))))
+
+    def end(self):
+        self.k32.TerminateJobObject(self.handle, 1)
+        self.k32.CloseHandle(self.handle)
 
 
 def say(text):
@@ -130,12 +174,18 @@ def run_claude(prompt, name):
     say(f"run started, log {log.name}")
     with open(log, "wb") as out:
         p = subprocess.Popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-        while p.poll() is None:
-            if stop_reason():
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)   # only our own run
-                p.wait()
-                return None, ""
-            time.sleep(5)
+        job = Job(p)
+        if not job.ok:
+            say("no Windows job for this run: it will be ended with taskkill")
+        try:
+            while p.poll() is None:
+                if stop_reason():
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)   # only our own run
+                    return None, ""
+                time.sleep(2)
+        finally:
+            job.end()                    # subagents, tests and test databases that are still there
+            p.wait()
     return p.returncode, log.read_text(encoding="utf-8", errors="replace")
 
 
@@ -159,9 +209,9 @@ def loop(run=lambda: run_claude(PROMPT, "finish"), get_head=head, plan=lambda: P
         empty = 0 if committed or limited else empty + 1
         log(f"run ended (exit {code}): {'committed' if committed else 'no commit'}"
             f"{', usage limit' if limited else ''}; {len(open_tasks(plan()))} tasks left; {empty} empty in a row")
-        waited = 0
+        waited, wait = 0, SHORT_WAIT_S if committed and not limited else WAIT_S
         if empty < MAX_EMPTY_RUNS and open_tasks(plan()):
-            while waited < WAIT_S and not stop():
+            while waited < wait and not stop():
                 sleep(10)
                 waited += 10
 
@@ -186,7 +236,12 @@ def main(argv):
         say("another copy is already running: this one stops")
         return 3
     with lock:
-        if argv[:1] in (["test"], ["test2"]):
+        if argv[:1] == ["start"]:
+            why = open_window()
+            say(f"start task: {why}; nothing started" if why else "start task: the window is open, STOP_FINISH is deleted")
+            if why:
+                return 4
+        elif argv[:1] in (["test"], ["test2"]):
             code, output = run_claude(TEST_PROMPT if argv[0] == "test" else PARALLEL_TEST_PROMPT, "finish_test")
             print(output)
             return code or 0
