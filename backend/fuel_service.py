@@ -166,7 +166,7 @@ def fuel_save(f: FuelFileIn, request: Request):
     fuel = [{"vehicle": x["vehicle_id"]} | {k: v for k, v in x.items() if k not in ("_row", "vehicle_id")}
             for x in rows] if f.kind == "fuel" else []
     name = fuel_import.safe_text(f.filename, 120) or "a file"
-    done = t.store.save_import(secrets.token_hex(6), f.kind, name, fuel, readings, counts["duplicates"], counts["errors"],
+    done = t.store.save_import(secrets.token_hex(6), f.kind, name, fuel, readings, counts["duplicates"], r["refused"],
                                t.world.SIMULATED, by=who)
     if not done:
         return _no(409, "everything in this file is already imported")
@@ -200,8 +200,8 @@ def fuel_undo(iid: str, request: Request):
 @router.get("/api/fuel")
 def fuel_list(request: Request, start: str | None = None, end: str | None = None, vehicle: str | None = None,
               category: str | None = None, import_id: str | None = None, limit: int = 100, offset: int = 0):
-    """Fuel card rows of a period (default: the last 90 days) and the totals per vehicle for the same period. category
-    and import_id filter only the rows."""
+    """Fuel card rows of a period (default: the last 90 days), and the totals per vehicle and the newest odometer readings
+    of the same period. category and import_id filter only the rows."""
     t = request.state.tenant
     try:
         end = _day(end, "end") or datetime.now(LOCAL_TZ).date()
@@ -218,7 +218,10 @@ def fuel_list(request: Request, start: str | None = None, end: str | None = None
     if import_id:
         rows = [r for r in rows if r["import_id"] == import_id]
     offset, limit = max(0, offset), max(1, min(limit, MAX_LIST))
-    return _for_role(request, {"ok": True, "sample": t.world.SIMULATED, "start": start.isoformat(), "end": end.isoformat(),
+    newest = sorted(((stamp, vid, km) for vid, points in readings.items() for stamp, km in points), reverse=True)[:MAX_LIST]
+    return _for_role(request, {
+                               "readings": [{"vehicle_id": vid, "date": stamp[:10], "time": stamp[11:] or None, "km": km}
+                                            for stamp, vid, km in newest]} | {"ok": True, "sample": t.world.SIMULATED, "start": start.isoformat(), "end": end.isoformat(),
                                "total": len(rows), "rows": rows[offset:offset + limit], "vehicles": totals})
 
 

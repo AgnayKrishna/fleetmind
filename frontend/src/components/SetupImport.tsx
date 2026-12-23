@@ -25,7 +25,7 @@ const COLS: Record<Kind, string[]> = {
   drivers: ['name', 'vehicle_id', 'phone', 'licence'],
 }
 
-function toBase64(buf: ArrayBuffer) {
+export function toBase64(buf: ArrayBuffer) {
   const bytes = new Uint8Array(buf)
   let s = ''
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))

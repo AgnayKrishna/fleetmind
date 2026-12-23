@@ -181,6 +181,13 @@ def test_what_if_in_bundle():
         assert needle in js, needle
 
 
+def test_fuel_and_service_in_bundle():
+    _, js = bundle()
+    for needle in ("Fuel and service", "/api/fuel/preview", "/api/fuel/import", "Errors: these rows are left out",
+                   "Service reminders", "/api/service/", "Mark as done", "Back in use"):
+        assert needle in js, needle
+
+
 def test_quotes_in_bundle():
     _, js = bundle()
     for needle in ("This order loses money", "Low margin", "Pricing settings", "/api/quote", "pricing_margin_pct"):

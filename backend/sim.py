@@ -672,7 +672,7 @@ class World:
     def odometer_is(self, v, km, at=None):
         """A person says what the odometer shows (now, or at a minute in the past)."""
         v["odometer"], v["odo_known"], v["odo_at"] = km, True, self.sim if at is None else min(at, self.sim)
-        v["odo_base"] = {"at": v["odo_at"], "km": km, "gps_km": v.get("gps_km", 0.0)}
+        v["odo_base"] = {"at": v["odo_at"], "read_at": v["odo_at"], "km": km, "gps_km": v.get("gps_km", 0.0)}
 
     def reading_is(self, v, reading):
         """The newest imported reading of a live vehicle: {"at": minute, "km", "since": GPS km after it}, or None (the
@@ -681,7 +681,7 @@ class World:
         if reading and (not base or reading["at"] >= base["at"]):
             km, at = reading["km"] + reading["since"], reading["at"]
         elif base:
-            km, at = base["km"] + v.get("gps_km", 0.0) - base["gps_km"], base["at"]
+            km, at = base["km"] + v.get("gps_km", 0.0) - base["gps_km"], base["read_at"]
         else:
             v["odo_known"] = False
             return

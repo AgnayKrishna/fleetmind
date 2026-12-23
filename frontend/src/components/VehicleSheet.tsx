@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
 import { X } from 'lucide-react'
-import { doing, hmin, signalText, statusOf } from '@/lib/fleet'
+import { doing, dueService, hmin, signalText, statusOf } from '@/lib/fleet'
 import type { Approval, RouteSource, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, Panel, SampleTag, StatusChip } from './fm'
@@ -12,7 +12,7 @@ const ROUTE_LABEL: Record<RouteSource, string> = {
 }
 
 /** Bolt-style bottom sheet for the selected vehicle, with one full-width amber primary action. */
-export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessage, onEnergy, onReview, onWhatIf, className }: {
+export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessage, onEnergy, onBackInUse, onService, onReview, onWhatIf, className }: {
   v: Vehicle
   approval: Approval | null          // a pending decision about this vehicle
   canWrite: boolean
@@ -20,6 +20,8 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
   onClose: () => void
   onMessage: () => void
   onEnergy: () => Promise<void>
+  onBackInUse: () => Promise<void>   // live: a person says that the repair or the service is over
+  onService: () => void              // its service reminders
   onReview: (a: Approval) => void
   onWhatIf?: () => void              // "What if it breaks down?" (runs on a copy, changes nothing)
   className?: string
@@ -29,6 +31,7 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
   const first = v.driver.split(' ')[0]
   const energyBtn = canWrite && v.mine && v.energy_stop
   const st = v.energy_stop
+  const due = dueService(v)
   let primary: { label: string; run: () => void } | null = null
   if (approval && approval.can_decide) primary = { label: `Review: ${approval.title}`, run: () => onReview(approval) }
   else if (energyBtn && st) primary = { label: v.unit === 'kWh' ? `Charge at ${st.name} · ${st.minutes} min` : `Refuel at ${st.name} · €${st.price_eur_l?.toFixed(2)}/L`, run: () => { onEnergy() } }
@@ -78,9 +81,16 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
                 {v.hours.warning.text}
               </div>
             )}
+            {due.length > 0 && (
+              <button onClick={onService} className={cn('mt-1 block text-left text-[13px] font-bold underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-amber',
+                due[0].status === 'overdue' ? 'text-act-text' : 'text-watch-text')}>
+                {due[0].name}: {due[0].text}{due.length > 1 && ` (and ${due.length - 1} more)`}
+              </button>
+            )}
             <div className={cn('mt-1 flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-ink', compact ? 'hidden' : 'flex')}>
               <span>{v.unit === 'kWh' ? 'Battery' : 'Fuel'} {v.energy_pct == null ? 'not known' : <><b className={cn('text-ink', v.energy_pct < 20 && 'text-act-text')}>{v.energy_pct}%</b> · {v.range_km} km</>}</span>
               <span>Health <b className="text-ink">{v.health}%</b></span>
+              {v.odometer != null && <span>Odometer <b className="text-ink">{v.odometer.toLocaleString('en-GB')} km</b></span>}
               {t?.cargo && <span>{t.cargo} · {t.weight?.toLocaleString()} kg</span>}
               {v.fault && <span className="font-semibold text-act-text">{v.fault}</span>}
               {v.fuel_stop && <span>Stop at {v.fuel_stop} {v.fuel_stop_sample && <SampleTag />}</span>}
@@ -101,6 +111,7 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
           {energyBtn && primary?.label.startsWith('Review') && (
             <Btn size="lg" onClick={() => { onEnergy() }}>{v.unit === 'kWh' ? 'Charge now' : 'Refuel now'}</Btn>
           )}
+          {canWrite && v.mine && v.gps && ['broken', 'service'].includes(v.status) && <Btn size="lg" onClick={() => { onBackInUse() }}>Back in use</Btn>}
           {onWhatIf && !['broken', 'service'].includes(v.status) && <Btn size="lg" onClick={onWhatIf}>What if it breaks down?</Btn>}
           {approval && !approval.can_decide && <p className="self-center text-[13px] text-muted-ink">{approval.blocked_reason}</p>}
           {primary && <Btn tone="primary" size="lg" className="flex-[1_1_220px] text-[16px]" onClick={primary.run}>{primary.label}</Btn>}

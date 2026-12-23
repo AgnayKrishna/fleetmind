@@ -29,7 +29,14 @@ class Tenant:
         self.world.ask_first_kinds = set(self.settings()["ask_first"]) & set(self.world.ACTION_KINDS)
         self.world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
         self.world.service_plans = store.load_service_plans()
-        fuel_service.refresh_readings(self)
+        if self.tracking and not hasattr(self.world, "saved_scan"):
+            # a new live world, not the saved one: the setup file's odometers are from an unknown day, so any import is newer
+            for v in self.world.vehicles.values():
+                if v.get("odo_base"):
+                    v["odo_base"]["at"] = 0
+            fuel_service.apply_readings(self, set(self.world.vehicles))
+        else:
+            fuel_service.refresh_readings(self)
 
     def _go_on(self, run):
         """The company's world as it was when the app stopped. If that can't be read: a new one, with the orders and
