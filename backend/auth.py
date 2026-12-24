@@ -99,6 +99,14 @@ PERMISSIONS = [
     ("POST", r"/api/orders/[^/]+/assign", DISPATCH),
     ("POST", r"/api/vehicles/[^/]+/message", DISPATCH),
     ("POST", r"/api/vehicles/[^/]+/energy_stop", DISPATCH),   # employee: own trucks only
+    # fuel cards, mileage and service plans (backend/fuel_service.py); money in them only for the company admin
+    ("GET", r"/api/fuel(?:/imports)?", STAFF),
+    ("POST", r"/api/fuel/(?:preview|import)", ADMIN),     # the files are about money
+    ("POST", r"/api/fuel/imports/[^/]+/undo", ADMIN),
+    ("GET", r"/api/service", STAFF),
+    ("POST", r"/api/service/[^/]+", DISPATCH),            # employee: own trucks only, here and in the next two
+    ("POST", r"/api/service/[^/]+/[^/]+/(?:done|remove)", DISPATCH),
+    ("POST", r"/api/vehicles/[^/]+/back-in-use", DISPATCH),
     ("POST", r"/api/chat", DISPATCH),          # answers include trip costs, which the superadmin doesn't get
     ("POST", r"/api/control", OPS),            # (guest is in no POST rule: read only)            # demo simulation speed, not a company decision
     ("POST", r"/api/telegram/webhook", OPEN),   # Telegram can't log in: checked by the secret header instead

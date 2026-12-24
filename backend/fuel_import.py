@@ -661,6 +661,7 @@ def _finish(out):
     out["errors"].sort(key=lambda e: e["row"])
     out["warnings"].sort(key=lambda e: e["row"])
     c = out["counts"] = {k: len(out[k]) for k in ("rows", "other", "errors", "warnings", "duplicates")}
+    out["refused"] = len({e["row"] for e in out["errors"]})        # rows left out: one row can have several errors
     out["errors"], out["warnings"] = out["errors"][:MAX_MESSAGES], out["warnings"][:MAX_MESSAGES]
     what = "fuel purchase" if out["kind"] == "fuel" else "odometer reading"
     out["summary"] = (f"{c['rows']} {what}{'' if c['rows'] == 1 else 's'} ready, "
