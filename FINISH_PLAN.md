@@ -96,7 +96,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 
 ## Block 2: real operations
 
-- [ ] Photo storage in the bucket, moved out of the server disk.
+- [x] Photo storage in the bucket, moved out of the server disk.
 - [x] Tracker interface: position, time, speed, and fuel, odometer or ignition when available. Handles gaps, late and repeated points, and jumps.
 - [x] Mapon adapter from its official API docs, with recorded or made-up test replies. Mark it "not verified with a real account".
 - [x] Teltonika adapter. If devices need a raw TCP connection that the web host cannot accept, support a gateway that forwards over HTTPS and describe it in DEPLOY.md.
@@ -107,8 +107,8 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 
 ## Block 3: AI and drivers
 
-- [ ] Claude API for exceptions: breakdowns, conflicts, messy orders. Checked output, a timeout, a cost cap, and rules as fallback. The model can only raise risk, never lower it.
-- [ ] Treat text from customers, drivers and files as data, never as instructions. Add tests with hostile text.
+- [x] Claude API for exceptions: breakdowns, conflicts, messy orders. Checked output, a timeout, a cost cap, and rules as fallback. The model can only raise risk, never lower it.
+- [x] Treat text from customers, drivers and files as data, never as instructions. Add tests with hostile text.
 - [ ] Log each AI call with company, model, tokens, cost and reason. Show the cost to the super admin.
 - [ ] Telegram bot: link by one-time code, today's job, arrived, loaded, delivered, photo, problem, break, live location. LV, RU, EN.
 - [ ] Bot safety: only linked drivers, only their own jobs, repeated taps do nothing twice.
