@@ -205,7 +205,7 @@ export function ServiceReminders({ state, vehicle, canWrite, onChanged, onSelect
                   <td className="px-2 py-2.5"><b>{p.name}</b><br /><span className="text-[12px] text-muted-ink">{every(p)}</span></td>
                   <td className="px-2 py-2.5"><Badge tone={TONE[p.status]}>{LABEL[p.status]}</Badge></td>
                   <td className="px-2 py-2.5 max-sm:w-full max-sm:py-1">{upper(p.text)}</td>
-                  <td className="px-2 py-2.5 whitespace-nowrap text-muted-ink">{last(p)}</td>
+                  <td className="px-2 py-2.5 whitespace-nowrap text-muted-ink"><span className="sm:hidden">Last done: </span>{last(p)}</td>
                   <td className="px-2 py-2.5">
                     {canWrite && v.mine && (
                       <div className="flex justify-end gap-1.5">
