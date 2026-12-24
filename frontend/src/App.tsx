@@ -29,13 +29,14 @@ import { cn } from '@/lib/utils'
 import { GtmPage } from '@/pages/Gtm'
 import { ReportsPage } from '@/pages/Reports'
 import { FleetPage } from '@/pages/Fleet'
+import { FuelServicePage } from '@/pages/FuelService'
 import { ActivityPage } from '@/pages/Activity'
 import { ShiftPage } from '@/pages/Shift'
 import { OverviewPage } from '@/pages/Overview'
 import { CompaniesPage } from '@/pages/Companies'
 import { SettingsPage } from '@/pages/Settings'
 
-const PAGES: Page[] = ['overview', 'companies','shift', 'map', 'fleet', 'orders', 'activity', 'reports', 'settings', 'gtm']
+const PAGES: Page[] = ['overview', 'companies','shift', 'map', 'fleet', 'orders', 'fuel', 'activity', 'reports', 'settings', 'gtm']
 /** null = your home screen: My shift for dispatchers, the map for everyone else. */
 const pageFromHash = (): Page | null => {
   const p = location.hash.replace(/^#\/?/, '') as Page
@@ -54,6 +55,7 @@ function changeLabel(path: string) {
   if (p.endsWith('/redo')) return `Redo ${id(/actions\/([^/]+)/)}`
   if (p.endsWith('/message')) return `Message ${id(/vehicles\/([^/]+)/)}`
   if (p.endsWith('/energy_stop')) return `Fuel stop ${id(/vehicles\/([^/]+)/)}`
+  if (p.endsWith('/back-in-use')) return `Back in use ${id(/vehicles\/([^/]+)/)}`
   if (p === '/api/orders') return 'New order'
   if (p === '/api/event') return 'Simulated event'
   return 'Change'
@@ -71,6 +73,7 @@ export default function App() {
     || (pageChoice === 'settings' && user?.role !== 'logistics_admin')
   const page: Page = !pageChoice || notMine ? home : pageChoice
   const [selected, setSelected] = useState<string | null>(null)
+  const [fuelFor, setFuelFor] = useState('')          // Fuel and service: one vehicle, or '' for all
   const [focus, setFocus] = useState<MapFocus | null>(null)
   const [approvalId, setApprovalId] = useState<string | null>(null)
   const [msgFor, setMsgFor] = useState<string | null>(null)
@@ -200,6 +203,7 @@ export default function App() {
     if (!a) return
     if (a.kind === 'approval') setApprovalId(a.id)
     else if (a.kind === 'vehicle') selectVehicle(a.id)
+    else if (a.kind === 'service') { setFuelFor(a.id); setPage('fuel') }
     else if (a.kind === 'energy') await write(`/api/vehicles/${encodeURIComponent(a.id)}/energy_stop`, {}, `Stop added for ${a.id}`)
     else if (a.kind === 'assign') await write(`/api/orders/${encodeURIComponent(a.id)}/assign`, { vehicle_id: a.vehicle ?? null },
       `${a.id} assigned to ${a.vehicle ?? 'the best vehicle'}`)
@@ -286,6 +290,8 @@ export default function App() {
                 <VehicleSheet key={vehicle.id} v={vehicle} approval={approvalFor(vehicle.id)} canWrite={canWrite} compact={lite}
                   onClose={() => setSelected(null)} onMessage={() => setMsgFor(vehicle.id)}
                   onEnergy={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/energy_stop`, {}, `Stop added for ${vehicle.id}`) }}
+                  onBackInUse={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/back-in-use`, {}, `${vehicle.id} is back in use`) }}
+                  onService={() => { setFuelFor(vehicle.id); setPage('fuel') }}
                   onReview={a => setApprovalId(a.id)}
                   onWhatIf={() => setWhatIf({ kind: 'breakdown', vehicle: vehicle.id })}
                   className={cn('absolute z-20 max-[900px]:static max-[900px]:m-3 max-[900px]:w-auto max-[900px]:translate-x-0',
@@ -307,6 +313,7 @@ export default function App() {
                 onAttention={onAttention} onMessage={setMsgFor} />
             )}
             {page === 'fleet' && <FleetPage state={s} log={feed.log} onSelect={selectVehicle} lastOk={feed.lastOk} />}
+            {page === 'fuel' && <FuelServicePage state={s} vehicle={fuelFor} onVehicle={setFuelFor} onChanged={feed.refresh} onSelectVehicle={selectVehicle} />}
             {page === 'activity' && <ActivityPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onUndo={undoAction} onRedo={redoAction} />}
             {page === 'orders' && (
               <OrdersPage state={s} canWrite={canWrite} newOrder={newOrder} onNewOrderClose={() => setNewOrder(false)}

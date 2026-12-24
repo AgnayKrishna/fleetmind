@@ -100,7 +100,7 @@ export interface AttentionItem {
   tone: 'act' | 'watch' | 'amber'
   title: string
   detail: string
-  action?: { label: string; kind: 'approval' | 'energy' | 'vehicle' | 'job' | 'assign' | 'dismiss'; id: string; vehicle?: string }
+  action?: { label: string; kind: 'approval' | 'energy' | 'vehicle' | 'job' | 'assign' | 'dismiss' | 'service'; id: string; vehicle?: string }
   sample?: boolean
   vehicle?: string
   /** problem cards (breakdown, what-if): the deliveries it hits and a suggested fix */
@@ -113,7 +113,7 @@ export interface AttentionItem {
 export function deliveryLine(d: AffectedDelivery) {
   const place = (n: string) => n.replace(/\s*\(.*\)$/, '')
   const state = d.late_min ? `${d.late_min} min late`
-    : d.late_if_wait ? `late if it waits (${d.late_min_if_wait} min)`
+    : d.late_if_wait ? d.late_min_if_wait == null ? 'late, even if it leaves now' : `late if it waits (${d.late_min_if_wait} min)`
     : d.cargo_on_board ? 'load on board' : d.waiting_for_vehicle ? 'needs a vehicle' : 'on time'
   return `${d.id} ${place(d.pickup)} → ${place(d.dropoff)}, due ${d.deadline}: ${state}`
 }
@@ -136,6 +136,11 @@ export function nextStopText(h: DriverHours) {
   return `weekly rest in ${hmin(h.stop_in_min)} of driving`
 }
 
+/** The service plans that are due soon or overdue, most urgent first (as the server sorts them). */
+export const dueService = (v: Pick<Vehicle, 'service_plans'>) =>
+  (v.service_plans ?? []).filter(p => p.status === 'overdue' || p.status === 'due soon')
+export const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 /** "Needs you": only things a human should look at, each with one clear action. */
 export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
   const out: AttentionItem[] = []
@@ -150,7 +155,7 @@ export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
       : f?.action === 'assign' && f.id && canWrite ? { label: f.label ?? 'Send', kind: 'assign', id: f.id, vehicle: f.vehicle }
       : { label: 'Show', kind: 'vehicle', id: p.vehicle }
     out.push({ key: p.key, tone: 'act', title: p.title,
-      detail: `${p.fault ?? 'Fault'}. Repair ready about ${p.ready_at}.`,
+      detail: `${p.fault ?? 'Fault'}. ${p.ready_at ? `Repair ready about ${p.ready_at}.` : 'The repair time isn’t known.'}`,
       deliveries: p.deliveries, fix: f?.text, action, vehicle: p.vehicle })
   }
   for (const a of s.approvals)
@@ -195,5 +200,12 @@ export function attention(s: FleetState, canWrite: boolean): AttentionItem[] {
     if (j.status === 'pending' && j.window_end < s.sim)
       out.push({ key: 'o' + j.id, tone: 'watch', title: `${j.id} not picked up`,
         detail: `${j.pickup.name}, was due ${j.window_end_str}.`, action: { label: 'Show', kind: 'job', id: j.id } })
+  // service reminders come last (nothing is late today because of them): one card per vehicle, overdue ones first
+  const service = s.vehicles.map(v => ({ v, due: dueService(v) })).filter(x => x.due.length)
+    .sort((a, b) => Number(b.due[0].status === 'overdue') - Number(a.due[0].status === 'overdue'))
+  for (const { v, due } of service)
+    out.push({ key: 's' + v.id, tone: due[0].status === 'overdue' ? 'watch' : 'amber', title: `${v.id}: ${due[0].name} ${due[0].status}`,
+      detail: `${upper(due[0].text)}.${due.length > 1 ? ` And ${due.length - 1} more.` : ''}`,
+      action: { label: 'Show', kind: 'service', id: v.id }, vehicle: v.id })
   return out
 }

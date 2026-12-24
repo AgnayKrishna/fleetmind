@@ -50,6 +50,10 @@ def clone(world, seed=1):
     w._ctx, w.autonomy_events = threading.local(), deque(maxlen=10)    # a copy's decisions are not counted
     w.report_events = deque(maxlen=10)
     w.projection = True
+    if world.mode == "live":           # nobody knows when these are ready: the copy doesn't count on them
+        for v in w.vehicles.values():
+            if v["status"] in ("broken", "service"):
+                v["phase_until"] = float("inf")
     w.SIMULATED = True                 # a copy of a live company drives by itself too, to look ahead
     w.ask_first_kinds = set()          # as if the manager approved what the AI team proposes
 
