@@ -165,6 +165,9 @@ def calls(b, ids):
         ("POST /api/users/{username}/reset-password", None, {"username": "b-logistics_admin"}),
         ("POST /api/companies/{cid}/admin", {"username": "b-logistics_admin"}, {"cid": b.id}),
         ("POST /api/auth/password", {"current_password": "guess", "new_password": "a-longer-one"}),
+        ("POST /api/telegram/disconnect", {"username": "b-driver"}), ("GET /api/driver/telegram", None),
+        ("POST /api/driver/telegram/code", {"lang": "lv", "username": "b-driver"}),
+        ("POST /api/driver/telegram/disconnect", {"username": "b-driver"}),
         ("POST /api/telegram/link-code", {"username": "b-driver"}), ("POST /api/telegram/webhook", {}),
         ("POST /api/demo/sample", {}), ("POST /api/demo/sample/remove", {}), ("POST /api/event", {"type": "weather"}),
         ("POST /api/chat", {"message": f"{MARK}-1"}), ("POST /api/control", {"action": "speed", "value": 5}),
@@ -250,6 +253,10 @@ def test_telegram_chats_stay_with_their_company(two):
     assert MARK not in say(901, "/job") and "AOWN" not in say(902, "/job")
     say(901, "/start " + b.bot.make_code("b-driver"))              # the phone moves to the other company
     assert "901" not in a.bot.links() and "901" in b.bot.links()
+    code, c = b.bot.make_code("b-driver"), client("a-driver")      # the same vehicle id, but only their own link
+    for path in ("code", "disconnect"):
+        assert c.post(f"/api/driver/telegram/{path}", json={"username": "b-driver"}).status_code == 200
+    assert "901" in b.bot.links() and b.bot.has_code(code)
 
 
 def test_a_live_company_starts_empty_and_makes_nothing_up():
