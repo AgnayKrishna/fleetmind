@@ -171,6 +171,15 @@ def on():
     return llm.enabled() or llm.api_ready()
 
 
+def wanted(company):
+    """This company hasn't turned Claude off. Also for what doesn't go through ask() (the chat)."""
+    try:
+        return cap_for(company) > 0
+    except Exception as e:  # noqa: BLE001 - can't be checked: no AI
+        log.warning("company %s: the AI setting can't be read: %s", company, type(e).__name__)
+        return False
+
+
 def _bad_number(_):
     raise Rejected("not valid JSON")
 
