@@ -4,7 +4,8 @@
 export interface Proof { receiver: string; signed: boolean; photos: number; damaged: boolean; note: string }
 export interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break' | 'photos'; proof?: Proof; at: number
   job?: string; photos?: string[]     // delivery photos not sent yet (JPEG base64), for that order
-  tryAt?: number }                    // the photo store was down: not before this time
+  tryAt?: number                      // the photo store was down: not before this time
+  user?: string }                     // whose it is: another driver on this phone must not send it as their own
 /** later = the server answered, but couldn't save it now. No signal throws instead. */
 export type PhotoResult = 'sent' | 'refused' | 'later'
 
@@ -26,6 +27,14 @@ export function writeQueue(q: Pending[]): number {
   }
 }
 
+const KEEP_MS = 7 * 24 * 3600_000      // another driver's work waits this long for them to sign in again
+
+/** What this user may send, and what stays for the others (not forever). Without a name: from before names were kept. */
+export function splitQueue(q: Pending[], user: string, now: number) {
+  const own = (p: Pending) => !p.user || p.user === user
+  return { mine: q.filter(own), others: q.filter(p => !own(p) && now - p.at < KEEP_MS) }
+}
+
 export const unsentPhotos = (q: Pending[]) => q.reduce((n, p) => n + (p.photos?.length ?? 0), 0)
 
 /** Send what waits, oldest first; returns what still waits. photo and act throw when there is no signal. A photo that
@@ -43,7 +52,7 @@ export async function sendQueue(q: Pending[], photo: (b64: string, job?: string)
         rest = rest.slice(1)
       }
       if (p.action !== 'photos') await act(p)
-      if (held.length) left.push({ action: 'photos', at: p.at, job: p.job, photos: held, tryAt: now + RETRY_MS })
+      if (held.length) left.push({ action: 'photos', at: p.at, job: p.job, photos: held, tryAt: now + RETRY_MS, ...(p.user && { user: p.user }) })
     } catch {
       left.push({ ...p, photos: [...held, ...rest] })
     }

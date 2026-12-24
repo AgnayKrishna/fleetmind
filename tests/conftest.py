@@ -9,7 +9,9 @@ for _k in ("TOMTOM_API_KEY", "HERE_API_KEY", "ANTHROPIC_API_KEY", "ROUTING_PROVI
            "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "TRACKER_KEY_SECRET", "TRACKER_GATEWAY_SECRET"):
     os.environ.pop(_k, None)          # tests never call paid APIs; they mock them
 os.environ.setdefault("LOGIN_FAILS_PER_WINDOW", "1000")   # tests sign in a lot; test_security checks the limit
-os.environ.pop("PUBLIC_DEMO", None)
+os.environ.setdefault("GUEST_LOGINS_PER_MIN", "100000")
+for _k in ("PUBLIC_DEMO", "DEMO_KEY", "RENDER", "RAILWAY_PROJECT_ID", "CLIENT_IP_HEADER"):
+    os.environ.pop(_k, None)
 for _k in [k for k in os.environ if k.startswith("FLEETMIND_PW_")]:
     os.environ.pop(_k)            # tests use the local default demo passwords
 # Always a throwaway database and GTM state file, even if the shell sets DATABASE_URL or GTM_STATE.

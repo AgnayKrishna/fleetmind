@@ -1,5 +1,6 @@
 """FleetMind API. Run: uvicorn backend.app:app --port 8000"""
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -30,12 +31,16 @@ from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
 from .trackers import inbox
 from .trackers.base import TrackerError
 from .untrusted import plain
+from .web_security import BodyLimit, SecurityHeaders, client_ip, content_policy
 
+log = logging.getLogger(__name__)
 Text = Annotated[str, AfterValidator(plain)]      # one line that people typed: no control or invisible characters
 
 # The map's worker is docs/assets/maplibre-gl-worker-*.mjs. Browsers refuse a module worker that isn't
 # served as JavaScript, and some systems' MIME tables don't know .mjs.
 mimetypes.add_type("text/javascript", ".mjs")
+mimetypes.add_type("text/javascript", ".js")      # some Windows PCs say text/plain, which "nosniff" refuses
+mimetypes.add_type("text/css", ".css")
 
 def _load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
     """KEY=value lines from .env (TOMTOM_API_KEY, HERE_API_KEY, ...). Never overrides real env vars,
@@ -75,6 +80,9 @@ seed_demo_users(demo.store)
 for _u in auth.DEMO_USERS:
     if (demo.store.company_user(_u["username"]) or {}).get("role") == "employee":      # still a dispatcher
         demo.store.seed_trucks(_u["username"], sorted(demo.world.vehicles)[:auth.EMPLOYEE_DEFAULT_TRUCKS])
+if _open := auth.refused_defaults():
+    log.warning("public server: these demo accounts can't sign in with their published default password. Set: %s",
+                ", ".join(map(auth.password_env, _open)))
 sessions = auth.Sessions(demo.store)
 login_limiter = auth.LoginLimiter()
 for _t in tenants.all():
@@ -90,7 +98,9 @@ async def lifespan(_app):
     await run_in_threadpool(tenants.stop)       # a clean shutdown (SIGTERM, Ctrl+C) saves everything one last time
 
 
-app = FastAPI(title="FleetMind", lifespan=lifespan)
+# no /docs and /openapi.json: they would show every route to anyone
+app = FastAPI(title="FleetMind", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(BodyLimit)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # Optional password. When DEMO_KEY is set, anything that changes the fleet or calls Claude
@@ -104,8 +114,8 @@ async def require_key(request: Request, call_next):
     if (DEMO_KEY and request.method == "POST" and request.url.path.startswith("/api/")
             and request.url.path not in ("/api/gtm/open", "/api/telegram/webhook", "/api/trackers/gateway")
             and not request.url.path.startswith("/api/auth/")):
-        given = request.headers.get("x-demo-key") or request.query_params.get("key")
-        if given != DEMO_KEY:
+        given = request.headers.get("x-demo-key") or request.query_params.get("key") or ""
+        if not secrets.compare_digest(given.encode("utf-8", "replace"), DEMO_KEY.encode()):
             return JSONResponse({"ok": False, "error": "wrong or missing demo key"}, status_code=401)
     return await call_next(request)
 
@@ -146,6 +156,9 @@ async def require_role(request: Request, call_next):
     if user["role"] in auth.NO_MONEY:
         response = await _without_money(response)
     return response
+
+
+app.add_middleware(SecurityHeaders, policy=content_policy(Path(__file__).resolve().parent.parent / "docs"))    # outermost
 
 
 def _updating():
@@ -207,6 +220,9 @@ WRONG_LOGIN = {"ok": False, "error": "wrong username or password"}       # a dis
 @app.post("/api/auth/guest")
 def login_guest(request: Request):
     """'View as guest': a read-only company admin view for the public demo. No password."""
+    if not guest_limiter.allow(client_ip(request)):          # each one is a row in the database
+        return JSONResponse({"ok": False, "error": "too many guest visits: try again in a minute"}, status_code=429,
+                            headers={"Retry-After": "60"})
     return _signed_in(request, sessions.create(auth.GUEST_USER))
 
 
@@ -217,7 +233,9 @@ def login(body: LoginIn, request: Request):
     if wait:
         return _too_many(wait)
     u = demo.store.get_user(name)
-    if not u or not auth.verify_password(body.password[:auth.PASSWORD_MAX], u["password_hash"]) or u["status"] != "active":
+    # an unknown name takes as long as a wrong password, so the time doesn't tell which accounts exist
+    right = auth.verify_password(body.password[:auth.PASSWORD_MAX], u["password_hash"] if u else auth.NOBODY)
+    if not u or not right or u["status"] != "active" or auth.default_refused(u["username"], body.password):
         login_limiter.failed(ip, name)
         return JSONResponse(WRONG_LOGIN, status_code=401)
     t = tenants.get(u["company"] or DEFAULT_COMPANY)
@@ -226,6 +244,7 @@ def login(body: LoginIn, request: Request):
     token = sessions.create(u | {"company": t.id})
     if token is None:                      # disabled or reset in this very moment
         return JSONResponse(WRONG_LOGIN, status_code=401)
+    login_limiter.succeeded(ip, name)
     t.world.add_log("Orchestrator", f"{u['name']} signed in ({u['role']}).", "info")
     return _signed_in(request, token)
 
@@ -1575,11 +1594,7 @@ class RateLimiter:
 
 
 tile_limiter = RateLimiter(TILE_RATE_PER_MIN)
-
-
-def client_ip(request):
-    fwd = request.headers.get("x-forwarded-for", "")   # Render / Railway put the real IP first
-    return fwd.split(",")[0].strip() or (request.client.host if request.client else "?")
+guest_limiter = RateLimiter(int(os.getenv("GUEST_LOGINS_PER_MIN", "60")))      # a whole class behind one address
 
 
 @app.get("/api/map/tile/{layer}/{z}/{x}/{y}.png")
@@ -1606,6 +1621,8 @@ def history(request: Request, what: str, limit: int = 100, status: str | None = 
     if what == "orders" and request.state.user["role"] not in auth.ADMIN_VIEW:
         for r in rows:
             r["data"] = {k: v for k, v in (r.get("data") or {}).items() if k not in auth.PRICE_FIELDS}
+    if what == "decisions" and request.state.user["role"] != "superadmin":      # FleetMind's own sales list
+        rows = [r for r in rows if r["agent"] != "GTM Agent"]
     return {"ok": True, what: rows}
 
 

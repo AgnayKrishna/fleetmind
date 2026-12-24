@@ -91,7 +91,7 @@ Your subscription can't be used on a server, so the hosted copy runs in **rules 
 **Backend on Railway**
 1. Push this repo to GitHub
 2. Railway → New Project → Deploy from GitHub repo → pick this repo (it reads `railway.json`)
-3. Variables: `AGENT_MODE=rules`
+3. Variables: `AGENT_MODE=rules`, `PUBLIC_DEMO=1` and the `FLEETMIND_PW_...` passwords (see *Before a public deploy*)
 4. Settings → Networking → Generate Domain. Copy the URL
 
 **Dashboard on GitHub Pages**
@@ -99,7 +99,8 @@ Your subscription can't be used on a server, so the hosted copy runs in **rules 
 2. GitHub repo → Settings → Pages → Source: *Deploy from a branch* → `main` / `/docs`
 3. Open `https://<your-username>.github.io/<repo>/`
 
-You can also point any copy of the page at a backend with `?api=https://...`.
+`?api=http://localhost:8000` in the address only works for a page and a backend on your own PC: otherwise a link could send
+someone's password to another server.
 
 **Telegram bot (skeleton, off by default)**
 Drivers can use Telegram instead of the phone page (`/job`, `/arrived`, `/loaded`, `/delivered [receiver]`) and the company
@@ -112,9 +113,12 @@ admin gets a daily summary (`/summary`, and automatically at `TELEGRAM_SUMMARY_A
 - `PUBLIC_DEMO=1`: the login page shows no passwords (visitors use *View as guest*, which sees no money).
 - `FLEETMIND_PW_ADMIN`, `FLEETMIND_PW_EMPLOYEE`, `FLEETMIND_PW_DRIVER`, `FLEETMIND_PW_DRIVER2`, `FLEETMIND_PW_SUPER`: the demo
   passwords. The values in `backend/auth.py` are only local defaults and are public on GitHub. A password set here is never
-  shown on the login page and replaces the saved one on the next start.
+  shown on the login page and replaces the saved one on the next start. **On a public server (`PUBLIC_DEMO=1`, Render or
+  Railway) the default passwords don't work**, and the start-up log names the variables to set. While `share.bat` runs, the
+  default password of `super` doesn't work either: put `FLEETMIND_PW_SUPER` in `.env` to use it.
 - Sign-in is limited: after 10 failed tries in 5 minutes from one IP or for one username, sign-in waits
-  (`LOGIN_FAILS_PER_WINDOW`, `LOGIN_WINDOW_S`).
+  (`LOGIN_FAILS_PER_WINDOW`, `LOGIN_WINDOW_S`). On a host other than Render or Railway, set `CLIENT_IP_HEADER` to the header
+  in which its proxy puts the visitor's address, if that isn't the end of `X-Forwarded-For`.
 - `.venv/Scripts/python.exe scripts/scan_secrets.py` scans the files and the whole git history for keys, tokens and passwords.
   It says where and what kind, never the value, and never opens `.env`.
 
