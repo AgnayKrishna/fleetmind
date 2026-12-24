@@ -1071,3 +1071,6 @@ Newest at the bottom.
 - Claude for exceptions is connected: a daily limit per company in Settings (0 = off), the rules decide everything else.
 - Typed text and text from files is cleaned on every route and given to the model only as data.
 - Fixed: a restart test failed now and then, because the Windows clock moves in steps of 16 ms.
+- Fuel card and mileage files: preview, confirm, undo; the same file twice adds nothing. Only the admin imports and sees money.
+- Service reminders by km or date (new page, vehicle details, "Needs you"). On live GPS a person presses "Back in use"
+  after a repair; repair times and costs are no longer made up there.

@@ -102,8 +102,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Teltonika adapter. If devices need a raw TCP connection that the web host cannot accept, support a gateway that forwards over HTTPS and describe it in DEPLOY.md.
 - [x] Each company uses live GPS or the simulation, never mixed, always labelled on screen. Show "No signal since ..." for silent trucks.
 - [x] TomTom and HERE: timeouts, caching, a daily request limit, fallback to OSRM. Show which source made the route.
-- [ ] Fuel card and mileage import from CSV or Excel, and service reminders by km or date.
-  Built in `backend/fuel_import.py` and `backend/service_due.py`, not connected yet: needs tables, routes and screens.
+- [x] Fuel card and mileage import from CSV or Excel, and service reminders by km or date.
 
 ## Block 3: AI and drivers
 
