@@ -14,8 +14,11 @@ parallel calls can't go over it; and after AI_BREAKER_FAILS failures in a row a 
 
 Never call this while holding world.lock: a call takes seconds.
 
-plug_in() gives this process another ledger (the database) and the companies' own caps. Until then: MemoryLedger, and
-AI_DAILY_CAP_USD for every company.
+plug_in() gives this process another ledger (the database, ai_log.DbLedger) and the companies' own caps. Until then:
+MemoryLedger, and AI_DAILY_CAP_USD for every company.
+
+Free questions (the chat, FleetMind's sales drafts) go through ask_free(): the same ledger and the same cap. Nothing else
+may call llm.ask or llm.ask_json, or a call would be missing in the log.
 """
 import json
 import logging
@@ -42,7 +45,9 @@ BREAKER_FAILS = int(os.getenv("AI_BREAKER_FAILS", "3"))
 BREAKER_S = float(os.getenv("AI_BREAKER_S", "300"))
 OVERHEAD_TOKENS = 1000          # what the API adds for the answer format, generously
 MESSAGE_CHARS = 2000            # of an order message
+CLI_TOKENS = 20_000             # what Claude Code sends along by itself, generously
 UNASSIGNED = "unassigned"       # calls made without a company id share one cap
+PLATFORM = "@fleetmind"         # FleetMind's own calls. A company's id has no @ in it (tenants.slug)
 OFF = "AI is off"               # Answer.why when nothing went wrong: no key, or this company has no AI
 
 _pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ai")
@@ -206,6 +211,44 @@ def worst_cost(role, *texts):
     return llm.estimate_cost(role, sum(len(t.encode()) for t in texts) + OVERHEAD_TOKENS, llm.API_MAX_TOKENS)
 
 
+def cli_worst_cost(role, *texts):
+    """The same for Claude Code, at the API's price: FleetMind's subscription isn't billed per call, but a cap must mean
+    the same for every call. What it really used replaces this (llm.cli_usage)."""
+    return worst_cost(role, *texts) + llm.estimate_cost(role, CLI_TOKENS, 0)
+
+
+def ask_free(company, reason, prompt, check, role="orchestrator", cap_usd=None, as_json=False):
+    """A question with a free answer, only through Claude Code (llm.enabled). check(answer) -> the value to use, or raises
+    Rejected. Never raises: without a usable answer, value is None and the rules answer. Logged and capped like ask()."""
+    try:
+        if not llm.enabled():
+            return Answer(None, OFF, None)
+        cap = cap_for(company) if cap_usd is None else checked_cap(cap_usd)
+        if cap == 0:
+            return Answer(None, OFF, None)
+        label, ledger = llm.model_label(role), LEDGER
+        rid = ledger.reserve(company or UNASSIGNED, reason, label, cli_worst_cost(role, prompt), cap)
+        if rid is None:
+            return Answer(None, "the daily AI budget is used up", None)
+        started, value, why = time.monotonic(), None, None
+        answer = (llm.ask_json if as_json else llm.ask)(prompt, role=role)
+        tin, tout, cost = llm.cli_usage()
+        try:
+            if not answer:
+                outcome, why = "error", "no usable answer from Claude Code"
+            else:
+                value, outcome = check(answer), "used"
+        except Rejected as e:
+            outcome, why = "rejected", str(e)
+        except Exception:  # noqa: BLE001 - its text could carry the answer
+            outcome, why = "rejected", "the answer could not be read"
+        ledger.settle(rid, outcome, tin, tout, cost, round((time.monotonic() - started) * 1000), why)
+        return Answer(value, why, label if value is not None else None)
+    except Exception as e:  # noqa: BLE001 - e.g. the ledger's database is away
+        log.warning("company %s: AI %s not used: %s", company, reason, type(e).__name__)
+        return Answer(None, "the AI budget can't be checked", None)
+
+
 def ask(company, reason, system, data, schema, check, role="orchestrator", ledger=None, cap_usd=None, limit=300):
     """One question about one exception. data: our facts and outside text, sent as one data block, never as part of the
     instructions. check(answer) -> the value to use, or raises Rejected. Never raises: without a usable answer, value is
@@ -228,7 +271,7 @@ def ask(company, reason, system, data, schema, check, role="orchestrator", ledge
 
 def _ask(company, reason, system, prompt, schema, check, role, ledger, cap):
     api, label = llm.api_ready(), llm.model_label(role)
-    worst = worst_cost(role, system, prompt, json.dumps(schema)) if api else 0.0      # the subscription costs nothing more
+    worst = (worst_cost if api else cli_worst_cost)(role, system, prompt, json.dumps(schema))
     deadline, why = time.monotonic() + TOTAL_TIMEOUT_S, ""
     for last in (False, True):
         left = deadline - time.monotonic()
@@ -245,10 +288,12 @@ def _ask(company, reason, system, prompt, schema, check, role, ledger, cap):
             outcome, why = ("refused" if reply.stop_reason == "refusal" else "rejected"), str(e)
         except llm.CallFailed as e:
             outcome, why, retry = e.outcome, e.why, e.retry
-            cost = None if e.billed and api else 0.0
+            cost = None if e.billed else 0.0
         tin, tout = (reply.input_tokens or 0, reply.output_tokens or 0) if reply else (0, 0)
-        if reply and reply.input_tokens is not None:
-            cost = llm.estimate_cost(role, tin, tout) if api else 0.0
+        if not api:
+            tin, tout, cost = llm.cli_usage()
+        elif reply and reply.input_tokens is not None:
+            cost = llm.estimate_cost(role, tin, tout)
         ms = round((time.monotonic() - started) * 1000)
         ledger.settle(rid, outcome, tin, tout, cost, ms, why)
         if api:
@@ -265,7 +310,7 @@ def _ask(company, reason, system, prompt, schema, check, role, ledger, cap):
 
 def _call(api, system, prompt, schema, role, timeout):
     """The time limit holds even if the connection trickles: the request runs in its own thread and is left behind."""
-    if not api:                 # Claude Code has its own limit (CLAUDE_TIMEOUT) and no usage figures
+    if not api:                 # Claude Code has its own time limit (CLAUDE_TIMEOUT); what it used: llm.cli_usage()
         answer = llm.ask_json(f"{system}\n\n{prompt}\n\nJSON schema of the answer:\n{json.dumps(schema)}", role=role)
         if answer is None:
             raise llm.CallFailed("error", "no usable answer from Claude Code")

@@ -327,14 +327,16 @@ def test_claude_mode_strips_the_api_key_and_has_no_tools(monkeypatch):
 
     def fake_run(cmd, **kw):
         seen.update(kw, cmd=cmd)
-        return SimpleNamespace(returncode=0, stdout=json.dumps({"result": json.dumps(GOOD)}), stderr="")
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({
+            "result": json.dumps(GOOD), "total_cost_usd": 0.01, "usage": {"input_tokens": 5, "output_tokens": 7}}))
     saved = copy.deepcopy(llm._status)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-real-key")
     monkeypatch.setattr(llm.subprocess, "run", fake_run)
     llm._status.update(mode="claude", claude_path="claude")
     ai.plug_in()
     try:
-        assert decide().value == GOOD and ai.LEDGER.today("c1")["spent_usd"] == 0
+        assert decide().value == GOOD and ai.LEDGER.today("c1")["spent_usd"] == pytest.approx(0.01)
+        assert (rows()[0]["input_tokens"], rows()[0]["output_tokens"]) == (5, 7)
         assert "ANTHROPIC_API_KEY" not in seen["env"] and seen["cmd"][seen["cmd"].index("--tools") + 1] == ""
     finally:
         llm._status.clear()

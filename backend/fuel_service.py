@@ -22,7 +22,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import auth, fuel_import, service_due
+from . import audit, auth, fuel_import, service_due
 from .services import haversine
 from .setup_import import decode_upload
 from .sim import LIVE_BASE, LOCAL_TZ, local_time
@@ -167,7 +167,8 @@ def fuel_save(f: FuelFileIn, request: Request):
             for x in rows] if f.kind == "fuel" else []
     name = fuel_import.safe_text(f.filename, 120) or "a file"
     done = t.store.save_import(secrets.token_hex(6), f.kind, name, fuel, readings, counts["duplicates"], r["refused"],
-                               t.world.SIMULATED, by=who)
+                               t.world.SIMULATED, by=who, note=lambda x: audit.note(
+                                   request.state.user, f"import.{x['kind']}", x["filename"], f"{x['rows']} rows"))
     if not done:
         return _no(409, "everything in this file is already imported")
     changed = apply_readings(t, {x["vehicle"] for x in readings})
@@ -188,7 +189,8 @@ def fuel_imports(request: Request):
 def fuel_undo(iid: str, request: Request):
     """Take the rows of this one file out again."""
     t, who = request.state.tenant, request.state.user["name"]
-    undone = t.store.undo_import(iid[:16], by=who)
+    undone = t.store.undo_import(iid[:16], by=who, note=lambda x: audit.note(
+        request.state.user, "import.undo", x["filename"], f"{x['rows']} {x['kind']} rows"))
     if undone is None:
         return _no(404, "there is no such import, or it is undone already")
     done, vehicles = undone
