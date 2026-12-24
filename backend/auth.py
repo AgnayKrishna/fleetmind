@@ -414,14 +414,14 @@ class Sessions:
             hit = self._cache[h] = (version, now, row["expires_at"], user)
         return dict(hit[3]) if now < hit[2] else None
 
-    def set_company(self, token, company):
+    def set_company(self, token, company, note=None):
         """The company a superadmin is looking at (it changes nothing for anyone else)."""
-        self.store.update_login(_hash(token), company=company)
+        self.store.update_login(_hash(token), note, company=company)
         self.store.logins_changed()
 
-    def drop(self, token):
+    def drop(self, token, note=None):
         if token:
-            self.store.end_session(_hash(token))
+            self.store.end_session(_hash(token), note)
 
     def drop_all(self, token, note=None):
         """Log this session's user out everywhere. Guests share no account, so a guest only ends its own."""

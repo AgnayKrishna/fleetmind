@@ -14,6 +14,7 @@ not in git. The tables are made and changed by migrations: see backend/migrate.p
 """
 import json
 import logging
+import operator
 import os
 import re
 import signal
@@ -511,10 +512,10 @@ class Store:
         """Platform: entries of one company, or (None) of FleetMind's staff in every company. Newest first."""
         a = AuditEntry
         q = select(a).where(a.company == company if company else (a.role == "superadmin") | (a.company == ai.PLATFORM))
-        for value, rule in ((username, a.username == username), (role, a.role == role), (kind, a.kind == kind),
-                            (since, a.at >= since), (until, a.at < until), (before, a.id < before)):
+        for value, column, compare in ((username, a.username, operator.eq), (role, a.role, operator.eq), (kind, a.kind, operator.eq),
+                                       (since, a.at, operator.ge), (until, a.at, operator.lt), (before, a.id, operator.lt)):
             if value is not None:
-                q = q.where(rule)
+                q = q.where(compare(column, value))
         with Session(self.engine) as s:
             return [{c.name: getattr(r, c.name) for c in a.__table__.columns} for r in s.scalars(q.order_by(a.id.desc()).limit(limit))]
 
@@ -673,13 +674,15 @@ class Store:
             return {"username": x.username, "company": x.company, "seen_at": x.seen_at, "expires_at": x.expires_at,
                     "user": None if u is None else self._user_dict(u)}
 
-    def update_login(self, token_hash, **fields):
+    def update_login(self, token_hash, note=None, **fields):
         with self.wlock, Session(self.engine) as s, s.begin():
-            s.execute(update(Login).where(Login.token_hash == token_hash).values(**fields))
+            if s.execute(update(Login).where(Login.token_hash == token_hash).values(**fields)).rowcount:
+                self._note(s, note)
 
-    def end_session(self, token_hash):
+    def end_session(self, token_hash, note=None):
         with self.wlock, Session(self.engine) as s, s.begin():
-            s.execute(delete(Login).where(Login.token_hash == token_hash))
+            if s.execute(delete(Login).where(Login.token_hash == token_hash)).rowcount:
+                self._note(s, note)
         self.logins_changed()
 
     def end_sessions(self, username, note=None):
@@ -1108,7 +1111,7 @@ class Store:
             r = s.get(Tracker, (self.company, provider))
             return None if r is None else {k: getattr(r, k) for k in ("sealed_key", "units", "connected_by", "connected_at")}
 
-    def save_tracker(self, provider, sealed_key=None, units=None, by=None):
+    def save_tracker(self, provider, sealed_key=None, units=None, by=None, note=None):
         """A new account or key (sealed_key), or which vehicle is which (units). None = as it was."""
         with self.wlock, Session(self.engine) as s, s.begin():
             r = s.get(Tracker, (self.company, provider))
@@ -1121,9 +1124,11 @@ class Store:
                 r.sealed_key, r.connected_by, r.connected_at = sealed_key, by, _now()
             if units is not None:
                 r.units = dict(units)
+            self._note(s, note)
 
-    def delete_tracker(self, provider):
+    def delete_tracker(self, provider, note=None):
         with self.wlock, Session(self.engine) as s, s.begin():
+            self._note(s, note)
             s.execute(delete(Tracker).where(Tracker.company == self.company, Tracker.provider == provider))
 
     def devices(self):
@@ -1132,17 +1137,21 @@ class Store:
             return {d.imei: d.vehicle for d in
                     s.scalars(select(GpsDevice).where(GpsDevice.company == self.company).order_by(GpsDevice.imei))}
 
-    def add_device(self, imei, vehicle, by=None):
+    def add_device(self, imei, vehicle, by=None, note=None):
         """False if the device is already in use, here or in another company."""
         insert = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert
         with self.wlock, Session(self.engine) as s, s.begin():
             t = GpsDevice.__table__                 # returning: PostgreSQL gives no usable rowcount for an insert
-            return s.execute(insert(t).values(imei=imei, company=self.company, vehicle=vehicle, added_by=by, added_at=_now())
+            done = s.execute(insert(t).values(imei=imei, company=self.company, vehicle=vehicle, added_by=by, added_at=_now())
                              .on_conflict_do_nothing().returning(t.c.imei)).first() is not None
+            self._note(s, note if done else None)
+            return done
 
-    def remove_device(self, imei):
+    def remove_device(self, imei, note=None):
         with self.wlock, Session(self.engine) as s, s.begin():
-            return s.execute(delete(GpsDevice).where(GpsDevice.company == self.company, GpsDevice.imei == imei)).rowcount == 1
+            done = s.execute(delete(GpsDevice).where(GpsDevice.company == self.company, GpsDevice.imei == imei)).rowcount == 1
+            self._note(s, note if done else None)
+            return done
 
     def device_owner(self, imei):
         """Platform: (company, vehicle) of a device, or None. Only for the gateway route."""

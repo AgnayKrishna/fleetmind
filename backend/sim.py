@@ -320,8 +320,9 @@ class World:
          "customer": "Kurzeme Build (sample customer)"},
     ]
 
-    def add_sample_orders(self, by=None):
-        """Adds the demo tour's sample orders, unless they are still open from an earlier tour."""
+    def add_sample_orders(self, by=None, user=None):
+        """Adds the demo tour's sample orders, unless they are still open from an earlier tour. user (here and below): who
+        did it, for the audit log."""
         with self.lock:
             open_ = [j for j in self.jobs.values() if j.get("sample") and j["status"] != "delivered"]
             if open_:
@@ -334,10 +335,12 @@ class World:
                 if "price_eur" in s:
                     job["price_eur"] = s["price_eur"]
                 ids.append(job["id"])
+            if user:
+                self.audit(user, "order.sample_add", ", ".join(ids))
         self.add_log("Orchestrator", f"Demo tour: added sample orders {', '.join(ids)} [Sample data].")
         return ids, True
 
-    def remove_sample_orders(self, by=None):
+    def remove_sample_orders(self, by=None, user=None):
         """End of the demo tour: take the sample orders out again, wherever they are. A vehicle on one stops
         and waits (a break, refuel or repair finishes first, then it waits instead of carrying on). Pending
         approvals about them are dropped. Delivered ones are taken off today's totals too (deliveries,
@@ -371,6 +374,8 @@ class World:
             for aid, a in list(self.approvals.items()):
                 if a["state"] == "pending" and mention.search(f"{a.get('title', '')} {a.get('summary', '')}"):
                     del self.approvals[aid]
+            if user:
+                self.audit(user, "order.sample_remove", ", ".join(ids))
         self.add_log("Orchestrator", f"Demo tour ended{f' by {by}' if by else ''}: removed sample orders "
                      f"{', '.join(ids)} [Sample data].")
         return ids
@@ -421,7 +426,7 @@ class World:
         return live_now(end.timestamp())
 
     def create_order(self, pickup, dropoff, weight, cargo=None, priority="normal", by=None, price_fn=None,
-                     deadline=None, customer=None):
+                     deadline=None, customer=None, user=None):
         """A dispatcher or admin types in a new order. It goes into the queue like any other.
         price_fn(job) -> EUR, if given, sets the customer price (the quote) instead of the demo formula.
         deadline: "HH:MM" (today, or tomorrow if that time has passed). customer: name or company."""
@@ -445,11 +450,13 @@ class World:
                 job["customer"] = str(customer).strip()[:80]
             if price_fn:
                 job["price_eur"] = round(price_fn(job))
+            if user:
+                self.audit(user, "order.create", job["id"], f"{job['weight']} kg, {job['pickup']['name']} -> {job['dropoff']['name']}")
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} created order {job['id']}: {job['weight']:,} kg "
                      f"{job['cargo']}, {job['pickup']['name']} -> {job['dropoff']['name']}.", "approval")
         return {"ok": True, "job": {k: job[k] for k in ("id", "status", "weight", "cargo", "priority")}}
 
-    def assign_order(self, jid, vid=None, by=None):
+    def assign_order(self, jid, vid=None, by=None, user=None):
         """Assign a pending order by hand. Only vehicles the rules engine finds feasible are accepted."""
         with self.lock:
             job = self.jobs.get(jid)
@@ -462,6 +469,8 @@ class World:
                                               "(busy, too small, not enough driver hours or range)"}
             job["hold"] = False
             self.assign(c["vehicle"], jid)
+            if user:
+                self.audit(user, "order.assign", jid, f"to {c['vehicle']}")
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} assigned {jid} to {c['vehicle']} "
                      f"({c['deadhead_km']} km away, ETA {c['eta'][-5:]}).", "approval")
         return {"ok": True, "job": jid, "vehicle": c["vehicle"]}
@@ -557,7 +566,7 @@ class World:
                      f"({aid}). {summary}", "approval")
         return aid
 
-    def undo_action(self, aid, by=None, reason=None):
+    def undo_action(self, aid, by=None, reason=None, user=None):
         with self.lock:
             a = self.actions.get(aid)
             if not a:
@@ -571,11 +580,13 @@ class World:
             a["undo_reason"] = reason
             if a.get("decided", "auto") == "auto":     # Undo rate: automatic decisions people took back
                 self.count_autonomy(a.get("kind"), "undone", aid)
+            if user:
+                self.audit(user, "approval.undo", aid, f"{a['agent']}: {a['text']}")
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} undid {aid} ({a['agent']}: {a['text']}). {instead}"
                      + (f" Reason: {reason}" if reason else ""), "approval")
         return {"ok": True, "id": aid, "instead": instead, "kind": a.get("kind"), "text": a["text"], "agent": a["agent"]}
 
-    def redo_action(self, aid, by=None):
+    def redo_action(self, aid, by=None, user=None):
         """Put an undone AI action back, if that is still possible; otherwise say why not. After a Redo the action
         is "done" again (and can be undone again)."""
         with self.lock:
@@ -592,6 +603,8 @@ class World:
                 return {"ok": False, "error": f"Can't redo: {text}"}
             a["state"], a["redone_by"], a["redone_at"], a["redone"] = "done", by, clock_str(self.sim), text
             a.pop("redo_blocked", None)
+            if user:
+                self.audit(user, "approval.redo", aid, f"{a['agent']}: {a['text']}")
         self.add_log("Fleet manager", f"{by or 'Fleet manager'} redid {aid} ({a['agent']}: {a['text']}). {text}",
                      "approval")
         return {"ok": True, "id": aid, "done": text}
@@ -1167,7 +1180,7 @@ class World:
                 job["proof"]["photos"] = len(job["photos"])
             return len(job["photos"])
 
-    def driver_action(self, vid, action, by="driver", proof=None):
+    def driver_action(self, vid, action, by="driver", proof=None, user=None):
         """Arrived / Loaded / Delivered / Start break from the driver's phone. Only valid in the matching
         state. proof (Delivered): {"receiver", "signed", "photos", "damaged", "note"}, kept on the order."""
         damage_note = None
@@ -1208,6 +1221,8 @@ class World:
                     if p["damaged"]:
                         damage_note = p["note"] or "no details"
                 self._finish_phase(v)       # loading -> in transit, unloading -> delivered
+                if user and job_id:
+                    self.audit(user, f"order.{action}", job_id, vid)
                 text = (f"{vid}: driver {v['driver']} confirmed {'loading' if action == 'loaded' else 'delivery'}"
                         f"{f' of {job_id}' if job_id else ''}.")
                 if action == "delivered" and job_id in self.jobs and self.jobs[job_id].get("proof", {}).get("receiver"):

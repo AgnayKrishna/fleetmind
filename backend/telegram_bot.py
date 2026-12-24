@@ -265,10 +265,10 @@ def route(bots, update):
     return mine.handle(update) if mine else next(iter(bots.values())).stranger(m)
 
 
-def forget(store, bot, username):
+def forget(store, bot, username, note=None):
     """Cut an account's Telegram link and its unused codes: disconnected by the admin, disabled, or another role or vehicle.
     Works while the bot is off (bot None) too, so an old link doesn't come back when it is turned on. A new code connects
-    again. True if it was connected."""
+    again. True if it was connected. note: for the audit log, if it was."""
     if bot:
         bot.drop_codes(username)
     with bot.lock if bot else threading.Lock():         # waits for a tap that is being handled
@@ -276,7 +276,8 @@ def forget(store, bot, username):
         links, chats = saved["telegram_links"] or {}, saved[CHATS_KEY] or {}
         gone = {c for c, u in links.items() if u == username}
         if gone:
-            store.set_setting("telegram_links", {c: u for c, u in links.items() if c not in gone}, by="User management")
+            store.set_setting("telegram_links", {c: u for c, u in links.items() if c not in gone}, by="User management",
+                              note=lambda _: note)
             store.set_setting(CHATS_KEY, {c: s for c, s in chats.items() if c not in gone}, by="User management")
         return bool(gone)
 
@@ -338,8 +339,9 @@ class Bot:
     def unlink(self, chat_id):
         with self.lock:
             links = self.links()
-            if links.pop(str(chat_id), None):
-                self.store.set_setting("telegram_links", links, by="Telegram bot")
+            if username := links.pop(str(chat_id), None):
+                note = audit.note(self._users(username), "telegram.disconnect", username, "the chat was connected to another account")
+                self.store.set_setting("telegram_links", links, by="Telegram bot", note=lambda _: note)
                 self._set_chat(chat_id, None)
 
     def stranger(self, m):
@@ -366,11 +368,11 @@ class Bot:
         hit = self._codes.pop(code, None)
         return (hit[0], hit[2]) if hit and hit[1] > time.time() else (None, None)
 
-    def _link(self, chat_id, username):
+    def _link(self, chat_id, username, note=None):
         old = self.links()
         links = {c: u for c, u in old.items() if u != username}      # one chat per account
         links[str(chat_id)] = username
-        self.store.set_setting("telegram_links", links, by="Telegram bot")
+        self.store.set_setting("telegram_links", links, by="Telegram bot", note=lambda _: note)
         chats = {c: s for c, s in self._saved(CHATS_KEY).items() if c in links and c != str(chat_id)}
         self.store.set_setting(CHATS_KEY, chats, by="Telegram bot")
 
@@ -467,12 +469,11 @@ class Bot:
         user = self.get_user(username) if username else None
         if not user:
             return self._wrong_code(m, t)
-        self._link(m.chat, user["username"])
+        self._link(m.chat, user["username"], audit.note(user, "telegram.connect", user["username"]))
         if not lang and user["username"] not in self._saved(LANGS_KEY):
             lang = language(m.code)                                      # the daily summary has no language_code
         if lang:
             self._set_lang(user["username"], lang)
-        self.store.add_audit(audit.note(user, "telegram.connect", user["username"]))
         self.w.add_log("Fleet manager", f"{user['name']} connected Telegram.", "info")
         self._save()
         t = TEXTS[self._lang(m, user)]
@@ -591,7 +592,7 @@ class Bot:
         t = TEXTS[self._lang(m, user)]
         job = self._now(vid)[1]
         proof = {"receiver": plain(receiver, 80) or None, "signed": False, "photos": 0} if action == "delivered" else None
-        if not self.w.driver_action(vid, action, by=f"{user['name']} via Telegram", proof=proof)["ok"]:
+        if not self.w.driver_action(vid, action, by=f"{user['name']} via Telegram", proof=proof, user=user)["ok"]:
             return self._home(m, user, t["not_now"])
         if action == "delivered" and job:
             self._set_chat(m.chat, {"last": [job, vid, time.time()]})

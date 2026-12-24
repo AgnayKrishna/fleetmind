@@ -2,9 +2,8 @@
 
 How an entry gets in (never a password, code or key):
   note=...              of a Store method: saved in the same transaction as the change itself (users, settings, invoices, ...)
-  world.audit(...)      changes of the running day (orders, approvals, AI actions): saved by Store.sync together with them
-  store.add_audit(...)  things that change nothing else (failed sign-ins, downloads), or are saved by other code (trackers,
-                        Telegram). It logs an error and raises if it can't write: a download is then refused
+  world.audit(...)      (or user=... of a World method) changes of the running day (orders, approvals, AI actions): saved by Store.sync together with them
+  store.add_audit(...)  things that change nothing else (failed sign-ins, downloads), or hand out a code. It logs an error and raises if it can't write: a download is then refused
 
 action is "kind.what"; KINDS are the filters of the screen. money: the details have a price or cost in them, which only
 the company admin sees. The network address is kept for sign-ins only.
@@ -16,7 +15,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from . import auth
@@ -56,17 +55,15 @@ def _value(key, v):
         return "on" if v else "off"
     if isinstance(v, (list, tuple)):
         return ", ".join(map(str, v))
-    if isinstance(v, (int, float)) and "_eur" in key:
-        return f"EUR {v:g}"
-    return f"{v:g}" if isinstance(v, float) else str(v)
+    if isinstance(v, float):
+        v = f"{v:.4f}".rstrip("0").rstrip(".")
+    return f"EUR {v}" if "_eur" in key else str(v)
 
 
-def setting(user, key, new):
-    """For Store.set_setting: old value -> the entry, or None if nothing changed."""
+def setting(user, key, new, default=None):
+    """For Store.set_setting: old value -> the entry, or None if nothing changed. default: in force if it was never set."""
     def entry(old):
-        if old is None and key != "company_name":             # never set: the default was in force
-            from . import quotes
-            old = (auth.DEFAULT_SETTINGS | quotes.DEFAULTS).get(key)
+        old = default if old is None else old
         if old == new:
             return None
         said = "changed" if _SECRET.search(key) else f"{_value(key, old)} -> {_value(key, new)}"
@@ -117,29 +114,32 @@ def _read(request, company, person, kind, start, end, before, limit):
     """(rows, the company they are from, refusal)."""
     cid, err = _scope(request, company)
     if err:
-        return None, cid, JSONResponse({"ok": False, "error": err}, status_code=403 if "own" in err else 404)
+        return None, cid, JSONResponse({"ok": False, "error": err}, status_code=404 if err == "unknown company" else 403)
     try:
         since, until = _day(start), _day(end, end=True)
         if kind and kind not in KINDS:
             raise ValueError("kind must be one of " + ", ".join(KINDS))
     except ValueError as e:
         return None, cid, JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    role = {SUPPORT: "superadmin", BY_AI: "ai"}.get(person)
-    rows = request.state.tenant.store.audit(cid, username=None if role else person or None, role=role, kind=kind or None, since=since,
-                                            until=until, before=before, limit=limit)
+    role, store = {SUPPORT: "superadmin", BY_AI: "ai"}.get(person), request.state.tenant.store
+    person = person and plain(person, 64)
+    if person and request.state.user["role"] != "superadmin" and person in {u["username"] for u in store.staff()}:
+        return [], cid, None                               # a filter must not confirm which support person it was
+    rows = store.audit(cid, username=None if role else person or None, role=role, kind=kind or None, since=since,
+                       until=until, before=before, limit=limit)
     return [_view(r, request.state.user) for r in rows], cid, None
 
 
 @router.get("/api/audit")
 def audit_list(request: Request, company: str | None = None, person: str | None = None, kind: str | None = None,
-               start: str | None = None, end: str | None = None, before: int | None = None, limit: int = PAGE):
+               start: str | None = None, end: str | None = None, before: int | None = Query(None, ge=1, lt=2**31), limit: int = PAGE):
     """Newest first. before: the id where the page before ended ("next"). Staff without a company: what staff did."""
     limit = max(1, min(limit, MAX_PAGE))
     rows, cid, no = _read(request, company, person, kind, start, end, before, limit + 1)
     if no:
         return no
     store = request.state.tenant.store
-    people = store.staff() if cid is None else [u for u in store.people().get(cid, [])]
+    people = store.staff() if cid is None else store.people().get(cid, [])
     return {"ok": True, "company": cid, "entries": rows[:limit], "next": rows[limit - 1]["id"] if len(rows) > limit else None,
             "people": [{"username": u["username"], "name": u["name"]} for u in people], "kinds": KINDS}
 

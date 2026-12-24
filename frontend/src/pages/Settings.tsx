@@ -9,6 +9,7 @@ import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel } from '@/components/fm'
 import { AiToday } from '@/components/AiCosts'
+import { AuditLog } from '@/components/AuditLog'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
 
@@ -176,6 +177,8 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
       <Section title="Users and roles" help="Who can sign in to your company, and with which role." className="lg:col-span-2">
         <Users state={state} me={me} />
       </Section>
+
+      <AuditLog />
     </div>
   )
 }

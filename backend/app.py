@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, ai_log, auth, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import,
+from . import (ai, ai_log, audit, auth, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import,
                telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
@@ -237,11 +237,15 @@ def login(body: LoginIn, request: Request):
     right = auth.verify_password(body.password[:auth.PASSWORD_MAX], u["password_hash"] if u else auth.NOBODY)
     if not u or not right or u["status"] != "active" or auth.default_refused(u["username"], body.password):
         login_limiter.failed(ip, name)
+        why = ("unknown username" if not u else "wrong password" if not right else "the account is disabled"
+               if u["status"] != "active" else "the published default password")
+        demo.store.add_audit(audit.login(u, "login.failed", ip, why))
         return JSONResponse(WRONG_LOGIN, status_code=401)
     t = tenants.get(u["company"] or DEFAULT_COMPANY)
     if t is None:
+        demo.store.add_audit(audit.login(u, "login.failed", ip, "the company isn't active"))
         return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
-    token = sessions.create(u | {"company": t.id})
+    token = sessions.create(u | {"company": t.id}, audit.login(u, "login.ok", ip))
     if token is None:                      # disabled or reset in this very moment
         return JSONResponse(WRONG_LOGIN, status_code=401)
     login_limiter.succeeded(ip, name)
@@ -264,12 +268,14 @@ def change_password(body: PasswordIn, request: Request):
     old = sessions.store.get_user(me_["username"])
     if not old or not auth.verify_password(body.current_password[:auth.PASSWORD_MAX], old["password_hash"]):
         login_limiter.failed(ip, me_["username"])
+        sessions.store.add_audit(audit.login(me_, "login.failed", ip, "wrong current password when changing it"))
         return JSONResponse({"ok": False, "error": "the current password is wrong"}, status_code=403)
     if err := auth.new_password_error(body.new_password, body.current_password, me_["username"]):
         return JSONResponse({"ok": False, "error": err}, status_code=422)
     new = auth.hash_password(body.new_password)
     token = None
-    if sessions.store.set_password(me_["username"], new, instead_of=old["password_hash"]):
+    if sessions.store.set_password(me_["username"], new, instead_of=old["password_hash"],
+                                   note=audit.login(me_, "user.own_password", ip)):
         token = sessions.create(me_ | {"password_hash": new})
     if token is None:                      # disabled or reset in this very moment
         return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
@@ -278,7 +284,8 @@ def change_password(body: PasswordIn, request: Request):
 
 @app.post("/api/auth/logout")
 def logout(request: Request):
-    sessions.drop(auth.token_from(request))
+    who = request.state.user
+    sessions.drop(auth.token_from(request), audit.login(who, "login.out", client_ip(request)) if who and who["role"] != "guest" else None)
     r = JSONResponse({"ok": True})
     r.delete_cookie(auth.COOKIE)
     return r
@@ -289,7 +296,7 @@ def logout_all(request: Request):
     """'Log out on all devices': ends every session of this user, this one too. A guest only ends its own."""
     if not request.state.user:
         return JSONResponse({"ok": False, "error": "login required"}, status_code=401)
-    sessions.drop_all(auth.token_from(request))
+    sessions.drop_all(auth.token_from(request), audit.login(request.state.user, "login.out_everywhere", client_ip(request)))
     r = JSONResponse({"ok": True})
     r.delete_cookie(auth.COOKIE)
     return r
@@ -388,7 +395,8 @@ def driver_action(a: DriverActionIn, request: Request):
     vid = _driver_vehicle(t, request)
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
-    r = t.world.driver_action(vid, a.action, by=request.state.user["name"], proof=a.proof.model_dump() if a.proof else None)
+    r = t.world.driver_action(vid, a.action, by=request.state.user["name"], proof=a.proof.model_dump() if a.proof else None,
+                              user=request.state.user)
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
@@ -430,7 +438,8 @@ def company_create(body: CompanyIn, request: Request):
         return JSONResponse({"ok": False, "error": "give the company's name"}, status_code=422)
     if body.mode not in MODES:
         return JSONResponse({"ok": False, "error": "mode must be live or simulation"}, status_code=422)
-    return {"ok": True, "company": tenants.create(name, body.mode).info}
+    return {"ok": True, "company": tenants.create(
+        name, body.mode, audit.note(request.state.user, "company.create", details=f"{name}, {body.mode}")).info}
 
 
 @app.post("/api/companies/{cid}/view")
@@ -438,7 +447,7 @@ def company_view(cid: str, request: Request):
     """Support: look at this company (read only) until you pick another one or sign out."""
     if tenants.get(cid) is None:
         return JSONResponse({"ok": False, "error": "unknown or inactive company"}, status_code=404)
-    sessions.set_company(auth.token_from(request), cid)
+    sessions.set_company(auth.token_from(request), cid, audit.note(request.state.user, "company.view", cid, company=cid))
     return {"ok": True, "viewing": cid}
 
 
@@ -461,13 +470,13 @@ def company_admin(cid: str, body: CompanyAdminIn, request: Request):
     if u:
         if (u["role"], u["status"]) != ("logistics_admin", "active"):
             return JSONResponse({"ok": False, "error": "only an active company admin's password can be reset here"}, status_code=409)
-        return _reset_password(t, u, "FleetMind support")
+        return _reset_password(t, u, "FleetMind support", request.state.user)
     if t.store.list_users():
         return JSONResponse({"ok": False, "error": "this company already has users: its own admin adds more"}, status_code=409)
     name = _person_name(body.name)
     if not name:
         return JSONResponse({"ok": False, "error": "give the person's name"}, status_code=422)
-    return _create_user(t, "FleetMind support", username, name, "logistics_admin", first=True)
+    return _create_user(t, "FleetMind support", request.state.user, username, name, "logistics_admin", first=True)
 
 
 class EventIn(BaseModel):
@@ -614,7 +623,7 @@ def undo_action(aid: str, request: Request, body: UndoIn | None = None):
         return JSONResponse({"ok": False, "error": "Ask me first isn't available for this kind of action"}, status_code=422)
     reason = (body.reason or "").strip()[:300] or None
     who = f"{user['name']} ({user['username']}, {user['role']})"
-    r = t.world.undo_action(aid, by=who, reason=reason)
+    r = t.world.undo_action(aid, by=who, reason=reason, user=user)
     if not r["ok"]:
         return JSONResponse(r, status_code=409)
     if reason:                       # company memory: the agents see it next time (see AgentTeam._decide)
@@ -623,7 +632,7 @@ def undo_action(aid: str, request: Request, body: UndoIn | None = None):
             t.world.memory = (t.world.memory + [m])[-200:]
         r["memory"] = m
     if body.ask_first:
-        t.set_ask_first(t.world.ask_first_kinds | {r["kind"]}, user["name"])
+        t.set_ask_first(t.world.ask_first_kinds | {r["kind"]}, user["name"], user)
         t.world.add_log("Fleet manager", f"{user['name']} turned on Ask me first for "
                       f"{t.world.ACTION_KINDS[r['kind']].lower()}: the AI team will ask before doing it.", "approval")
     r["ask_first"] = sorted(t.world.ask_first_kinds)
@@ -640,7 +649,7 @@ def redo_action(aid: str, request: Request):
         return JSONResponse({"ok": False, "error": "unknown action"}, status_code=404)
     if not can_undo(t, user, a):
         return JSONResponse({"ok": False, "error": "you can only redo AI actions on your own trucks"}, status_code=403)
-    r = t.world.redo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})")
+    r = t.world.redo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})", user=user)
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
@@ -669,7 +678,7 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
 def demo_sample(request: Request):
     """Demo tour: add the sample orders (tagged sample, one loses money). Company admin only."""
     t = request.state.tenant
-    ids, added = t.world.add_sample_orders(by=request.state.user["name"])
+    ids, added = t.world.add_sample_orders(by=request.state.user["name"], user=request.state.user)
     return {"ok": True, "orders": ids, "added": added}
 
 
@@ -677,7 +686,7 @@ def demo_sample(request: Request):
 def demo_sample_remove(request: Request):
     """End the tour: the sample orders leave the board, the vehicles and the saved history."""
     t = request.state.tenant
-    ids = t.world.remove_sample_orders(by=request.state.user["name"])
+    ids = t.world.remove_sample_orders(by=request.state.user["name"], user=request.state.user)
     t.store.sync(t.world, forget=ids)
     return {"ok": True, "removed": ids}
 
@@ -752,7 +761,11 @@ def setup_save(f: SetupFileIn, request: Request):
     key, idf = SETUP_KEYS[f.kind], SETUP_ID[f.kind]
     merged = {r[idf]: r for r in t.saved_setup()[key]} | {r[idf]: r for r in rows}     # same id = updated
     who = request.state.user["name"]
-    changed, removed, saved = setup_import.apply(t.world, f.kind, rows), [], {key: list(merged.values())}
+    removed, saved = [], {key: list(merged.values())}
+    with t.world.lock:                       # a save in between would have the vehicles without the entry
+        changed = setup_import.apply(t.world, f.kind, rows)
+        t.world.audit(request.state.user, f"import.{f.kind}", f.filename[:120], f"{len(changed['added'])} new, "
+                      f"{len(changed['updated'])} updated" + (", replaces the sample fleet" if f.replace_sample else ""))
     t.world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
                   f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
     if f.kind == "vehicles" and f.replace_sample:
@@ -891,7 +904,9 @@ def invoice_create(body: InvoiceIn, request: Request):
                             status_code=422)
     who = request.state.user["name"]
     inv, created = t.store.create_invoice(order["id"], t.id, lambda seq: invoices.build(order, settings, seq),
-                                        by=who)
+                                        by=who, note=lambda x: audit.note(
+                                            request.state.user, "money.invoice", x["number"],
+                                            f"{order['id']}, EUR {x['total']:.2f}", money=True))
     if created:
         t.world.add_log("Fleet manager", f"{who} made invoice {inv['number']} for {order['id']} (not sent).", "approval")
     return {"ok": True, "created": created, "invoice": inv}
@@ -903,6 +918,7 @@ def invoice_html(request: Request, number: str, download: bool = False):
     inv = t.store.invoice(number)
     if not inv:
         return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
+    t.store.add_audit(audit.note(request.state.user, "export.invoice", inv["number"], "web page" if download else "opened to print"))
     headers = {"Content-Disposition": f'attachment; filename="invoice-{inv["number"]}.html"'} if download else {}
     return Response(invoices.to_html(inv), media_type="text/html; charset=utf-8", headers=headers)
 
@@ -914,7 +930,9 @@ def invoice_pdf(request: Request, number: str):
     inv = t.store.invoice(number)
     if not inv:
         return JSONResponse({"ok": False, "error": "unknown invoice"}, status_code=404)
-    return Response(invoices.to_pdf(inv), media_type="application/pdf",
+    pdf = invoices.to_pdf(inv)
+    t.store.add_audit(audit.note(request.state.user, "export.invoice", inv["number"], "PDF"))
+    return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="invoice-{inv["number"]}.pdf"'})
 
 
@@ -933,6 +951,7 @@ def savings_csv(request: Request, week: str | None = None):
     r, _ = savings_report(t, week)
     if r is None:
         return JSONResponse({"ok": False, "error": "pick one of the last 12 weeks, like 2026-W48"}, status_code=422)
+    t.store.add_audit(audit.note(request.state.user, "export.savings", r["week"], "CSV"))
     return Response(report.to_csv(r), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="fleetmind-savings-{r["week"]}.csv"'})
 
@@ -977,7 +996,7 @@ def telegram_disconnect(request: Request, body: LinkCodeIn):
     u = t.store.company_user(body.username[:64])
     if not u:
         return _no_such_user()
-    if telegram_bot.forget(t.store, t.bot, u["username"]):
+    if telegram_bot.forget(t.store, t.bot, u["username"], audit.note(request.state.user, "telegram.disconnect", u["username"])):
         t.world.add_log("Fleet manager", f"{request.state.user['name']} disconnected {u['name']} from Telegram.", "approval")
     return {"ok": True, "linked": telegram_bot.linked(t.store)}
 
@@ -992,10 +1011,11 @@ def telegram_link_code(request: Request, body: LinkCodeIn):
     u = t.store.company_user(body.username[:64])
     if not u or u["role"] not in ("driver", "logistics_admin") or u["status"] != "active":
         return JSONResponse({"ok": False, "error": "codes are for driver and company admin accounts"}, status_code=404)
-    return _telegram_code(t, u["username"])
+    return _telegram_code(t, request.state.user, u["username"])
 
 
-def _telegram_code(t, username, lang=None):
+def _telegram_code(t, user, username, lang=None):
+    t.store.add_audit(audit.note(user, "telegram.code", username))
     code = t.bot.make_code(username, lang)
     return JSONResponse({"ok": True, "code": code, "valid_min": telegram_bot.LINK_TTL_S // 60, "link": telegram_bot.start_link(code)},
                         headers={"Cache-Control": "no-store"})
@@ -1023,13 +1043,13 @@ def driver_telegram_code(request: Request, body: DriverTelegramIn):
     t, user = request.state.tenant, request.state.user
     if not _driver_telegram(t, user["username"])["enabled"]:
         return JSONResponse({"ok": False, "error": "Telegram is off for your company"}, status_code=409)
-    return _telegram_code(t, user["username"], body.lang)
+    return _telegram_code(t, user, user["username"], body.lang)
 
 
 @app.post("/api/driver/telegram/disconnect")
 def driver_telegram_disconnect(request: Request):
     t, user = request.state.tenant, request.state.user
-    if telegram_bot.forget(t.store, t.bot, user["username"]):
+    if telegram_bot.forget(t.store, t.bot, user["username"], audit.note(user, "telegram.disconnect", user["username"])):
         t.world.add_log("Fleet manager", f"{user['name']} disconnected Telegram.", "info")
     return _driver_telegram(t, user["username"])
 
@@ -1115,7 +1135,8 @@ def trackers(request: Request):
 def mapon_connect(body: MaponIn, request: Request):
     """Check the key with Mapon and keep it, encrypted. The answer has the account's vehicles, to match them."""
     key = body.key if isinstance(body.key, str) and len(body.key) <= 500 else ""
-    return _change_tracker(request, lambda tr, who: _units(tr.connect(key, who)))
+    return _change_tracker(request, lambda tr, who: _units(tr.connect(
+        key, who, audit.note(request.state.user, "tracker.connect", "Mapon"))))
 
 
 @app.get("/api/trackers/mapon/units")
@@ -1126,12 +1147,13 @@ def mapon_units(request: Request):
 @app.post("/api/trackers/mapon/units")
 def mapon_match(body: MaponUnitsIn, request: Request):
     units = {plain(u, 40): vid for u, vid in body.units.items() if vid}
-    return _change_tracker(request, lambda tr, who: tr.set_units(units, who))
+    return _change_tracker(request, lambda tr, who: tr.set_units(units, who, audit.note(
+        request.state.user, "tracker.match", "Mapon", ", ".join(sorted(units.values())) or "no vehicles")))
 
 
 @app.post("/api/trackers/mapon/disconnect")
 def mapon_disconnect(request: Request):
-    return _change_tracker(request, lambda tr, who: tr.disconnect(who))
+    return _change_tracker(request, lambda tr, who: tr.disconnect(who, audit.note(request.state.user, "tracker.disconnect", "Mapon")))
 
 
 @app.post("/api/trackers/teltonika")
@@ -1139,13 +1161,15 @@ def device_add(body: DeviceIn, request: Request):
     imei = re.sub(r"[\s-]+", "", body.imei)
     if err := tracking.imei_error(imei):
         return JSONResponse({"ok": False, "error": err}, status_code=422)
-    return _change_tracker(request, lambda tr, who: tr.add_device(imei, body.vehicle_id, who))
+    return _change_tracker(request, lambda tr, who: tr.add_device(imei, body.vehicle_id, who, audit.note(
+        request.state.user, "tracker.device_add", body.vehicle_id, f"Teltonika device ending in {imei[-4:]}")))
 
 
 @app.post("/api/trackers/teltonika/{imei}/remove")
 def device_remove(imei: str, request: Request):
     def change(tr, who):
-        if not tr.remove_device(imei, who):
+        if not tr.remove_device(imei, who, audit.note(request.state.user, "tracker.device_remove",
+                                                     details=f"Teltonika device ending in {imei[-4:]}")):
             raise tracking.Refused("no such device in your company")
     return _change_tracker(request, change)
 
@@ -1255,7 +1279,10 @@ def get_settings(request: Request):
 @app.post("/api/settings")
 def set_settings(body: SettingsIn, request: Request):
     t = request.state.tenant
-    who = request.state.user["name"]
+    who, before = request.state.user["name"], t.settings()
+
+    def put(k, v):
+        t.store.set_setting(k, v, by=who, note=audit.setting(request.state.user, k, v, before[k]))
     pricing = {k: v for k, v in body.model_dump().items() if k.startswith("pricing_") and v is not None}
     for k, v in pricing.items():
         if err := quotes.check(k, v):
@@ -1273,30 +1300,30 @@ def set_settings(body: SettingsIn, request: Request):
         bad = [k for k in body.ask_first if k not in t.world.ACTION_KINDS]
         if bad:
             return JSONResponse({"ok": False, "error": f"unknown action kinds: {', '.join(bad[:5])}"}, status_code=422)
-        before = set(t.world.ask_first_kinds)
-        t.set_ask_first(body.ask_first, who)
-        for k in sorted(set(body.ask_first) ^ before):
+        asked = set(t.world.ask_first_kinds)
+        t.set_ask_first(body.ask_first, who, request.state.user)
+        for k in sorted(set(body.ask_first) ^ asked):
             t.world.add_log("Fleet manager", f"{who} turned {'on' if k in t.world.ask_first_kinds else 'off'} Ask me first "
                           f"for {t.world.ACTION_KINDS[k].lower()}.", "approval")
     for k, v in pricing.items():
-        t.store.set_setting(k, round(v, 4), by=who)
+        put(k, round(v, 4))
     if pricing:
         t.world.add_log("Fleet manager", f"{who} updated the pricing settings used for quotes.", "approval")
     if body.approval_limit_eur is not None:
-        t.store.set_setting("approval_limit_eur", round(body.approval_limit_eur, 2), by=who)
+        put("approval_limit_eur", round(body.approval_limit_eur, 2))
         t.world.add_log("Fleet manager", f"{who} set the dispatcher approval limit to EUR {body.approval_limit_eur:g}.",
                       "approval")
     if body.location_days is not None:
-        t.store.set_setting("location_days", body.location_days, by=who)
+        put("location_days", body.location_days)
         t.world.add_log("Fleet manager", f"{who} set the location history to {body.location_days} days.", "approval")
     if body.ai_daily_cap_usd is not None:
-        t.store.set_setting("ai_daily_cap_usd", body.ai_daily_cap_usd, by=who)
+        put("ai_daily_cap_usd", body.ai_daily_cap_usd)
         what = "changed the daily limit for Claude" if body.ai_daily_cap_usd else "turned Claude off for the company"
         t.world.add_log("Fleet manager", f"{who} {what}.", "approval")        # no amount: guests read the log too
     if body.company_name is not None and body.company_name.strip():
-        t.store.set_setting("company_name", body.company_name.strip()[:80], by=who)
+        put("company_name", body.company_name.strip()[:80])
     for k, v in details.items():
-        t.store.set_setting(k, v, by=who)
+        put(k, v)
     if any(k.startswith("company_") for k in details):
         t.world.add_log("Fleet manager", f"{who} updated the company details.", "approval")
     if "telegram_on" in details or "telegram_summary_at" in details:
@@ -1343,20 +1370,22 @@ def _temporary(t, username, password, status_code=200):
                         status_code=status_code, headers={"Cache-Control": "no-store"})
 
 
-def _create_user(t, by, username, name, role, vehicle_id=None, first=False):
+def _create_user(t, by, user, username, name, role, vehicle_id=None, first=False):
     if username == auth.GUEST_USER["username"]:
         return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
     password = auth.temporary_password()
-    if not t.store.add_user(username, name, role, auth.hash_password(password), vehicle_id, first=first):
+    if not t.store.add_user(username, name, role, auth.hash_password(password), vehicle_id, first=first, note=audit.note(
+            user, "user.create", username, f"role: {role}" + (f"; vehicle: {vehicle_id}" if role == "driver" else ""))):
         return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
     telegram_bot.forget(t.store, t.bot, username)       # a chat of a deleted account with this name isn't theirs
     t.world.add_log("Fleet manager", f"{by} added the user {name} ({role}).", "approval")
     return _temporary(t, username, password, status_code=201)
 
 
-def _reset_password(t, u, by):
+def _reset_password(t, u, by, user):
     password = auth.temporary_password()
-    t.store.set_password(u["username"], auth.hash_password(password), temporary=True)
+    t.store.set_password(u["username"], auth.hash_password(password), temporary=True,
+                         note=audit.note(user, "user.temporary_password", u["username"]))
     t.world.add_log("Fleet manager", f"{by} set a temporary password for {u['name']}.", "approval")
     return _temporary(t, u["username"], password)
 
@@ -1397,7 +1426,7 @@ def user_create(body: UserIn, request: Request):
     err = err or (None if name else "give the person's name") or _check_role(t, body.role, body.vehicle_id)
     if err:
         return JSONResponse({"ok": False, "error": err}, status_code=422)
-    return _create_user(t, request.state.user["name"], username, name, body.role, body.vehicle_id)
+    return _create_user(t, request.state.user["name"], request.state.user, username, name, body.role, body.vehicle_id)
 
 
 @app.post("/api/users/{username}")
@@ -1418,7 +1447,9 @@ def user_edit(username: str, body: UserEditIn, request: Request):
     if u["username"] == who["username"] and role != u["role"]:
         return JSONResponse({"ok": False, "error": "you can't change your own role: ask another admin"}, status_code=409)
     try:
-        t.store.change_user(u["username"], name=name, role=role, vehicle_id=vehicle)
+        said = audit.changes(u, {"name": name, "role": role, "vehicle_id": vehicle})
+        t.store.change_user(u["username"], audit.note(who, "user.change", u["username"], said) if said else None,
+                            name=name, role=role, vehicle_id=vehicle)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
     if moved:
@@ -1437,7 +1468,8 @@ def _set_status(request, username, status):
         return JSONResponse({"ok": False, "error": "you can't disable or enable yourself"}, status_code=409)
     if u["status"] != status:
         try:
-            t.store.change_user(u["username"], status=status)
+            t.store.change_user(u["username"], audit.note(who, "user.enable" if status == "active" else "user.disable", u["username"]),
+                                status=status)
         except ValueError as e:
             return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
         telegram_bot.forget(t.store, t.bot, u["username"])
@@ -1466,7 +1498,7 @@ def user_reset_password(username: str, request: Request):
         return _no_such_user()
     if u["username"] == who["username"]:          # that would skip the check of your current password
         return JSONResponse({"ok": False, "error": "use Change password for your own account"}, status_code=409)
-    return _reset_password(t, u, who["name"])
+    return _reset_password(t, u, who["name"], who)
 
 
 class TrucksIn(BaseModel):
@@ -1482,7 +1514,8 @@ def set_user_trucks(request: Request, username: str, body: TrucksIn):
     bad = [v for v in body.vehicle_ids if v not in t.world.vehicles]
     if bad:
         return JSONResponse({"ok": False, "error": f"unknown vehicles: {', '.join(bad[:5])}"}, status_code=422)
-    t.store.set_trucks(u["username"], body.vehicle_ids)
+    said = audit.changes({"trucks": t.store.trucks_for(u["username"])}, {"trucks": sorted(set(body.vehicle_ids))})
+    t.store.set_trucks(u["username"], body.vehicle_ids, audit.note(request.state.user, "user.trucks", u["username"], said) if said else None)
     return {"ok": True, "trucks": t.store.trucks_for(u["username"])}
 
 
@@ -1525,9 +1558,12 @@ def create_order(o: OrderIn, request: Request):
             return o.price_eur
         return quotes.quote(rates, quotes.pick_type(job["weight"]), job["est_km"], 0.0, job["priority"] == "urgent")["price_eur"]
 
-    r = t.world.create_order(o.pickup, o.dropoff, o.weight, o.cargo,
-                           "urgent" if o.priority == "urgent" else "normal", by=user["name"], price_fn=price_fn,
-                           deadline=o.deadline, customer=o.customer)
+    with t.world.lock:                       # the order and its entries are saved together
+        r = t.world.create_order(o.pickup, o.dropoff, o.weight, o.cargo,
+                                 "urgent" if o.priority == "urgent" else "normal", by=user["name"], price_fn=price_fn,
+                                 deadline=o.deadline, customer=o.customer, user=user)
+        if r["ok"] and o.price_eur is not None:
+            t.world.audit(user, "money.price", r["job"]["id"], f"EUR {t.world.jobs[r['job']['id']]['price_eur']}", money=True)
     if r["ok"] and user["role"] in auth.ADMIN_VIEW:
         r["job"]["price_eur"] = t.world.jobs[r["job"]["id"]]["price_eur"]
     return r if r["ok"] else JSONResponse(r, status_code=422)
@@ -1584,7 +1620,7 @@ def orders_board(request: Request):
 @app.post("/api/orders/{jid}/assign")
 def assign_order(jid: str, a: AssignIn, request: Request):
     t = request.state.tenant
-    r = t.world.assign_order(jid, a.vehicle_id, by=request.state.user["name"])
+    r = t.world.assign_order(jid, a.vehicle_id, by=request.state.user["name"], user=request.state.user)
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
@@ -1761,6 +1797,7 @@ def control(request: Request, c: ControlIn):
 # Fuel cards, mileage, service plans and "Back in use" (before the dashboard: that one takes every other address).
 app.include_router(fuel_service.router)
 app.include_router(ai_log.router)
+app.include_router(audit.router)
 
 # Serve the dashboard from /docs when running locally.
 DOCS = Path(__file__).resolve().parent.parent / "docs"

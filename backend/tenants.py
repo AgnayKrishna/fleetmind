@@ -120,8 +120,8 @@ class Tenant:
 
     def set_ask_first(self, kinds, who, user=None):
         """user: who did it, for the audit log."""
-        kinds = sorted(set(kinds))
-        self.store.set_setting("ask_first", kinds, by=who, note=user and audit.setting(user, "ask_first", kinds))
+        kinds, before = sorted(set(kinds)), sorted(self.world.ask_first_kinds)
+        self.store.set_setting("ask_first", kinds, by=who, note=user and audit.setting(user, "ask_first", kinds, before))
         self.world.ask_first_kinds = set(kinds)
 
     def admin_name(self):
