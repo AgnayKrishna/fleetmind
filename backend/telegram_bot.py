@@ -4,10 +4,11 @@ OFF BY DEFAULT. It only runs when both are set in the environment:
     TELEGRAM_ENABLED=1
     TELEGRAM_BOT_TOKEN=<token from @BotFather>            (never commit it; .env or the host's settings)
 and, for the webhook, TELEGRAM_WEBHOOK_SECRET=<random string> (Telegram sends it back in a header; without it every
-update is refused). Optional: TELEGRAM_SUMMARY_AT=18:00 (UTC) for the admin's daily summary. Setup: DEPLOY.md.
+update is refused). Optional: TELEGRAM_BOT_USERNAME, so the driver page can open the bot with the code filled in, and
+TELEGRAM_SUMMARY_AT=18:00 (UTC) for the admin's daily summary. Setup: DEPLOY.md.
 
 How people connect (no passwords over Telegram):
-  1. The company admin makes a one-time code for an account on the Settings page.
+  1. The driver makes a one-time code on the driver page, or the company admin makes one on the Settings page.
   2. The person sends the bot: /start 12345678   (the code works once, for 15 minutes).
 
 Everything a driver does goes through the same World functions as the phone page, so the same rules apply. Texts in LV, RU
@@ -24,7 +25,8 @@ Safety:
 Updates arrive at POST /api/telegram/webhook (Telegram -> FleetMind). Replies go out through a transport: HttpTransport
 calls the Telegram Bot API; the tests use FakeTransport and made-up updates, never the network.
 
-Bot API (read December 2026):
+Bot API 10.5 (read December 2026):
+  https://core.telegram.org/bots/features#deep-linking      t.me/<bot>?start=CODE makes Telegram send "/start CODE"
   https://core.telegram.org/bots/api#update             update_id, message, edited_message (live location), callback_query
   https://core.telegram.org/bots/api#setwebhook         secret_token, allowed_updates; any answer but 2xx is sent again
   https://core.telegram.org/bots/api#sendmessage        at most 4096 characters
@@ -82,6 +84,12 @@ def enabled(env=None):
     env = os.environ if env is None else env
     return (env.get("TELEGRAM_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on") \
         and bool((env.get("TELEGRAM_BOT_TOKEN") or "").strip())
+
+
+def start_link(code, env=None):
+    """The address that opens the bot with the code filled in, or None if TELEGRAM_BOT_USERNAME isn't set."""
+    name = ((os.environ if env is None else env).get("TELEGRAM_BOT_USERNAME") or "").strip().lstrip("@")
+    return f"https://t.me/{name}?start={code}" if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", name) else None
 
 
 def no_money(text):
@@ -292,7 +300,7 @@ class Bot:
         self.tracking, self._save = tracking, save or (lambda: True)
         self.lock = threading.RLock()              # one update of this company at a time (not while a photo downloads)
         self._photo_lock = threading.Lock()
-        self._codes, self._phones = {}, {}         # code -> (username, until); vehicle -> (chat, last heard)
+        self._codes, self._phones = {}, {}         # code -> (username, until, language); vehicle -> (chat, last heard)
         self._last_summary_day = store.get_settings({SENT_KEY: None})[SENT_KEY]     # not again after a restart
 
     def get_user(self, username):
@@ -308,19 +316,24 @@ class Bot:
     def links(self):
         return self._saved("telegram_links")
 
-    def make_code(self, username):
-        """A new code; an older one for the same account stops working."""
+    def make_code(self, username, lang=None):
+        """A new code; an older one for the same account stops working. lang: the bot's language once it is used."""
         with self.lock:
             now = time.time()
             self._codes = {c: v for c, v in self._codes.items() if v[1] > now and v[0] != username}
             code = f"{secrets.randbelow(10 ** CODE_DIGITS):0{CODE_DIGITS}d}"
-            self._codes[code] = (username, now + LINK_TTL_S)
+            self._codes[code] = (username, now + LINK_TTL_S, language(lang))
         return code
 
     def has_code(self, code):
         with self.lock:
             hit = self._codes.get(code)
         return bool(hit and hit[1] > time.time())
+
+    def code_open(self, username):
+        """Does this account have a code that can still be used?"""
+        with self.lock:
+            return any(v[0] == username and v[1] > time.time() for v in self._codes.values())
 
     def unlink(self, chat_id):
         with self.lock:
@@ -349,8 +362,9 @@ class Bot:
         return t["bad_code"]
 
     def _use_code(self, code):
+        """(username, language), or (None, None)."""
         hit = self._codes.pop(code, None)
-        return hit[0] if hit and hit[1] > time.time() else None
+        return (hit[0], hit[2]) if hit and hit[1] > time.time() else (None, None)
 
     def _link(self, chat_id, username):
         old = self.links()
@@ -449,13 +463,15 @@ class Bot:
 
     def _connect(self, m, code, t):
         chat = str(m.chat)
-        username = None if CODES.retry_after(chat, chat) else self._use_code(code)
+        username, lang = (None, None) if CODES.retry_after(chat, chat) else self._use_code(code)
         user = self.get_user(username) if username else None
         if not user:
             return self._wrong_code(m, t)
         self._link(m.chat, user["username"])
-        if language(m.code) and user["username"] not in self._saved(LANGS_KEY):
-            self._set_lang(user["username"], language(m.code))           # the daily summary has no language_code
+        if not lang and user["username"] not in self._saved(LANGS_KEY):
+            lang = language(m.code)                                      # the daily summary has no language_code
+        if lang:
+            self._set_lang(user["username"], lang)
         self.w.add_log("Fleet manager", f"{user['name']} connected Telegram.", "info")
         self._save()
         t = TEXTS[self._lang(m, user)]

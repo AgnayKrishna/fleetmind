@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { ConfirmDialog, FormDialog, TemporaryPasswordDialog, type NewPassword } from './Dialogs'
+import { ConfirmDialog, FormDialog, TelegramCodeDialog, TemporaryPasswordDialog, type NewPassword, type TelegramCode } from './Dialogs'
 import { Badge, Btn } from './fm'
 
 interface UserRow {
@@ -79,10 +79,13 @@ export function Users({ state, me }: { state: FleetState; me: string }) {
   const [users, setUsers] = useState<UserRow[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [edit, setEdit] = useState<UserRow | 'new' | null>(null)
-  const [ask, setAsk] = useState<{ what: 'disable' | 'reset'; user: UserRow } | null>(null)
+  const [ask, setAsk] = useState<{ what: 'disable' | 'reset' | 'telegram'; user: UserRow } | null>(null)
   const [password, setPassword] = useState<NewPassword | null>(null)
+  const [tg, setTg] = useState<{ enabled: boolean; linked: string[]; company_on: boolean } | null>(null)
+  const [code, setCode] = useState<TelegramCode | null>(null)
 
   const load = useCallback(() => {
+    api<{ enabled: boolean; linked: string[]; company_on: boolean }>('/api/telegram').then(setTg).catch(() => setTg(null))
     api<{ users: UserRow[] }>('/api/users').then(d => { setUsers(d.users); setErr(null) }).catch(e => setErr(errText(e)))
   }, [])
   useEffect(load, [load])
@@ -108,6 +111,7 @@ export function Users({ state, me }: { state: FleetState; me: string }) {
                 <div className="flex flex-wrap items-center gap-2 text-[14px] font-bold break-words">{u.name}
                   {u.username === me && <Badge tone="amber">You</Badge>}
                   {u.status === 'disabled' ? <Badge tone="act">Disabled</Badge> : u.temporary && <Badge tone="watch">Temporary password</Badge>}
+                  {tg?.linked.includes(u.username) && <Badge>Telegram</Badge>}
                 </div>
                 <div className="text-[13px] break-all text-muted-ink">{u.username}</div>
               </div>
@@ -117,6 +121,13 @@ export function Users({ state, me }: { state: FleetState; me: string }) {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Btn className="px-3 text-[13px]" onClick={() => setEdit(u)} aria-label={`Edit ${u.name}`}>Edit</Btn>
+                {tg?.linked.includes(u.username) ? (
+                  <Btn className="px-3 text-[13px]" onClick={() => setAsk({ what: 'telegram', user: u })} aria-label={`Disconnect ${u.name} from Telegram`}>Disconnect Telegram</Btn>
+                ) : tg?.enabled && tg.company_on && u.status === 'active' && ['driver', 'logistics_admin'].includes(u.role) && (
+                  <Btn className="px-3 text-[13px]" aria-label={`Telegram code for ${u.name}`}
+                    onClick={() => api<Omit<TelegramCode, 'name'>>('/api/telegram/link-code', { username: u.username })
+                      .then(c => setCode({ name: u.name, code: c.code, valid_min: c.valid_min, link: c.link })).catch(e => toast.error(errText(e)))}>Telegram code</Btn>
+                )}
                 {u.username !== me && (u.status === 'active' ? <>
                   <Btn className="px-3 text-[13px]" onClick={() => setAsk({ what: 'reset', user: u })} aria-label={`Reset the password of ${u.name}`}>Reset password</Btn>
                   <Btn tone="danger" className="px-3 text-[13px]" onClick={() => setAsk({ what: 'disable', user: u })} aria-label={`Disable ${u.name}`}>Disable</Btn>
@@ -136,6 +147,15 @@ export function Users({ state, me }: { state: FleetState; me: string }) {
       {ask?.what === 'reset' && <ConfirmDialog title={`Reset the password of ${ask.user.name}?`} confirm="Reset password" onClose={() => setAsk(null)}
         help="Their old password stops working and they are signed out everywhere. You get a temporary password to give them."
         onConfirm={async () => saved(await act(ask.user, 'reset-password'), '')} />}
+      {ask?.what === 'telegram' && <ConfirmDialog title={`Disconnect ${ask.user.name} from Telegram?`} confirm="Disconnect" onClose={() => setAsk(null)}
+        help="Their chat stops working at once. They need a new code to connect again."
+        onConfirm={async () => {
+          await api('/api/telegram/disconnect', { username: ask.user.username })
+          setAsk(null)
+          toast.success(`${ask.user.name} is disconnected from Telegram`)
+          load()
+        }} />}
+      {code && <TelegramCodeDialog {...code} onClose={() => { setCode(null); load() }} />}
       {password && <TemporaryPasswordDialog {...password} onClose={() => setPassword(null)} />}
     </>
   )

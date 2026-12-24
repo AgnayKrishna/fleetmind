@@ -599,6 +599,90 @@ def test_api_while_off():
     assert TestClient(app_module.app).post("/api/telegram/webhook", json=msg(1, "/job")).status_code == 404
 
 
+@pytest.fixture
+def live_bot(monkeypatch):
+    """The app's own company with the bot on (a fake transport)."""
+    st, fake = app_module.store, telegram_bot.FakeTransport()
+    bot = telegram_bot.Bot(app_module.world, st, fake, users=st.company_user)
+    monkeypatch.setattr(app_module.demo, "bot", bot)
+    yield st, fake, bot
+    st.set_setting("telegram_on", True)
+    for key in ("telegram_links", telegram_bot.LANGS_KEY, telegram_bot.CHATS_KEY):
+        st.set_setting(key, {})
+
+
+def test_a_driver_makes_their_own_code(live_bot, monkeypatch):
+    st, fake, bot = live_bot
+    c = TestClient(app_module.app)
+    assert c.post("/api/auth/login", json={"username": "driver", "password": PW["driver"]}).status_code == 200
+    off = {"ok": True, "enabled": False, "linked": False, "code_open": False}
+    with monkeypatch.context() as m:
+        m.setattr(app_module.demo, "bot", None)
+        assert c.get("/api/driver/telegram").json() == off and c.post("/api/driver/telegram/code", json={}).status_code == 409
+    st.set_setting("telegram_on", False)
+    assert c.get("/api/driver/telegram").json() == off and c.post("/api/driver/telegram/code", json={}).status_code == 409
+    st.set_setting("telegram_on", True)
+    r = c.post("/api/driver/telegram/code", json={"lang": "lv", "username": "admin"})
+    assert r.headers["cache-control"] == "no-store" and r.json()["link"] is None and r.json()["valid_min"] == 15
+    assert c.get("/api/driver/telegram").json() == off | {"enabled": True, "code_open": True}
+    bot.handle(msg(DRIVER_CHAT, f"/start {r.json()['code']}", "ru"))
+    assert "Savienots kā Driver of LV-T01" in fake.sent[-1][1], "their own account, in the page's language"
+    assert c.get("/api/driver/telegram").json() == off | {"enabled": True, "linked": True}
+    monkeypatch.setenv("TELEGRAM_BOT_USERNAME", "@FleetMindBot")
+    r = c.post("/api/driver/telegram/code", json={}).json()
+    assert r["link"] == f"https://t.me/FleetMindBot?start={r['code']}"
+    assert c.post("/api/driver/telegram/disconnect").json() == off | {"enabled": True}, "the link and the unused code"
+    assert not bot.links() and bot.handle(msg(DRIVER_CHAT, "/job", "lv")) == LV["help_new"]
+    for other in ("employee", "admin"):
+        o = TestClient(app_module.app)
+        o.post("/api/auth/login", json={"username": other, "password": PW[other]})
+        assert o.post("/api/driver/telegram/code", json={}).status_code == 403
+
+
+def test_a_bad_bot_name_gives_no_link():
+    for name in ("", "a b", "x/evil", "bot?start=1", "abc"):
+        assert telegram_bot.start_link("1", {"TELEGRAM_BOT_USERNAME": name}) is None
+
+
+def test_a_code_expires(setup, monkeypatch):
+    _, _, _, bot = setup
+    code, now = bot.make_code("driver"), time.time()
+    monkeypatch.setattr(telegram_bot.time, "time", lambda: now + telegram_bot.LINK_TTL_S + 1)
+    assert not bot.has_code(code) and not bot.code_open("driver")
+    assert bot.handle(msg(DRIVER_CHAT, f"/start {code}")) == EN["bad_code"] and not bot.links()
+
+
+def test_disabled_and_deleted_accounts_through_the_api(live_bot):
+    """Disabling cuts the link, enabling doesn't bring it back, and a new account with the name of a deleted one
+    doesn't get its chat."""
+    from sqlalchemy import delete
+    from sqlalchemy.orm import Session
+
+    from backend.db import User
+    st, _, bot = live_bot
+    c, new = admin_client(), {"username": "tg-driver", "name": "Tg Driver", "role": "driver", "vehicle_id": "LV-T03"}
+
+    def remove():
+        with Session(st.engine) as s, s.begin():
+            s.execute(delete(User).where(User.username == "tg-driver"))
+    try:
+        assert c.post("/api/users", json=new).status_code == 201
+        connect(bot, DRIVER_CHAT, "tg-driver")
+        code = bot.make_code("tg-driver")
+        assert "LV-T03" in bot.handle(msg(DRIVER_CHAT, "/job"))
+        assert c.post("/api/users/tg-driver/disable").status_code == 200
+        assert not bot.links() and not bot.has_code(code) and bot.handle(msg(DRIVER_CHAT, "/job")) == EN["help_new"]
+        assert c.post("/api/users/tg-driver/enable").status_code == 200
+        assert bot.handle(msg(DRIVER_CHAT, "/job")) == EN["help_new"]
+        connect(bot, DRIVER_CHAT, "tg-driver")
+        remove()
+        assert bot.handle(msg(DRIVER_CHAT, "/job")) == EN["help_new"]
+        assert c.post("/api/users", json=new).status_code == 201
+        assert bot.handle(msg(DRIVER_CHAT, "/job")) == EN["help_new"] and not bot.links()
+    finally:
+        remove()
+
+
 def test_api_when_on_checks_the_secret(monkeypatch, caplog):
     fake = telegram_bot.FakeTransport()
     bot = telegram_bot.Bot(app_module.world, app_module.store, fake)

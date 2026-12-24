@@ -12,8 +12,8 @@ EN = {
                     "Photos: send them here. Live location: paperclip, Location, Share my live location."),
     "help_admin": ("FleetMind admin bot\n/summary: today so far\nYou also get a daily summary.\n/language: LV, RU or EN\n"
                    "/help: this list"),
-    "help_new": "Hello! Ask your company admin for a code, then send: /start 12345678",
-    "bad_code": "That code isn't valid (codes work once, for 15 minutes). Ask your company admin for a new one.",
+    "help_new": "Hello! Get a code on the FleetMind driver page or from your company admin, then send: /start 12345678",
+    "bad_code": "That code isn't valid (codes work once, for 15 minutes). Get a new one on the driver page or from your company admin.",
     "too_many": "Too many wrong codes. Try again in {n} min.",
     "off": "Telegram is turned off for your company. Ask your company admin, or use the FleetMind app.",
     "connected": "Connected as {name}.",
@@ -75,8 +75,8 @@ LV = {
                     "Foto: sūti tos šeit. Atrašanās vieta tiešraidē: saspraude, Atrašanās vieta, Kopīgot tiešraidē."),
     "help_admin": ("FleetMind administratora bots\n/summary: šodien līdz šim\nTu saņem arī dienas kopsavilkumu.\n"
                    "/language: LV, RU vai EN\n/help: šis saraksts"),
-    "help_new": "Sveiki! Palūdz kodu uzņēmuma administratoram un nosūti: /start 12345678",
-    "bad_code": "Kods nav derīgs (kods der vienu reizi, 15 minūtes). Palūdz uzņēmuma administratoram jaunu.",
+    "help_new": "Sveiki! Saņem kodu FleetMind vadītāja lapā vai no uzņēmuma administratora un nosūti: /start 12345678",
+    "bad_code": "Kods nav derīgs (kods der vienu reizi, 15 minūtes). Saņem jaunu vadītāja lapā vai no uzņēmuma administratora.",
     "too_many": "Pārāk daudz nepareizu kodu. Mēģini vēlreiz pēc {n} min.",
     "off": "Tavā uzņēmumā Telegram ir izslēgts. Jautā uzņēmuma administratoram vai lieto FleetMind lapu.",
     "connected": "Savienots kā {name}.",
@@ -134,8 +134,8 @@ RU = {
                     "Фото: отправляйте сюда. Геопозиция: скрепка, Геопозиция, Транслировать геопозицию."),
     "help_admin": ("Бот FleetMind для администратора\n/summary: итоги на сейчас\nВы также получаете ежедневную сводку.\n"
                    "/language: LV, RU или EN\n/help: этот список"),
-    "help_new": "Здравствуйте! Попросите код у администратора компании и отправьте: /start 12345678",
-    "bad_code": "Код не подходит (он действует один раз, 15 минут). Попросите у администратора компании новый.",
+    "help_new": "Здравствуйте! Получите код на странице водителя FleetMind или у администратора компании и отправьте: /start 12345678",
+    "bad_code": "Код не подходит (он действует один раз, 15 минут). Получите новый на странице водителя или у администратора компании.",
     "too_many": "Слишком много неверных кодов. Попробуйте снова через {n} мин.",
     "off": "В вашей компании Telegram выключен. Спросите администратора компании или откройте FleetMind.",
     "connected": "Подключено: {name}.",

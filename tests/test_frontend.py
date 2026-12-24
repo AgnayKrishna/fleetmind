@@ -160,6 +160,15 @@ def test_driving_time_co_pilot_in_bundles():
         assert needle in djs, needle
 
 
+def test_telegram_codes_in_bundles():
+    _, js = bundle()
+    for needle in ("/api/telegram/link-code", "/api/telegram/disconnect", "Telegram code for"):
+        assert needle in js, needle
+    _, djs = bundle("/driver.html")
+    for needle in ("/api/driver/telegram", "Get a code", "Saņemt kodu", "Получить код"):
+        assert needle in djs, needle
+
+
 def test_learning_from_undo_in_bundle():
     _, js = bundle()
     for needle in ("Undo this?", "The AI team remembers it next time", "Ask me first next time", "What the team learned",

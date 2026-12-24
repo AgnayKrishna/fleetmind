@@ -14,6 +14,7 @@ import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
 import { readQueue, sendQueue, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
 import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
+import { TelegramCard } from './TelegramCard'
 
 interface DriverView {
   vehicle: { id: string; label: string; driver: string; status: string; energy_pct: number | null; unit: 'L' | 'kWh'; range_km: number | null
@@ -84,6 +85,7 @@ export default function DriverApp() {
   const [problem, setProblem] = useState<string | null>(null)   // null = form closed
   const [askLogoutAll, setAskLogoutAll] = useState(false)
   const [askPassword, setAskPassword] = useState(false)
+  const [telegram, setTelegram] = useState(false)
   const flushing = useRef(false)
 
   useEffect(() => { document.documentElement.lang = lang }, [lang])
@@ -91,7 +93,7 @@ export default function DriverApp() {
 
   useEffect(() => {
     me().then(u => { setUser(u); setBooting(false) })
-    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false); setAskPassword(false) })
+    return onLoginRequired(() => { setUser(null); setAskLogoutAll(false); setAskPassword(false); setTelegram(false) })
   }, [])
 
   const refresh = useCallback(async () => {
@@ -361,7 +363,7 @@ export default function DriverApp() {
           </button>
         </div>
       )}
-      {askLogoutAll ? (
+      {telegram ? <TelegramCard t={t} lang={lang} onClose={() => setTelegram(false)} /> : askLogoutAll ? (
         <div role="group" aria-label={t.signOutAll} className="mx-4 mb-6 flex flex-col gap-2 rounded-[16px] bg-[var(--fm-solid)] p-3">
           <p className="text-[14px] font-bold">{t.signOutAllAsk}</p>
           <div className="flex gap-2">
@@ -371,6 +373,7 @@ export default function DriverApp() {
         </div>
       ) : (
         <div className="mx-auto mb-4 flex flex-wrap justify-center gap-x-5 text-[13px] font-bold text-muted-ink">
+          <button onClick={() => setTelegram(true)} className="min-h-11 underline">Telegram</button>
           <button onClick={async () => { await logout(); setUser(null) }} className="min-h-11 underline">{t.signOut}</button>
           <button onClick={() => setAskPassword(true)} className="min-h-11 underline">{t.pw.title}</button>
           <button onClick={() => setAskLogoutAll(true)} className="min-h-11 underline">{t.signOutAll}</button>

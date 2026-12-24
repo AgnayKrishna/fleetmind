@@ -962,7 +962,46 @@ def telegram_link_code(request: Request, body: LinkCodeIn):
     u = t.store.company_user(body.username[:64])
     if not u or u["role"] not in ("driver", "logistics_admin") or u["status"] != "active":
         return JSONResponse({"ok": False, "error": "codes are for driver and company admin accounts"}, status_code=404)
-    return {"ok": True, "code": t.bot.make_code(u["username"]), "valid_min": telegram_bot.LINK_TTL_S // 60}
+    return _telegram_code(t, u["username"])
+
+
+def _telegram_code(t, username, lang=None):
+    code = t.bot.make_code(username, lang)
+    return JSONResponse({"ok": True, "code": code, "valid_min": telegram_bot.LINK_TTL_S // 60, "link": telegram_bot.start_link(code)},
+                        headers={"Cache-Control": "no-store"})
+
+
+def _driver_telegram(t, username):
+    bot = _telegram_bot(t)
+    return {"ok": True, "enabled": bot is not None and bot.company_on(), "linked": username in telegram_bot.linked(t.store),
+            "code_open": bot is not None and bot.code_open(username)}
+
+
+@app.get("/api/driver/telegram")
+def driver_telegram(request: Request):
+    """The driver's own Telegram: can they use it, is a chat connected, and does a code still wait to be used."""
+    return _driver_telegram(request.state.tenant, request.state.user["username"])
+
+
+class DriverTelegramIn(BaseModel):
+    lang: str | None = None       # the driver page's language: the bot starts in it
+
+
+@app.post("/api/driver/telegram/code")
+def driver_telegram_code(request: Request, body: DriverTelegramIn):
+    """A one-time code for the driver's own account."""
+    t, user = request.state.tenant, request.state.user
+    if not _driver_telegram(t, user["username"])["enabled"]:
+        return JSONResponse({"ok": False, "error": "Telegram is off for your company"}, status_code=409)
+    return _telegram_code(t, user["username"], body.lang)
+
+
+@app.post("/api/driver/telegram/disconnect")
+def driver_telegram_disconnect(request: Request):
+    t, user = request.state.tenant, request.state.user
+    if telegram_bot.forget(t.store, t.bot, user["username"]):
+        t.world.add_log("Fleet manager", f"{user['name']} disconnected Telegram.", "info")
+    return _driver_telegram(t, user["username"])
 
 
 @app.post("/api/telegram/webhook")
@@ -1273,6 +1312,7 @@ def _create_user(t, by, username, name, role, vehicle_id=None, first=False):
     password = auth.temporary_password()
     if not t.store.add_user(username, name, role, auth.hash_password(password), vehicle_id, first=first):
         return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
+    telegram_bot.forget(t.store, t.bot, username)       # a chat of a deleted account with this name isn't theirs
     t.world.add_log("Fleet manager", f"{by} added the user {name} ({role}).", "approval")
     return _temporary(t, username, password, status_code=201)
 
