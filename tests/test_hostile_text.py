@@ -345,3 +345,22 @@ def test_import_route_cleans_a_name():
             "content_b64": base64.b64encode(f"name,lat,lon\nNew{BAD_CHARS} yard,56.9,24.2\n".encode()).decode()}
     r = client_for("admin").post("/api/setup/preview", json=body).json()
     assert r["rows"][0]["name"] == "New yard"
+
+
+def test_chat_does_not_get_fleetminds_own_sales_list(model):
+    from backend.agents import AgentTeam
+    w = World(seed=7)
+    w.add_log("GTM Agent", "Testfirma SIA (Riga): fit 8/10.", "decision")
+    model.answer = "Fine."
+    AgentTeam(w, "c1").chat("Who are your customers?")
+    assert "Testfirma" not in model.prompts[0]
+
+
+def test_an_error_in_an_event_shows_no_internals():
+    from backend.agents import AgentTeam
+    w = World(seed=7)
+
+    def broken():
+        raise RuntimeError("C:/secret/path")
+    AgentTeam(w, "c1")._safe(broken)
+    assert "RuntimeError" in w.log[-1]["text"] and "secret" not in w.log[-1]["text"]

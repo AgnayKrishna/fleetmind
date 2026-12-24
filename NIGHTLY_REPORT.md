@@ -1077,3 +1077,8 @@ Newest at the bottom.
 - Telegram bot with its safety rules: one-time codes, the whole job, photos, problems, breaks, live location, LV/RU/EN.
   Only tested against a fake, never with the real Telegram. It is off until `TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN` and
   `TELEGRAM_WEBHOOK_SECRET` are set (steps in DEPLOY.md). It answers drivers; it doesn't push new jobs to them.
+- Security review by a subagent that wrote none of the code; every finding it could fix is fixed with tests. The worst two:
+  a link with `?api=` could send a typed password to another server, and the published demo passwords worked on public servers.
+  Also: size limits, security headers, forged addresses, locking others out, one driver's queue sent as another's.
+  **Before deploying:** set every `FLEETMIND_PW_*` on the host, or those demo accounts can't sign in there.
+  Not checked: outdated Python packages (`pip-audit` could not be installed). npm: 0 known holes.
