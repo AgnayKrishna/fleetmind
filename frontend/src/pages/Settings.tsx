@@ -3,6 +3,7 @@
 // GET/POST /api/settings, GET /api/telegram; users: components/Users.tsx. The server checks the role again on every save.
 import { useEffect, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
+import { pick, t } from '@/i18n'
 import { api } from '@/lib/api'
 import { RATE_FIELDS } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
@@ -67,9 +68,10 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
     finally { setBusy(null) }
   }
 
-  if (err && !s) return <Panel className="p-4 text-[13px] text-act-text">Couldn't load the settings: {err}</Panel>
-  if (!s) return <p className="p-4 text-[13px] text-muted-ink">Loading…</p>
+  if (err && !s) return <Panel className="p-4 text-[13px] text-act-text">{t.settings.cantLoad(err)}</Panel>
+  if (!s) return <p className="p-4 text-[13px] text-muted-ink">{t.common.loading}</p>
   const set = (k: string) => (e: { target: { value: string } }) => setDraft(d => ({ ...d, [k]: e.target.value }))
+  const m = t.settings
   const kinds = state.action_kinds ?? {}
   const askFirst = new Set(s.ask_first)
   const detailKeys = ['company_name', 'company_address', 'company_reg_no', 'company_vat_no']
@@ -80,47 +82,47 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
   return (
     <div className="grid min-h-0 flex-1 auto-rows-min gap-5 overflow-y-auto pb-2 lg:grid-cols-2">
       <div className="flex flex-wrap items-baseline gap-3 lg:col-span-2">
-        <h1 className="text-[22px] font-extrabold">Company settings</h1>
-        <span className="text-[13px] text-muted-ink">Only you, the company admin, can see and change these.</span>
+        <h1 className="text-[22px] font-extrabold">{m.title}</h1>
+        <span className="text-[13px] text-muted-ink">{m.onlyYou}</span>
       </div>
 
-      <Section title="Company details" help="Printed on invoices.">
+      <Section title={m.details} help={m.detailsHelp}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Company name"><input className={field} value={draft.company_name ?? ''} onChange={set('company_name')} maxLength={80} /></Field>
-          <Field label="Registration number" hint="Like 40003012345"><input className={field} value={draft.company_reg_no ?? ''} onChange={set('company_reg_no')} maxLength={20} /></Field>
-          <Field label="Address"><input className={field} value={draft.company_address ?? ''} onChange={set('company_address')} maxLength={200} /></Field>
-          <Field label="VAT number" hint="Latvian: LV and 11 digits"><input className={field} value={draft.company_vat_no ?? ''} onChange={set('company_vat_no')} maxLength={20} /></Field>
+          <Field label={m.companyName}><input className={field} value={draft.company_name ?? ''} onChange={set('company_name')} maxLength={80} /></Field>
+          <Field label={m.regNo} hint={m.regHint}><input className={field} value={draft.company_reg_no ?? ''} onChange={set('company_reg_no')} maxLength={20} /></Field>
+          <Field label={m.address}><input className={field} value={draft.company_address ?? ''} onChange={set('company_address')} maxLength={200} /></Field>
+          <Field label={m.vatNo} hint={m.vatHint}><input className={field} value={draft.company_vat_no ?? ''} onChange={set('company_vat_no')} maxLength={20} /></Field>
         </div>
         <Btn tone="primary" className="self-end" disabled={!detailsChanged || busy === 'details'}
-          onClick={() => save('details', Object.fromEntries(detailKeys.map(k => [k, draft[k] ?? ''])), 'Company details saved')}>
-          {busy === 'details' ? 'Saving…' : 'Save details'}</Btn>
+          onClick={() => save('details', Object.fromEntries(detailKeys.map(k => [k, draft[k] ?? ''])), m.detailsSaved)}>
+          {busy === 'details' ? t.common.saving : m.saveDetails}</Btn>
       </Section>
 
-      <Section title="Pricing and approvals" help="Rates used for quotes. Dispatchers approve changes up to the approval limit; bigger ones come to you.">
+      <Section title={m.pricing} help={m.pricingHelp}>
         <div className="grid gap-3 sm:grid-cols-2">
           {RATE_FIELDS.map(r => (
-            <Field key={r.key} label={r.label}>
+            <Field key={r.key} label={t.common.rates[r.key]}>
               <input type="number" step={r.step} min={0} className={field} value={draft[r.key] ?? ''} onChange={set(r.key)} />
             </Field>
           ))}
-          <Field label="Dispatcher approval limit, €">
+          <Field label={m.limit}>
             <input type="number" step={10} min={0} max={100000} className={field} value={draft.approval_limit_eur ?? ''} onChange={set('approval_limit_eur')} />
           </Field>
         </div>
         <Btn tone="primary" className="self-end" disabled={!ratesChanged.length || busy === 'rates'}
-          onClick={() => save('rates', Object.fromEntries(ratesChanged.map(k => [k, Number(draft[k])])), 'Pricing saved')}>
-          {busy === 'rates' ? 'Saving…' : 'Save pricing'}</Btn>
+          onClick={() => save('rates', Object.fromEntries(ratesChanged.map(k => [k, Number(draft[k])])), m.pricingSaved)}>
+          {busy === 'rates' ? t.common.saving : m.savePricing}</Btn>
       </Section>
 
-      <Section title="Ask me first" help="Kinds of AI action that wait for a person's approval instead of being applied on their own.">
+      <Section title={m.askFirst} help={m.askHelp}>
         <ul className="flex flex-col gap-1">
-          {Object.entries(kinds).map(([k, label]) => (
+          {Object.entries(kinds).map(([k, english]) => [k, pick(t.common.kind, k) ?? english]).map(([k, label]) => (
             <li key={k}>
               <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-[12px] px-2 hover:bg-chip">
                 <span className="text-[14px] font-bold">{label}</span>
-                <input type="checkbox" role="switch" aria-label={`Ask me first: ${label}`} checked={askFirst.has(k)} disabled={busy === 'ask'}
+                <input type="checkbox" role="switch" aria-label={m.askFor(label)} checked={askFirst.has(k)} disabled={busy === 'ask'}
                   onChange={e => save('ask', { ask_first: e.target.checked ? [...askFirst, k] : [...askFirst].filter(x => x !== k) },
-                    `${label}: ${e.target.checked ? 'asks you first' : 'applied on its own when low risk'}`)}
+                    e.target.checked ? m.asksFirst(label) : m.onItsOwn(label))}
                   className="size-5 accent-[var(--fm-amber)]" />
               </label>
             </li>
@@ -128,50 +130,50 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
         </ul>
       </Section>
 
-      <Section title="Claude for exceptions" help="Breakdowns, conflicts and order messages the rules can't read completely. The rules decide everything else, and also when Claude is off or the limit is reached.">
+      <Section title={m.claude} help={m.claudeHelp}>
         {!s.ai_on && (
           <p className="rounded-[12px] bg-watch-tint p-3 text-[13px] text-watch-text">
-            Claude isn't connected on this server, so the rules decide everything. Your limit is saved and applies once it is.
+            {m.claudeOff}
           </p>
         )}
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="Daily limit, $" hint={`0 = off, at most ${s.ai_max_cap_usd}`}>
+          <Field label={m.daily} hint={m.dailyHint(s.ai_max_cap_usd)}>
             <input type="number" step="any" min={0} max={s.ai_max_cap_usd} className={cn(field, 'w-36')} value={draft.ai_daily_cap_usd ?? ''} onChange={set('ai_daily_cap_usd')} />
           </Field>
           <Btn disabled={!draft.ai_daily_cap_usd || Number(draft.ai_daily_cap_usd) === s.ai_daily_cap_usd || busy === 'ai'}
-            onClick={() => save('ai', { ai_daily_cap_usd: Number(draft.ai_daily_cap_usd) }, Number(draft.ai_daily_cap_usd) ? 'Daily limit saved' : 'Claude is off for your company')}>
-            Save limit</Btn>
+            onClick={() => save('ai', { ai_daily_cap_usd: Number(draft.ai_daily_cap_usd) }, Number(draft.ai_daily_cap_usd) ? m.limitSaved : m.claudeIsOff)}>
+            {m.saveLimit}</Btn>
         </div>
       </Section>
 
-      <Section title="Telegram" help="Drivers can see their job and report progress; you get a daily summary. No prices or costs are sent.">
+      <Section title={m.telegram} help={m.telegramHelp}>
         {tg && !tg.enabled && (
           <p className="rounded-[12px] bg-watch-tint p-3 text-[13px] text-watch-text">
-            The Telegram bot isn't running on this server (it needs TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN). Your choices are saved and apply once it runs.
+            {m.botOff}
           </p>
         )}
         <label className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] px-2 hover:bg-chip">
-          <span className="text-[14px] font-bold">Telegram for this company</span>
-          <input type="checkbox" role="switch" aria-label="Telegram for this company" checked={!!s.telegram_on} disabled={busy === 'tg'}
-            onChange={e => save('tg', { telegram_on: e.target.checked }, `Telegram ${e.target.checked ? 'on' : 'off'}`)}
+          <span className="text-[14px] font-bold">{m.telegramFor}</span>
+          <input type="checkbox" role="switch" aria-label={m.telegramFor} checked={!!s.telegram_on} disabled={busy === 'tg'}
+            onChange={e => save('tg', { telegram_on: e.target.checked }, e.target.checked ? m.telegramOn : m.telegramOff)}
             className="size-5 accent-[var(--fm-amber)]" />
         </label>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="Daily summary at (UTC)">
+          <Field label={m.summaryAt}>
             <input type="time" className={cn(field, 'w-36')} value={draft.telegram_summary_at ?? ''} onChange={set('telegram_summary_at')} />
           </Field>
           <Btn disabled={!draft.telegram_summary_at || draft.telegram_summary_at === s.telegram_summary_at || busy === 'tgtime'}
-            onClick={() => save('tgtime', { telegram_summary_at: draft.telegram_summary_at }, `Daily summary at ${draft.telegram_summary_at} UTC`)}>
-            Save time</Btn>
+            onClick={() => save('tgtime', { telegram_summary_at: draft.telegram_summary_at }, m.summarySaved(draft.telegram_summary_at))}>
+            {m.saveTime}</Btn>
         </div>
-        {tg && tg.linked.length > 0 && <p className="text-[13px] text-muted-ink">Connected: {tg.linked.join(', ')}</p>}
+        {tg && tg.linked.length > 0 && <p className="text-[13px] text-muted-ink">{m.connected(tg.linked.join(', '))}</p>}
       </Section>
 
-      <Section title="GPS trackers" help="Where the positions of your vehicles come from." className="lg:col-span-2">
+      <Section title={m.trackers} help={m.trackersHelp} className="lg:col-span-2">
         <Trackers state={state} />
       </Section>
 
-      <Section title="Users and roles" help="Who can sign in to your company, and with which role." className="lg:col-span-2">
+      <Section title={m.users} help={m.usersHelp} className="lg:col-span-2">
         <Users state={state} me={me} />
       </Section>
     </div>
