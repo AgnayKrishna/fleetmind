@@ -2,13 +2,14 @@
 // sign-in carries over between them. The backend checks every role again.
 import { firstLang, keepInBrowser, showLang, t, tr, type Lang } from '@/i18n'
 import type { User } from './types'
+import { backendUrl } from './backendUrl'
 
 declare global {
   interface Window { FLEET_API_URL?: string }
 }
 
 const params = new URLSearchParams(location.search)
-export const API = (params.get('api') || window.FLEET_API_URL || '').replace(/\/$/, '')
+export const API = backendUrl(location.search, location.hostname, window.FLEET_API_URL)
 
 function readStore(key: string) {
   try { return sessionStorage.getItem(key) || '' } catch { return '' }
@@ -65,7 +66,19 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   return data as T
 }
 
+// Signed out without a connection: the server's HttpOnly cookie still works, and this page can't delete it. So remember
+// it, and sign out for real before anybody is let in with that cookie.
+const OUT_KEY = 'fmSignedOut'
+function signedOut(set?: boolean): boolean {
+  try {
+    if (set) localStorage.setItem(OUT_KEY, '1')
+    else if (set === false) localStorage.removeItem(OUT_KEY)
+    return !!localStorage.getItem(OUT_KEY)
+  } catch { return false }
+}
+
 export function setToken(t: string) {
+  if (t) signedOut(false)
   token = t
   writeStore('fmToken', t)
 }
@@ -95,6 +108,10 @@ export async function setLanguage(l: Lang, user: User | null): Promise<'ok' | 'n
 /** The signed-in user (bearer token, or the HttpOnly cookie when the backend serves this page). */
 export async function me(): Promise<User | null> {
   try {
+    if (signedOut()) {
+      await api('/api/auth/logout', {})
+      signedOut(false)
+    }
     const r = await fetch(API + '/api/auth/me', { headers: authHeaders() })
     return r.ok ? await signedIn((await r.json()).user) : null
   } catch { return null }
@@ -120,7 +137,7 @@ export async function changePassword(current: string, next: string): Promise<Use
 }
 
 export async function logout() {
-  try { await api('/api/auth/logout', {}) } catch { /* signed out locally anyway */ }
+  try { await api('/api/auth/logout', {}) } catch { signedOut(true) }
   setToken('')
   await showLang(firstLang())
 }

@@ -26,6 +26,7 @@ KINDS = ("depots", "vehicles", "drivers")
 MAX_BYTES = 1_000_000
 MAX_ROWS = 500
 MAX_COLS = 100
+MAX_SHEET_ROWS = 10_000     # of an Excel file, with empty ones: a small file can hold rows that fill the memory
 MAX_PART = 10_000_000       # bytes of one unpacked part of an Excel file: a tiny zip can unpack to gigabytes
 
 # column -> other names people use in their spreadsheets (compared lower case, spaces/_/- ignored)
@@ -173,6 +174,8 @@ def read_xlsx(data):
                 cells[i] = val
         if cells:
             rows.append([cells.get(i, "") for i in range(max(cells) + 1)])
+            if len(rows) > MAX_SHEET_ROWS:
+                raise ValueError(f"the sheet has more than {MAX_SHEET_ROWS} rows; keep only the list")
     return rows
 
 
