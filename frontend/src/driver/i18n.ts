@@ -39,6 +39,12 @@ const EN = {
     rest_soon: 'Start your daily rest within {t}', rest_over: 'Your daily rest is overdue',
     weekly_rest_soon: 'Weekly rest due within {t}', weekly_rest_over: 'Your weekly rest is overdue',
   } as Record<string, string>,
+  tg: {                       // connect Telegram (TelegramCard.tsx); {n} is minutes. TODO native speaker: check LV and RU
+    help: 'Do your job from Telegram: get a code here and send it to the FleetMind bot.', get: 'Get a code',
+    send: 'Send this to the FleetMind bot in Telegram within {n} minutes. It works once. Don’t show it to anyone.', open: 'Open Telegram',
+    connected: 'Your account is connected to Telegram.', disconnect: 'Disconnect', off: 'Telegram is off for your company.',
+    failed: 'No signal. Try again.',
+  },
   pw: PASSWORD_TEXT,          // change password (components/ChangePassword.tsx)
 }
 type Strings = typeof EN
@@ -76,6 +82,12 @@ const LV: Strings = {
     fortnight_soon: 'Divu nedēļu limitā (90 h) atlicis tikai {t}', fortnight_now: 'Sasniegts divu nedēļu limits (90 h)', fortnight_over: 'Pārsniegts divu nedēļu limits (90 h). Apstājies.',
     rest_soon: 'Sāc diennakts atpūtu {t} laikā', rest_over: 'Diennakts atpūta nokavēta',
     weekly_rest_soon: 'Nedēļas atpūta jāsāk {t} laikā', weekly_rest_over: 'Nedēļas atpūta nokavēta',
+  },
+  tg: {
+    help: 'Strādā no Telegram: saņem šeit kodu un nosūti to FleetMind botam.', get: 'Saņemt kodu',
+    send: 'Nosūti šo FleetMind botam Telegram {n} minūšu laikā. Kods der vienu reizi. Nerādi to nevienam.', open: 'Atvērt Telegram',
+    connected: 'Tavs konts ir savienots ar Telegram.', disconnect: 'Atvienot', off: 'Tavā uzņēmumā Telegram ir izslēgts.',
+    failed: 'Nav signāla. Mēģini vēlreiz.',
   },
   pw: {
     title: 'Mainīt paroli', forcedTitle: 'Izvēlies savu paroli',
@@ -123,6 +135,12 @@ const RU: Strings = {
     fortnight_soon: 'В двухнедельном лимите (90 ч) осталось всего {t}', fortnight_now: 'Достигнут двухнедельный лимит (90 ч)', fortnight_over: 'Превышен двухнедельный лимит (90 ч). Остановитесь.',
     rest_soon: 'Начните ежедневный отдых в течение {t}', rest_over: 'Ежедневный отдых просрочен',
     weekly_rest_soon: 'Еженедельный отдых нужен в течение {t}', weekly_rest_over: 'Еженедельный отдых просрочен',
+  },
+  tg: {
+    help: 'Работайте через Telegram: получите здесь код и отправьте его боту FleetMind.', get: 'Получить код',
+    send: 'Отправьте это боту FleetMind в Telegram в течение {n} минут. Код действует один раз. Никому его не показывайте.', open: 'Открыть Telegram',
+    connected: 'Ваш аккаунт подключён к Telegram.', disconnect: 'Отключить', off: 'В вашей компании Telegram выключен.',
+    failed: 'Нет связи. Попробуйте ещё раз.',
   },
   pw: {
     title: 'Сменить пароль', forcedTitle: 'Придумайте свой пароль',

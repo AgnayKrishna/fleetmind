@@ -1071,3 +1071,9 @@ Newest at the bottom.
 - Claude for exceptions is connected: a daily limit per company in Settings (0 = off), the rules decide everything else.
 - Typed text and text from files is cleaned on every route and given to the model only as data.
 - Fixed: a restart test failed now and then, because the Windows clock moves in steps of 16 ms.
+- Fuel card and mileage files: preview, confirm, undo; the same file twice adds nothing. Only the admin imports and sees money.
+- Service reminders by km or date (new page, vehicle details, "Needs you"). On live GPS a person presses "Back in use"
+  after a repair; repair times and costs are no longer made up there.
+- Telegram bot with its safety rules: one-time codes, the whole job, photos, problems, breaks, live location, LV/RU/EN.
+  Only tested against a fake, never with the real Telegram. It is off until `TELEGRAM_ENABLED`, `TELEGRAM_BOT_TOKEN` and
+  `TELEGRAM_WEBHOOK_SECRET` are set (steps in DEPLOY.md). It answers drivers; it doesn't push new jobs to them.

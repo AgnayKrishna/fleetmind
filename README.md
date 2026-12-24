@@ -102,12 +102,10 @@ Your subscription can't be used on a server, so the hosted copy runs in **rules 
 `?api=http://localhost:8000` in the address only works for a page and a backend on your own PC: otherwise a link could send
 someone's password to another server.
 
-**Telegram bot (skeleton, off by default)**
-Drivers can use Telegram instead of the phone page (`/job`, `/arrived`, `/loaded`, `/delivered [receiver]`) and the company
-admin gets a daily summary (`/summary`, and automatically at `TELEGRAM_SUMMARY_AT`, default 18:00 UTC). It only runs with
-`TELEGRAM_ENABLED=1` and `TELEGRAM_BOT_TOKEN`; set `TELEGRAM_WEBHOOK_SECRET` and point the bot's webhook at
-`/api/telegram/webhook`. People connect with a one-time code from `POST /api/telegram/link-code` (company admin), sent as
-`/start 123456`. See `backend/telegram_bot.py`.
+**Telegram bot (off by default)**
+Drivers can run their whole job from Telegram in LV, RU or EN: today's job, arrived, loaded, delivered, photos, problem, break
+and, in a company on live GPS, live location. The company admin gets a daily summary. People connect with a one-time code from
+the driver page or from Settings, Users and roles. How to turn it on: [DEPLOY.md](DEPLOY.md#telegram-bot).
 
 **Before a public deploy (security)**
 - `PUBLIC_DEMO=1`: the login page shows no passwords (visitors use *View as guest*, which sees no money).

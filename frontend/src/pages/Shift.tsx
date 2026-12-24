@@ -129,7 +129,7 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
           <h2 className="text-[18px] font-extrabold">Driver messages</h2>
           <span className="text-[13px] text-muted-ink">your trucks</span>
         </div>
-        <p className="text-[12px] text-muted-ink">Messages you sent and problems drivers reported from their phone page. Telegram isn’t connected yet.</p>
+        <p className="text-[12px] text-muted-ink">Messages you sent and problems drivers reported from their phone page or Telegram.</p>
         <ul className="scroll-thin flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
           {msgs.length === 0 && <li className="text-[13px] text-muted-ink">No messages yet this shift.</li>}
           {msgs.map(m => {

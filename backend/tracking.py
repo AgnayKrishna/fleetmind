@@ -26,7 +26,7 @@ from .trackers.mapon import MaponAdapter
 from .trackers.track import Track
 
 log = logging.getLogger(__name__)
-NAMES = {"mapon": "Mapon", "teltonika": "Teltonika"}
+NAMES = {"mapon": "Mapon", "teltonika": "Teltonika", "telegram": "Telegram"}
 ACTIVE_S, STANDING_S, PARKED_S = 15 * 60, 3600, 25 * 3600
 STANDING_KMH = 5
 
@@ -173,6 +173,15 @@ class Tracking:
             if vid is None or vid not in self.world.vehicles:
                 return False
             self.take({vid: readings}, "teltonika")
+            return True
+
+    def take_phone(self, vid, reading):
+        """From a driver's live location in Telegram. False if the vehicle has a real tracker: a vehicle has one source."""
+        with self.lock:
+            matched = ((self.store.tracker("mapon") or {}).get("units") or {}).values()
+            if vid not in self.world.vehicles or vid in matched or vid in self.store.devices().values():
+                return False
+            self.take({vid: [reading]}, "telegram")
             return True
 
     # ---------------- Mapon: asking ----------------

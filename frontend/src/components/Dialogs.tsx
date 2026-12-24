@@ -135,6 +135,34 @@ export function TemporaryPasswordDialog({ name, username, password, onClose }: N
   )
 }
 
+export interface TelegramCode { name: string; code: string; valid_min: number; link: string | null }
+
+export function TelegramCodeDialog({ name, code, valid_min, link, onClose }: TelegramCode & { onClose: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const text = link ?? `/start ${code}`
+  return (
+    <Dialog open onOpenChange={o => { if (!o) onClose() }}>
+      <DialogContent className={box} onInteractOutside={e => e.preventDefault()}>
+        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">Telegram code for {name}</DialogTitle>
+        <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
+          Give it only to them. They {link ? 'open this link on their phone, or send the text to the bot' : 'send this text to the FleetMind bot'} within {valid_min} minutes. It works once.
+        </DialogDescription>
+        <div className="flex flex-col gap-2 rounded-[14px] bg-chip p-4">
+          <span className="font-mono text-[20px] font-bold break-all select-all">/start {code}</span>
+          {link && <span className="text-[13px] break-all select-all">{link}</span>}
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          <Btn size="lg" onClick={async () => {
+            try { await navigator.clipboard.writeText(text); setCopied(true) }
+            catch { toast.error('Couldn’t copy it. Select the text and copy it yourself.') }
+          }}><Copy className="size-4" />{copied ? 'Copied' : link ? 'Copy link' : 'Copy text'}</Btn>
+          <Btn tone="primary" size="lg" className="flex-1" onClick={onClose}>Done</Btn>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function ChangePasswordDialog({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: (u: User) => void }) {
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>

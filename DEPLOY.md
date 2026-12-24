@@ -94,3 +94,34 @@ the ignition is off, because parked devices report rarely; at once if its tracke
 ### Location history
 
 Each company chooses how many days to keep (90 by default). **Old positions are not deleted automatically yet.**
+
+## Telegram bot
+
+Off until it is set up; FleetMind runs normally without it. One bot serves every company.
+
+**Not tried with a real bot yet.** It was built from the [Bot API docs](https://core.telegram.org/bots/api) and tested with a
+fake Telegram. Try it with one driver first. The Latvian and Russian texts still need a check by a native speaker.
+
+1. Make a bot with [@BotFather](https://t.me/BotFather).
+2. Set these on the server and restart it:
+
+| Setting | Meaning |
+|---|---|
+| `TELEGRAM_ENABLED` | `1` |
+| `TELEGRAM_BOT_TOKEN` | The token from BotFather. Never put it in git |
+| `TELEGRAM_WEBHOOK_SECRET` | 32 to 256 letters, digits, `-` or `_`. Without it every message is refused |
+| `TELEGRAM_BOT_USERNAME` | Optional: the bot's name, so the driver page can open it with the code filled in |
+
+3. Tell Telegram where FleetMind is. Run this once, with the same settings in the environment:
+
+```
+python -m backend.telegram_bot connect https://<your FleetMind>
+```
+
+**Connecting.** A driver opens the driver page, Telegram, and gets a code. An admin can also make one in Settings, Users and
+roles. A code works once, for 15 minutes; after 6 wrong codes a chat waits up to 15 minutes. Codes that weren't used are
+forgotten at a restart; connected chats stay connected.
+
+**Disconnecting.** Disabling a user, changing their role or vehicle, or Disconnect Telegram works at once.
+
+**Live location** only counts for a live company, and only for a vehicle without a GPS tracker of its own.

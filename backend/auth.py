@@ -117,7 +117,10 @@ PERMISSIONS = [
     ("POST", r"/api/trackers/teltonika(?:/[^/]+/remove)?", ADMIN),
     ("GET", r"/api/telegram", ADMIN),
     ("POST", r"/api/telegram/link-code", ADMIN),
+    ("POST", r"/api/telegram/disconnect", ADMIN),
     ("GET", r"/api/driver/me", DRIVER),
+    ("GET", r"/api/driver/telegram", DRIVER),             # their own link only
+    ("POST", r"/api/driver/telegram/(?:code|disconnect)", DRIVER),
     ("POST", r"/api/driver/action", DRIVER),
     ("POST", r"/api/driver/problem", DRIVER),
     ("POST", r"/api/driver/photo", DRIVER),               # delivery photo (checked, kept in the photo store)
