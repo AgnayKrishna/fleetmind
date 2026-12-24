@@ -131,10 +131,10 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
         )}
       </div>
 
-      <nav aria-label="Screens" className="flex gap-0.5 rounded-[14px] bg-chip p-1">
+      <nav aria-label="Screens" className="scroll-thin flex max-w-full gap-0.5 overflow-x-auto rounded-[14px] bg-chip p-1">
         {NAV.filter(n => !n.show || n.show(user)).map(n => (
           <button key={n.id} onClick={() => onPage(n.id)} aria-current={page === n.id ? 'page' : undefined}
-            className={cn('min-h-9 rounded-[10px] px-3 text-[13px] font-bold transition-colors',
+            className={cn('min-h-9 shrink-0 rounded-[10px] px-3 text-[13px] font-bold whitespace-nowrap transition-colors',
               page === n.id ? 'bg-solid text-ink shadow-[0_1px_2px_rgba(24,25,28,.08)]' : 'text-muted-ink hover:text-ink')}>
             {n.label}
           </button>

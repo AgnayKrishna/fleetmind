@@ -220,9 +220,10 @@ def fuel_list(request: Request, start: str | None = None, end: str | None = None
     offset, limit = max(0, offset), max(1, min(limit, MAX_LIST))
     newest = sorted(((stamp, vid, km) for vid, points in readings.items() for stamp, km in points), reverse=True)[:MAX_LIST]
     return _for_role(request, {
-                               "readings": [{"vehicle_id": vid, "date": stamp[:10], "time": stamp[11:] or None, "km": km}
-                                            for stamp, vid, km in newest]} | {"ok": True, "sample": t.world.SIMULATED, "start": start.isoformat(), "end": end.isoformat(),
-                               "total": len(rows), "rows": rows[offset:offset + limit], "vehicles": totals})
+        "ok": True, "sample": t.world.SIMULATED, "start": start.isoformat(), "end": end.isoformat(),
+        "total": len(rows), "rows": rows[offset:offset + limit], "vehicles": totals,
+        "readings": [{"vehicle_id": vid, "date": stamp[:10], "time": stamp[11:] or None, "km": km}
+                     for stamp, vid, km in newest]})
 
 
 # ---------------- service plans ----------------

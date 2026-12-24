@@ -41,7 +41,7 @@ const money = (costs?: Record<string, number>) => Object.entries(costs ?? {}).ma
 function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
     <div className="scroll-thin max-h-[520px] overflow-auto">
-      <table className="w-full min-w-[720px] text-left text-[14px] [&_td]:px-2 [&_td]:py-2 [&_th]:px-2 [&_th]:py-2">
+      <table className={cn('w-full text-left text-[14px] [&_td]:px-2 [&_td]:py-2 [&_th]:px-2 [&_th]:py-2', head.length > 5 && 'min-w-[720px]')}>
         <thead className="sticky top-0 bg-[var(--fm-solid)] text-[12px] text-muted-ink"><tr>{head.map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody className="[&>tr]:border-t [&>tr]:border-line">{children}</tbody>
       </table>

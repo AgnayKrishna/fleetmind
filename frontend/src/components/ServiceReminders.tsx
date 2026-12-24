@@ -193,17 +193,18 @@ export function ServiceReminders({ state, vehicle, canWrite, onChanged, onSelect
       )}
       {shown.length > 0 && (
         <div className="scroll-thin max-h-[420px] overflow-auto">
-          <table className="w-full min-w-[760px] text-left text-[14px]">
-            <thead className="sticky top-0 bg-[var(--fm-solid)] text-[12px] text-muted-ink">
+          {/* on a phone every reminder is a small card, so Done and Change are never off the screen */}
+          <table className="w-full text-left text-[14px] max-sm:block sm:min-w-[760px]">
+            <thead className="sticky top-0 bg-[var(--fm-solid)] text-[12px] text-muted-ink max-sm:sr-only">
               <tr>{['Vehicle', 'What', 'Status', 'When', 'Last done', ''].map((h, i) => <th key={i} className="px-2 py-2">{h || <span className="sr-only">Actions</span>}</th>)}</tr>
             </thead>
-            <tbody>
+            <tbody className="max-sm:block">
               {shown.map(({ v, p }) => (
-                <tr key={p.id} className="border-t border-line align-top">
+                <tr key={p.id} className="border-t border-line align-top max-sm:flex max-sm:flex-wrap max-sm:items-start max-sm:justify-between max-sm:py-2">
                   <td className="px-2 py-2.5"><button className="font-extrabold hover:underline focus-visible:outline-2 focus-visible:outline-amber" title={`Show ${v.id} on the map`} onClick={() => onSelectVehicle(v.id)}>{v.id}</button></td>
                   <td className="px-2 py-2.5"><b>{p.name}</b><br /><span className="text-[12px] text-muted-ink">{every(p)}</span></td>
                   <td className="px-2 py-2.5"><Badge tone={TONE[p.status]}>{LABEL[p.status]}</Badge></td>
-                  <td className="px-2 py-2.5">{upper(p.text)}</td>
+                  <td className="px-2 py-2.5 max-sm:w-full max-sm:py-1">{upper(p.text)}</td>
                   <td className="px-2 py-2.5 whitespace-nowrap text-muted-ink">{last(p)}</td>
                   <td className="px-2 py-2.5">
                     {canWrite && v.mine && (

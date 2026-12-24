@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from test_fuel_import import xlsx
 from test_migrations import url as both_urls  # noqa: F401 - fixture
 from test_restart import _offline, clock, empty_db, start, url  # noqa: F401 - fixtures
 from test_separation import PASSWORD, ROLES, client
@@ -106,6 +107,14 @@ def test_two_people_import_the_same_file_at_the_same_moment(both_urls):  # noqa:
     assert s.undo_import("i1")[1] == {"V"} and len(s.fuel("", "9999")) == 1 and len(other.fuel("", "9999")) == 3
 
 
+def test_an_excel_file_is_the_same_as_its_csv(firm):
+    t, c = firm
+    book = xlsx([["date", "vehicle", "odometer"], [day(3), "LV-T01", 101500], [day(3), "LV-T02", 50400]])
+    f = {"kind": "mileage", "filename": "km.xlsx", "content_b64": base64.b64encode(book).decode()}
+    assert c["logistics_admin"].post("/api/fuel/import", json=f).json()["import"]["rows"] == 2
+    assert c["logistics_admin"].post("/api/fuel/import", json=file("mileage", KM)).status_code == 409
+
+
 # ---------------- roles and money ----------------
 def test_only_the_company_admin_sees_money(firm):
     t, c = firm
@@ -174,6 +183,15 @@ def test_a_plan_from_adding_to_done(firm):
     assert admin.post(f"/api/service/LV-T01/{ins['id']}/remove").json()["ok"]
     t.store.sync(t.world)
     assert len(t.store.load_service_plans()) == 1
+
+
+def test_a_strange_plan_name_cannot_stop_the_saving(firm):
+    t, c = firm
+    odd = '{"name": "Oil\\ud800\\u0000\\u202e change", "every_months": 6}'
+    r = c["logistics_admin"].post("/api/service/LV-T01", content=odd, headers={"Content-Type": "application/json"})
+    assert r.json()["plans"][0]["name"] == "Oil change"
+    t.store.sync(t.world)
+    assert t.store.load_service_plans() == t.world.service_plans
 
 
 # ---------------- a live company ----------------
