@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import hours, services, tracking
+from . import hours, service_due, services, tracking
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
 from .untrusted import plain
@@ -42,6 +42,8 @@ LOAD_MIN = 20              # loading or unloading
 AT_STOP_KM = 0.5           # live: standing this close to the stop = "at the stop" (a hint; the driver confirms the arrival)
 OFF_ROUTE_KM = 3           # live: further from its route than this = a new route, at most every REROUTE_MIN
 REROUTE_MIN = 10
+KM_MARK_DAYS = 62          # live: an odometer reading up to this old still gets the GPS km since then added
+SERVICE_SOON_KM = 1500     # simulation, without a service plan: the Maintenance Agent sends a free vehicle below this
 
 
 LOCAL_TZ = ZoneInfo("Europe/Riga")
@@ -57,6 +59,10 @@ def live_now(now=None):
 def local_time(sim_min):
     """A live company's minute as a real date and time in Latvia."""
     return datetime.fromtimestamp((sim_min - LIVE_BASE) * 60, timezone.utc).astimezone(LOCAL_TZ)
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def clock_str(sim_min):
@@ -117,6 +123,8 @@ class World:
         self.messages = deque(maxlen=300)   # dispatcher -> driver messages
         self.ask_first_kinds = set()        # company setting ask_first, kept in sync by the app
         self.memory = []                    # company memory (reasons people gave for undoing), newest last
+        self.service_plans = {}             # id -> plan of one vehicle (service_due.py); its own table, saved by Store.sync
+        self.readings = {}                  # vehicle -> imported odometer readings of the last 90 days (fuel_service.py)
         # Autonomy metrics: per action kind, AI decisions made on its own ("auto"), sent for approval
         # ("approval") and automatic ones a person undid ("undone"). The database keeps them by week.
         self.autonomy_events = deque(maxlen=5000)
@@ -184,9 +192,9 @@ class World:
             v = self._vehicle(vid, vtype, depot, driver or "Driver not set", rng)
             v["energy"] = v["tank"] * (1.0 if v["energy_type"] == "diesel" else EV_CHARGE_TO)
             v["drive_since_break"], v["health"] = 0, 100
-            v["km_since_service"] = 0
+            v["km_since_service"], v["odo_known"] = 0, False
             if odometer is not None:
-                v["odometer"] = odometer
+                self.odometer_is(v, odometer)
             if dims:
                 v.update(dims)
             h = hours.load(v)
@@ -391,6 +399,7 @@ class World:
                     if j.get("affected_by") == vid:
                         j.pop("affected_by")
                 del self.vehicles[vid]
+            self.service_plans = {k: p for k, p in self.service_plans.items() if p["vehicle_id"] not in ids}
             mention = re.compile(r"\b(?:" + "|".join(map(re.escape, ids)) + r")\b")
             for aid, a in list(self.approvals.items()):
                 if a["state"] == "pending" and mention.search(f"{a.get('title', '')} {a.get('summary', '')}"):
@@ -618,7 +627,15 @@ class World:
             odo, before = gps["odometer_km"], was.get("odometer_km")
             if odo is not None and before is not None and 0 <= odo - before <= (gps["heard"] - was["heard"]) / 3600 * 160 + 1:
                 km = odo - before        # better than straight lines; only the difference, as its total can be the device's own
+            heard = LIVE_BASE + gps["heard"] / 60
+            marks = v.setdefault("km_marks", {})       # {day: gps_km at its start}: how far it drove since an odometer reading
+            marks.setdefault(local_time(heard).date().isoformat(), v.get("gps_km", 0.0))
+            for day in sorted(marks)[:-KM_MARK_DAYS]:
+                del marks[day]
+            v["gps_km"] = v.get("gps_km", 0.0) + km
             v["odometer"] += km
+            if v.get("odo_known"):
+                v["odo_at"] = max(v["odo_at"], heard)
             v["km_since_service"] += km
             v["trip_km"] += km
             self.kpi["km"] += km
@@ -647,6 +664,99 @@ class World:
     def now_s(self):
         """Live: the company's clock as seconds since 1970."""
         return (self.sim - LIVE_BASE) * 60
+
+    # ---------------- the odometer and the service plans ----------------
+    # A live vehicle's odometer is the newest thing anyone said about it plus the km its GPS measured since then:
+    # either a person (company setup, "service done": odo_base) or an imported file (reading_is). Until one of them
+    # said it, the odometer isn't known (odo_known), and the number inside is never shown.
+    def odometer_is(self, v, km, at=None):
+        """A person says what the odometer shows (now, or at a minute in the past)."""
+        v["odometer"], v["odo_known"], v["odo_at"] = km, True, self.sim if at is None else min(at, self.sim)
+        v["odo_base"] = {"at": v["odo_at"], "read_at": v["odo_at"], "km": km, "gps_km": v.get("gps_km", 0.0)}
+
+    def reading_is(self, v, reading):
+        """The newest imported reading of a live vehicle: {"at": minute, "km", "since": GPS km after it}, or None (the
+        import was undone). An older one than what a person said changes nothing."""
+        base = v.get("odo_base")
+        if reading and (not base or reading["at"] >= base["at"]):
+            km, at = reading["km"] + reading["since"], reading["at"]
+        elif base:
+            km, at = base["km"] + v.get("gps_km", 0.0) - base["gps_km"], base["read_at"]
+        else:
+            v["odo_known"] = False
+            return
+        gps = v.get("gps")
+        if gps and gps["at"] is not None and not gps.get("cut"):       # the tracker kept counting until now
+            at = max(at, LIVE_BASE + gps["heard"] / 60)
+        v["odometer"], v["odo_known"], v["odo_at"] = km, True, at
+
+    def today(self):
+        """The date in Latvia. Also for the plans of a simulation: its own days have no date."""
+        return (datetime.now(LOCAL_TZ) if self.SIMULATED else local_time(self.sim)).date()
+
+    def service_view(self, v):
+        """The vehicle's service plans with their state now (service_due.check), the most urgent first."""
+        odometer = round(v["odometer"]) if self.SIMULATED or v.get("odo_known") else None
+        read_on = None if self.SIMULATED or odometer is None else local_time(v["odo_at"]).date()
+        out = []
+        for p in self.service_plans.values():
+            if p["vehicle_id"] != v["id"]:
+                continue
+            c = service_due.check(p, self.today(), odometer, read_on, self.readings.get(v["id"], ()))
+            due = {k: c[k] and c[k].isoformat() for k in ("due_date", "estimated_date")}
+            out.append({k: p[k] for k in ("id", "name", "every_km", "every_months", "last_km", "last_date", "warn_km", "warn_days")}
+                       | {"fixed_date": p["due_date"], "status": c["status"], "text": c["text"].removeprefix(f"{p['name']}: "),
+                          "km_left": c["km_left"], "days_left": c["days_left"], "due_km": c["due_km"]} | due)
+        return sorted(out, key=lambda p: (service_due.STATUSES.index(p["status"]), p["name"]))
+
+    def km_to_service(self, v, plans=None):
+        """Km left until the next service, or None if that isn't known. The plans by km decide. Without one a simulated
+        vehicle has its type's interval; for a live one nothing is assumed."""
+        by_km = [p for p in (self.service_view(v) if plans is None else plans) if p["every_km"]]
+        if by_km:
+            return min((p["km_left"] for p in by_km if p["km_left"] is not None), default=None)
+        return v["service_km"] - v["km_since_service"] if self.SIMULATED else None
+
+    def needs_service(self, v):
+        """Simulation: is a visit to the depot due? A fixed date (insurance, inspection) isn't a visit."""
+        plans = [p for p in self.service_view(v) if not p["fixed_date"]]
+        if any(p["status"] in ("overdue", "due soon") for p in plans):
+            return True
+        return not any(p["every_km"] for p in plans) and self.km_to_service(v, plans) < SERVICE_SOON_KM
+
+    def service_done(self, plan, km, day, by=None):
+        """The countdown of a plan starts again from here. The only place that says when a service was done."""
+        plan |= {"last_km": km, "last_date": day.isoformat(), "updated_by": by, "updated_at": _utc_now()}
+
+    def back_in_use(self, vid, by):
+        """Live: a person says that a broken vehicle is repaired, or that a service is over. Nothing else ends them.
+        by: the user. A breakdown nobody decided about yet is settled: the vehicle goes on with its own order."""
+        with self.lock:
+            v = self.vehicles.get(vid)
+            if not v:
+                return {"ok": False, "error": "unknown vehicle"}
+            if self.SIMULATED:
+                return {"ok": False, "error": "in a simulation a repair ends by itself"}
+            was = v["status"]
+            if was not in ("broken", "service"):
+                return {"ok": False, "error": f"{vid} is not broken or in service"}
+            job = self.jobs.get(v["job_id"]) if v["job_id"] else None
+            v["service_pending"] = False
+            text = f"{by['name']} put {vid} back in use after {'a breakdown' if was == 'broken' else 'its service'}."
+            self.add_log("Fleet manager", text + (f" Reported was: \"{v['fault']}\"." if v["fault"] else ""), "approval")
+            if was == "service":
+                v["status"], v["fault"] = "idle", None
+            else:
+                if job and job["status"] == "pending" and not job.get("vehicle") and not job.get("deciding"):
+                    a = next((a for a in self.approvals.values() if a["state"] == "pending" and is_task(a["apply"])
+                              and a["apply"]["do"] == "apply_breakdown" and a["apply"]["args"]["broken_id"] == vid), None)
+                    if a:
+                        self.team.resolve(a["id"], "wait_repair", True, by)
+                    else:                            # it was rejected: the order still waits for somebody
+                        run_task(self, task("apply_breakdown", jid=job["id"], broken_id=vid,
+                                            labels={"wait_repair": f"{vid} goes on with it"}), "wait_repair")
+                self._finish_phase(v)
+            return {"ok": True, "vehicle": vid, "job": v["job_id"]}
 
     def _follow_route(self, v):
         """Live: how far along its route the vehicle is, by the nearest point of it. Far off: a new route from here."""
@@ -1367,6 +1477,9 @@ class World:
         elif st == "service":
             v["status"], v["km_since_service"], v["health"] = "idle", 0, 100
             v["use_mult"], v["fault"] = 1.0, None
+            for p in self.service_plans.values():
+                if p["vehicle_id"] == v["id"] and not p["due_date"]:
+                    self.service_done(p, round(v["odometer"]), self.today(), "Maintenance Agent")
             self.add_log("Maintenance Agent", f"{v['id']} service complete, health 100%.")
         elif st == "broken":
             v["health"], v["fault"] = max(v["health"], 80), None
@@ -1434,12 +1547,14 @@ class World:
     # ---------------- problems for "Needs you" ----------------
     def problems(self):
         """One card per broken-down vehicle: the deliveries it affects and a suggested fix (approve the waiting
-        decision, send the best free vehicle, or wait for the repair). No money in it. Call under self.lock."""
-        out = []
+        decision, send the best free vehicle, or wait for the repair). No money in it. Call under self.lock.
+        Live: nobody knows when the repair is ready (ready_at None). late_if_wait then means: late even if it could
+        leave now, and there is no number of minutes."""
+        out, live = [], not self.SIMULATED
         for v in self.vehicles.values():
             if v["status"] != "broken":
                 continue
-            vid, ready = v["id"], v.get("phase_until") or self.sim
+            vid, ready = v["id"], self.sim if live else v.get("phase_until") or self.sim
             jobs = [j for j in self.jobs.values() if j["status"] != "delivered" and (
                 j.get("vehicle") == vid or (j.get("affected_by") == vid and j.get("vehicle") is None)
                 or (v.get("job_id") == j["id"] and j.get("vehicle") in (None, vid)))]
@@ -1454,7 +1569,7 @@ class World:
                     "deadline": clock_str(j["window_end"])[-5:], "cargo_on_board": on_board,
                     "waiting_for_vehicle": j.get("vehicle") is None,
                     "late_if_wait": eta_wait > j["window_end"],
-                    "late_min_if_wait": max(0, round(eta_wait - j["window_end"]))})
+                    "late_min_if_wait": None if live else max(0, round(eta_wait - j["window_end"]))})
             fix = None
             appr = next((a for a in self.approvals.values() if a["state"] == "pending"
                          and a["title"].startswith(f"Breakdown of {vid} ")), None)
@@ -1474,13 +1589,16 @@ class World:
                 elif any(d["late_if_wait"] for d in deliveries):
                     fix = {"text": "No free vehicle can take over right now. Tell the customer about the delay, or "
                                    "free a vehicle by moving a less urgent order.", "action": None}
+                elif live:
+                    fix = {"text": f"Nobody knows yet how long the repair takes: call {v['driver']}. Press Back in use when "
+                                   f"{vid} drives again.", "action": None}
                 elif deliveries:
                     fix = {"text": f"Wait for the repair (ready about {clock_str(ready)[-5:]}); the deliveries "
                                    "are still on time.", "action": None}
                 else:
                     fix = {"text": f"No delivery affected. Repair ready about {clock_str(ready)[-5:]}.", "action": None}
             out.append({"key": f"breakdown-{vid}", "kind": "breakdown", "vehicle": vid,
-                        "title": f"{vid} broke down", "fault": v.get("fault"), "ready_at": clock_str(ready)[-5:],
+                        "title": f"{vid} broke down", "fault": v.get("fault"), "ready_at": None if live else clock_str(ready)[-5:],
                         "deliveries": deliveries, "fix": fix})
         return out
 
@@ -1489,7 +1607,8 @@ class World:
         with self.lock:
             vs = []
             for v in self.vehicles.values():
-                remaining = []
+                remaining, plans = [], self.service_view(v)
+                due = self.km_to_service(v, plans)
                 at = v if self.SIMULATED else v.get("gps") or {"lat": None, "lon": None}     # where it is shown
                 if v["status"] in MOVING and v["route"] and at["lat"] is not None:
                     idx = next((i for i, c in enumerate(v["cum"]) if c >= v["pos_km"]), len(v["route"]) - 1)
@@ -1500,11 +1619,12 @@ class World:
                                              "capacity", "unit", "fault")} | {
                     **{k2: None if at[k2] is None else round(at[k2], 5) for k2 in ("lat", "lon")},
                     "gps": self.gps_view(v), **self.energy_view(v),
-                    "service_due_km": round(v["service_km"] - v["km_since_service"]),
+                    "service_due_km": None if due is None else round(due), "service_plans": plans,
                     "drive_today_h": round(v["drive_today"] / 60, 1),
                     "since_break_h": round(v["drive_since_break"] / 60, 1),
                     "hours": self.hours_view(v),
-                    "odometer": round(v["odometer"]), "route": remaining, "trip": self._trip_info(v),
+                    "odometer": round(v["odometer"]) if self.SIMULATED or v.get("odo_known") else None,
+                    "route": remaining, "trip": self._trip_info(v),
                     "energy_stop": self._suggested_stop(v),
                     "fuel_stop": v["fuel_stop"]["station"]["name"] if v.get("fuel_stop") else None,
                     "fuel_stop_sample": bool(v.get("fuel_stop") and v["fuel_stop"]["info"].get("sample")),

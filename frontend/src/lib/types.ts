@@ -80,6 +80,26 @@ export interface DriverHours {
   weekly_rest: { due_by: number; due_by_str: string; length_min: number }
 }
 
+/** A service reminder of one vehicle and its state now (backend World.service_view). */
+export interface ServicePlan {
+  id: string
+  name: string
+  every_km: number | null
+  every_months: number | null
+  fixed_date: string | null      // one date (insurance, inspection) instead of "every ..."
+  last_km: number | null
+  last_date: string | null
+  warn_km: number | null
+  warn_days: number | null
+  status: 'overdue' | 'due soon' | 'unknown' | 'ok'
+  text: string                   // "due in 500 km (about 03.01.2027, an estimate from 120 km a day)"
+  km_left: number | null
+  days_left: number | null
+  due_km: number | null
+  due_date: string | null
+  estimated_date: string | null
+}
+
 export interface Vehicle {
   id: string
   type: 'truck_diesel' | 'van_diesel' | 'truck_ev' | 'van_ev'
@@ -96,11 +116,12 @@ export interface Vehicle {
   gps?: Gps | null
   energy_pct: number | null      // null: a live vehicle whose tracker doesn't say it
   range_km: number | null
-  service_due_km: number
+  service_due_km: number | null    // null: a live vehicle without a plan by km, or without a known odometer
+  service_plans: ServicePlan[]     // most urgent first
   drive_today_h: number
   since_break_h: number
   hours: DriverHours
-  odometer: number
+  odometer: number | null          // null: a live vehicle nobody gave an odometer reading for
   route: [number, number][]
   trip: Trip | null
   energy_stop: EnergyStop | null
@@ -253,7 +274,7 @@ export interface AgentStatus {
 /** A delivery hit by a problem (a breakdown, or a what-if that makes it late). */
 export interface AffectedDelivery {
   id: string; pickup: string; dropoff: string; deadline: string
-  cargo_on_board?: boolean; waiting_for_vehicle?: boolean; late_if_wait?: boolean; late_min_if_wait?: number
+  cargo_on_board?: boolean; waiting_for_vehicle?: boolean; late_if_wait?: boolean; late_min_if_wait?: number | null
   late_min?: number
 }
 export interface ProblemFix {
@@ -262,7 +283,8 @@ export interface ProblemFix {
 }
 /** "Needs you" problem card from /api/state: one per broken-down vehicle. */
 export interface Problem {
-  key: string; kind: 'breakdown'; vehicle: string; title: string; fault: string | null; ready_at: string
+  key: string; kind: 'breakdown'; vehicle: string; title: string; fault: string | null
+  ready_at: string | null        // null: a live company, nobody knows it
   deliveries: AffectedDelivery[]; fix: ProblemFix | null
 }
 

@@ -317,6 +317,87 @@ class GpsDevice(Base):
     added_at: Mapped[str] = mapped_column(String(32))
 
 
+class FileImport(Base):
+    """One imported fuel card or mileage file (backend/fuel_service.py). It stays in the list after an undo; its rows go."""
+    __tablename__ = "file_imports"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))         # fuel | mileage
+    filename: Mapped[str] = mapped_column(String(120))
+    rows: Mapped[int] = mapped_column(Integer)            # really added: without duplicates and refused rows
+    duplicates: Mapped[int] = mapped_column(Integer)
+    refused: Mapped[int] = mapped_column(Integer)
+    sample: Mapped[bool] = mapped_column(Boolean)         # imported into a simulation: not about a real fleet
+    created_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(32))
+    undone_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    undone_at: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class FuelTransaction(Base):
+    """One line of a fuel card file (fuel_import.preview). key is made from the row itself, so the same purchase can't be
+    there twice. date and time are the local ones of the file."""
+    __tablename__ = "fuel_transactions"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    import_id: Mapped[str] = mapped_column(String(16))
+    vehicle: Mapped[str] = mapped_column(String(16))
+    date: Mapped[str] = mapped_column(String(10))
+    time: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    category: Mapped[str] = mapped_column(String(16))     # fuel | adblue | wash | toll | other
+    product: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unit: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    vat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    vat_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    refund: Mapped[bool] = mapped_column(Boolean)
+    station: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    card_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    receipt: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    odometer_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    __table_args__ = (Index("ix_fuel_transactions_company_date", "company", "date"),
+                      Index("ix_fuel_transactions_company_import", "company", "import_id"))
+
+
+class OdometerReading(Base):
+    """What an odometer showed, from a mileage file or a fuel card file. How it changes a live vehicle: fuel_service.py."""
+    __tablename__ = "odometer_readings"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    import_id: Mapped[str] = mapped_column(String(16))
+    vehicle: Mapped[str] = mapped_column(String(16))
+    date: Mapped[str] = mapped_column(String(10))
+    time: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    km: Mapped[int] = mapped_column(Integer)
+    __table_args__ = (Index("ix_odometer_readings_company_vehicle", "company", "vehicle", "date"),
+                      Index("ix_odometer_readings_company_import", "company", "import_id"))
+
+
+class ServicePlan(Base):
+    """A service reminder of one vehicle (a rule of backend/service_due.py) and when it was last done. World.service_plans
+    has the running copy; _sync saves it together with the vehicles."""
+    __tablename__ = "service_plans"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    vehicle: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(60))
+    every_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    every_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    due_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    last_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_date: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    warn_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    warn_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    updated_at: Mapped[str] = mapped_column(String(32))
+
+
+PLAN_FIELDS = ("name", "every_km", "every_months", "due_date", "last_km", "last_date", "warn_km", "warn_days", "updated_by",
+               "updated_at")
+
+
 def _seq(id_str):
     m = re.search(r"\d+", id_str or "")
     return int(m.group()) if m else 0
@@ -345,7 +426,7 @@ class Store:
             self.engine, self.wlock, self.logins = shared.engine, shared.wlock, shared.logins
         self.run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
         self.slock = threading.Lock()    # one sync at a time (background thread + API)
-        self._seen_orders, self._seen_appr = {}, {}
+        self._seen_orders, self._seen_appr, self._seen_plans = {}, {}, {}
         self._final = {}                 # delivered orders already saved: {id: number of photos}
         self._open_appr = set()          # approvals that are "pending" in the database
         self._last_log = 0
@@ -717,6 +798,7 @@ class Store:
             auton = [dict(e) for e in getattr(world, "autonomy_events", ()) if e["id"] > self._last_aut]
             reps = [dict(e) for e in getattr(world, "report_events", ()) if e["id"] > self._last_rep]
             dropped = self._open_appr - world.approvals.keys()       # taken off the list with their order or vehicle
+            plans = {pid: (dict(p), _fingerprint(p)) for pid, p in world.service_plans.items()}
             sim, parts, routes = world.sim, {}, {}
             if self.epoch:
                 parts = {k: t for k, t in snapshot.pack(world).items() if self._parts.get(k) != t}
@@ -724,9 +806,12 @@ class Store:
         # a route is never changed in place, so "the same list" means unchanged
         new_routes = {k: r for k, r in routes.items() if self._routes.get(k) is not r}
         old_routes = [k for k in self._parts if k.startswith("route:") and k not in routes]
+        new_plans = {pid: p for pid, (p, fp) in plans.items() if self._seen_plans.get(pid) != fp}
+        old_plans = [pid for pid in self._seen_plans if pid not in plans]
         moved = parts or new_routes or old_routes or (world.SIMULATED and sim != self._sim) \
             or time.monotonic() - self._beat > BEAT_S
-        if not (orders or apprs or logs or auton or reps or dropped or forget or settings or (self.epoch and moved)):
+        if not (orders or apprs or logs or auton or reps or dropped or forget or settings or new_plans or old_plans
+                or (self.epoch and moved)):
             self.still_mine()
             return 0
         parts |= {k: json.dumps(r) for k, r in new_routes.items()}
@@ -748,6 +833,10 @@ class Store:
                           .values(state="expired", updated_at=now))
             for k, v in settings.items():
                 s.merge(Setting(company=self.company, key=k, value={"v": v}, updated_by=by, updated_at=now))
+            for pid, p in new_plans.items():
+                s.merge(ServicePlan(company=self.company, id=pid, vehicle=p["vehicle_id"], **{k: p[k] for k in PLAN_FIELDS}))
+            if old_plans:
+                s.execute(delete(ServicePlan).where(ServicePlan.company == self.company, ServicePlan.id.in_(old_plans)))
             for jid, j, _ in orders:
                 row = s.get(Order, (self.company, jid)) or Order(company=self.company, id=jid, seq=_seq(jid), run=self.run)
                 row.pickup, row.dropoff = j["pickup"]["name"], j["dropoff"]["name"]
@@ -779,6 +868,7 @@ class Store:
                 s.add(ReportEvent(company=self.company, run=self.run, week=week, metric=e["metric"], value=float(e["value"]),
                                   detail=json.loads(_fingerprint(e.get("detail") or {})), sample=bool(e.get("sample", True)),
                                   sim_time=e.get("sim", ""), created_at=now))
+        self._seen_plans = {pid: fp for pid, (_, fp) in plans.items()}
         self._parts |= parts
         for k in old_routes:
             del self._parts[k]
@@ -965,6 +1055,87 @@ class Store:
         with Session(self.engine) as s:
             d = s.get(GpsDevice, imei)
             return None if d is None else (d.company, d.vehicle)
+
+    # ---------- fuel cards, mileage and service plans (backend/fuel_service.py) ----------
+    def load_service_plans(self):
+        """{id: plan} for World.service_plans. From then on _sync saves what changes there."""
+        with Session(self.engine) as s:
+            plans = {p.id: {"id": p.id, "vehicle_id": p.vehicle} | {k: getattr(p, k) for k in PLAN_FIELDS} for p in
+                     s.scalars(select(ServicePlan).where(ServicePlan.company == self.company).order_by(ServicePlan.name))}
+        self._seen_plans = {pid: _fingerprint(p) for pid, p in plans.items()}
+        return plans
+
+    def import_keys(self, kind):
+        """The keys of the rows that are already there, so a file can't add them again."""
+        t = FuelTransaction if kind == "fuel" else OdometerReading
+        with Session(self.engine) as s:
+            return set(s.scalars(select(t.key).where(t.company == self.company)))
+
+    def save_import(self, iid, kind, filename, fuel, readings, duplicates, refused, sample, by=None):
+        """One file, all in one transaction. Rows that are there already (two people import the same file at the same
+        moment) are skipped. Returns the import as in imports(), or None if nothing was new."""
+        insert = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert
+        with self.wlock, Session(self.engine) as s, s.begin():
+            added = {}
+            for model, rows in ((FuelTransaction, fuel), (OdometerReading, readings)):
+                t, n = model.__table__, 0
+                for i in range(0, len(rows), 500):            # a statement takes a limited number of values
+                    part = [r | {"company": self.company, "import_id": iid} for r in rows[i:i + 500]]
+                    n += len(s.execute(insert(t).values(part).on_conflict_do_nothing().returning(t.c.key)).all())
+                added[model] = n
+            wanted, n = (len(fuel), added[FuelTransaction]) if kind == "fuel" else (len(readings), added[OdometerReading])
+            if not n:
+                return None
+            x = FileImport(company=self.company, id=iid, kind=kind, filename=filename, rows=n, refused=refused, sample=sample,
+                           duplicates=duplicates + wanted - n, created_by=by, created_at=_now())
+            s.add(x)
+            return self._import_dict(x)
+
+    @staticmethod
+    def _import_dict(x):
+        return {c.name: getattr(x, c.name) for c in FileImport.__table__.columns if c.name != "company"}
+
+    def imports(self, limit=100):
+        with Session(self.engine) as s:
+            return [self._import_dict(x) for x in s.scalars(select(FileImport).where(FileImport.company == self.company)
+                                                            .order_by(FileImport.created_at.desc(), FileImport.id).limit(limit))]
+
+    def undo_import(self, iid, by=None):
+        """Delete the rows of one import. Returns (the import, its vehicles with an odometer reading), or None if there is
+        no such import or it is undone already."""
+        def mine(t):
+            return t.company == self.company, t.import_id == iid
+        with self.wlock, Session(self.engine) as s, s.begin():
+            x = s.get(FileImport, (self.company, iid), with_for_update=True)
+            if x is None or x.undone_at:
+                return None
+            vehicles = set(s.scalars(select(OdometerReading.vehicle).where(*mine(OdometerReading)).distinct()))
+            for t in (FuelTransaction, OdometerReading):
+                s.execute(delete(t).where(*mine(t)))
+            x.undone_by, x.undone_at = by, _now()
+            return self._import_dict(x), vehicles
+
+    def fuel(self, start, end, vehicle=None):
+        """Fuel card rows from start to end ("2026-12-01", both included), newest first."""
+        t = FuelTransaction
+        q = select(t).where(t.company == self.company, t.date >= start, t.date <= end)
+        if vehicle is not None:
+            q = q.where(t.vehicle == vehicle)
+        names = [c.name for c in t.__table__.columns if c.name not in ("company", "vehicle")]
+        with Session(self.engine) as s:
+            return [{"vehicle_id": r.vehicle} | {k: getattr(r, k) for k in names} for r in
+                    s.scalars(q.order_by(t.date.desc(), func.coalesce(t.time, "").desc(), t.key))]
+
+    def odometer_readings(self, start="", end="9999", vehicles=None):
+        """{vehicle: [("2026-12-01T14:05:00" or "2026-12-01", km), ...]}, oldest first. Without a time: the evening."""
+        t, out = OdometerReading, {}
+        q = select(t).where(t.company == self.company, t.date >= start, t.date <= end)
+        if vehicles is not None:
+            q = q.where(t.vehicle.in_(list(vehicles)))
+        with Session(self.engine) as s:
+            for r in s.scalars(q):
+                out.setdefault(r.vehicle, []).append((f"{r.date}T{r.time}" if r.time else r.date, r.km))
+        return {vid: sorted(p, key=lambda x: (x[0] if "T" in x[0] else x[0] + "T24", x[1])) for vid, p in out.items()}
 
     # ---------- history for the API ----------
     def history(self, what, limit=100, status=None):

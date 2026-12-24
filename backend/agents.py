@@ -51,14 +51,16 @@ class AgentTeam:
         world.team = self
 
     # ================= public =================
-    def trigger(self, kind, vehicle_id=None, source="dashboard"):
+    def trigger(self, kind, vehicle_id=None, source="dashboard", note=None):
+        """note: what the driver wrote (a reported breakdown)."""
         if source == "dashboard" and not self.w.SIMULATED:
             return {"ok": False, "error": "test events are only for the simulation"}
         handlers = {"traffic": self._traffic, "weather": self._weather,
                     "breakdown": self._breakdown, "urgent_order": self._urgent}
         if kind not in handlers:
             return {"ok": False, "error": f"unknown event {kind}"}
-        self.pool.submit(self._safe, handlers[kind], vehicle_id, source)
+        more = (note,) if kind == "breakdown" and note else ()
+        self.pool.submit(self._safe, handlers[kind], vehicle_id, source, *more)
         return {"ok": True, "event": kind}
 
     def resolve(self, appr_id, option_id, approved=True, by=None):
@@ -312,8 +314,13 @@ class AgentTeam:
                      task("apply_weather", at_risk=at_risk, long_haul=long_haul, labels=labels_of(options)),
                      kind="customer_notice")
 
-    def _breakdown(self, vehicle_id, source):
+    def _breakdown(self, vehicle_id, source, note=None):
+        """A simulation makes up the fault, the repair time and the cost. A live company only ever sees what the driver
+        wrote; the vehicle stays broken until a person presses "Back in use" (World.back_in_use)."""
         w = self.w
+        live = not w.SIMULATED
+        if live and vehicle_id not in w.vehicles:
+            return
         with w.lock:
             if vehicle_id in w.vehicles:
                 v = w.vehicles[vehicle_id]
@@ -325,13 +332,16 @@ class AgentTeam:
                 v = random.choice(cands)
             if v["status"] == "broken":
                 return
-            fault, repair_min, cost = random.choice(FAULTS_EV if v["energy_type"] == "electric" else FAULTS_DIESEL)
-            v["status"], v["fault"] = "broken", fault
-            v["phase_until"] = w.sim + repair_min + 30
-            v["route"], v["cum"] = [], []
-            v["health"] = max(10, v["health"] - 30)
-            total_cost = cost + PRICES["tow_eur"]
-            w.kpi["repairs"] += total_cost
+            v["status"], v["route"], v["cum"] = "broken", [], []
+            v["route_token"] += 1                     # a route still being calculated must not make it drive again
+            if live:
+                v["fault"], v["phase_until"] = note or "The driver gave no details", w.sim
+            else:
+                fault, repair_min, cost = random.choice(FAULTS_EV if v["energy_type"] == "electric" else FAULTS_DIESEL)
+                v["fault"], v["phase_until"] = fault, w.sim + repair_min + 30
+                v["health"] = max(10, v["health"] - 30)
+                total_cost = cost + PRICES["tow_eur"]
+                w.kpi["repairs"] += total_cost
             job = w.jobs.get(v["job_id"]) if v["job_id"] else None
             if job:
                 job["prev_status"] = job["status"]
@@ -345,6 +355,12 @@ class AgentTeam:
             else:
                 cands = []
         src = {"sensor": "Telematics sensor", "driver": "Driver report"}.get(source, "Dashboard")
+        if live:
+            w.add_log("Maintenance Agent", f"{src}: {v['id']} ({v['label']}) broke down: \"{v['fault']}\". How long the repair "
+                      "takes and what it costs isn't known. Press Back in use when it drives again.", "alert")
+            if job:
+                self._live_breakdown(v, job, cands)
+            return
         w.add_log("Maintenance Agent", f"{src}: {v['id']} ({v['label']}) broke down: {fault}. "
                   f"Estimated repair {repair_min} min + tow, about EUR {total_cost}.", "alert")
         if not job:
@@ -368,19 +384,43 @@ class AgentTeam:
         else:
             rule = {"id": "wait_repair", "why": "No feasible replacement vehicle right now."}
 
-        def now():
-            if w.jobs.get(job["id"]) is not job or job["status"] != "pending":
-                return None
-            free = {c["vehicle"] for c in w.dispatch_candidates(job, origin=job.get("transfer_from"), limit=1000)}
-            return {o["id"]: "high" for o in options if o["id"] == "wait_repair" or o["id"].split(":", 1)[1] in free}
-
         self._decide("breakdown", f"Breakdown of {v['id']} carrying {job['id']}", situation, "Dispatch Agent",
                      options, rule,
                      [("Maintenance Agent", f"Fault '{fault}': repair about {repair_min} min plus tow, EUR {total_cost}. Health now {v['health']}%."),
                       ("Fuel & Cost Agent", f"Late penalty EUR {PRICES['late_penalty_eur']} vs replacement fuel cost "
                        f"EUR {cands[0]['energy_cost_eur'] if cands else 'n/a'}.")],
                      lambda c: "high", task("apply_breakdown", jid=job["id"], broken_id=v["id"], labels=labels_of(options)),
-                     fallback=None, people={"cargo": job["cargo"]}, now=now)
+                     fallback=None, people={"cargo": job["cargo"]}, now=lambda: self._can_take_over(job, options))
+        job.pop("deciding", None)
+
+    def _can_take_over(self, job, options):
+        """now() of _decide for a breakdown."""
+        w = self.w
+        if w.jobs.get(job["id"]) is not job or job["status"] != "pending":
+            return None
+        free = {c["vehicle"] for c in w.dispatch_candidates(job, origin=job.get("transfer_from"), limit=1000)}
+        return {o["id"]: "high" for o in options if o["id"] == "wait_repair" or o["id"].split(":", 1)[1] in free}
+
+    def _live_breakdown(self, v, job, cands):
+        """Who takes over the order of a real broken vehicle: distances and times, no invented repair or cost."""
+        vid, never = v["id"], self.w.signal(v) == "never"
+        far = " by its depot, it has no position yet" if never else ""
+        options = [{"id": f"assign:{c['vehicle']}", "label": f"Send {c['vehicle']} ({c['type']})", "detail":
+                    f"{c['deadhead_km']} km away{far}, ETA {c['eta'][-5:]}, {'on time' if c['on_time'] else 'LATE'}"} for c in cands]
+        options.append({"id": "wait_repair", "label": f"Wait for {vid} to be repaired", "detail": "the repair time isn't known"})
+        best = cands[0] if cands else None
+        rule = {"id": f"assign:{best['vehicle']}", "why": f"{best['vehicle']} is closest that fits {job['weight']:,} kg with "
+                "enough driver hours and range."} if best else \
+               {"id": "wait_repair", "why": "No feasible replacement vehicle right now."}
+        situation = {"broken_vehicle": vid, "repair_time_and_cost": "not known",
+                     "job": {k: job[k] for k in ("id", "weight", "priority")} | {
+                         "window_end": clock_str(job["window_end"]), "cargo_on_board": bool(job.get("transfer_from"))},
+                     "candidates": [{k: x for k, x in c.items() if k != "energy_cost_eur"} for c in facts_of(cands)]}
+        self._decide("breakdown", f"Breakdown of {vid} carrying {job['id']}", situation, "Dispatch Agent", options, rule,
+                     [("Maintenance Agent", f"The driver says: \"{v['fault']}\". The repair time and cost aren't known: call "
+                       f"{v['driver']}.")],
+                     lambda c: "high", task("apply_breakdown", jid=job["id"], broken_id=vid, labels=labels_of(options)),
+                     people={"cargo": job["cargo"], "driver_note": v["fault"]}, now=lambda: self._can_take_over(job, options))
         job.pop("deciding", None)
 
     def _urgent(self, vehicle_id, source):
@@ -432,6 +472,10 @@ class AgentTeam:
                      people={"cargo": job["cargo"]}, now=now if conflict else None)
         job.pop("deciding", None)
 
+    def _km_left(self, v):
+        left = self.w.km_to_service(v)
+        return v["service_km"] - v["km_since_service"] if left is None else left
+
     def _send_for_service(self, v, due, approved=False):
         w = self.w
         v["service_pending"] = True
@@ -471,12 +515,15 @@ class AgentTeam:
             if now < self.next_scan:
                 return
             self.next_scan = now + 90
+            if not w.SIMULATED:              # a real vehicle goes to service when a person sends it: only say what is due
+                self._remind(w)
+                return
             sent = 0
             for v in w.vehicles.values():
                 if v["status"] != "idle" or sent >= 2 or now < v.get("service_snooze_until", 0):
                     continue
-                due = v["service_km"] - v["km_since_service"]
-                if due < 1500 or v["health"] < 45:
+                due = self._km_left(v)
+                if w.needs_service(v) or v["health"] < 45:
                     sent += 1
                     if w.ask_first("service_trip"):
                         if not v.get("service_proposed"):
@@ -490,6 +537,19 @@ class AgentTeam:
                     w.add_log("Fuel & Cost Agent", f"Anomaly: {v['id']} uses {int((v['use_mult'] - 1) * 100)}% more "
                               f"fuel than other {v['label'].lower()}s. Possible leak or fuel theft; inspection "
                               f"booked after its current job.", "alert")
+
+    @staticmethod
+    def _remind(w):
+        """One log line when a service plan becomes due soon, and one when it is overdue."""
+        for v in w.vehicles.values():
+            told, now = v.get("service_told") or {}, {}
+            for p in w.service_view(v):
+                if p["status"] in ("due soon", "overdue"):
+                    now[p["id"]] = p["status"]
+                    if told.get(p["id"]) != p["status"]:
+                        w.add_log("Maintenance Agent", f"{v['id']}, {p['name']}: {p['text']}.", "alert")
+            if now != told:
+                v["service_told"] = now
 
     # ================= chat =================
     def chat(self, message):
@@ -506,7 +566,7 @@ class AgentTeam:
         model has no tools: an answer is only text on the asker's own screen."""
         data = {"time": snap["clock"], "kpis": snap["kpi"], "weather": snap["weather"],
                 "vehicles": [{k: v[k] for k in ("id", "label", "status", "job_id", "energy_pct", "health", "drive_today_h",
-                                                "service_due_km", "fault")} for v in snap["vehicles"]],
+                                                "fault")} | {"service": service_text(v)} for v in snap["vehicles"]],
                 "open_orders": [{"id": j["id"], "status": j["status"], "priority": j["priority"], "weight_kg": j["weight"],
                                  "from": j["pickup"]["name"], "to": j["dropoff"]["name"], "due": j["window_end_str"],
                                  "vehicle": j["vehicle"]} for j in snap["jobs"]],
@@ -526,7 +586,7 @@ class AgentTeam:
             if vid in m or vid.replace("lv-", "") in m.split():
                 return (f"{v['id']} ({v['label']}, driver {v['driver']}): {v['status']}, job {v['job_id'] or '-'}, "
                         f"energy {v['energy_pct']}% (~{v['range_km']} km), health {v['health']}%, "
-                        f"driven {v['drive_today_h']} h today, service in {v['service_due_km']} km"
+                        f"driven {v['drive_today_h']} h today, service: {service_text(v)}"
                         + (f", fault: {v['fault']}" if v["fault"] else "") + ".")
         if any(x in m for x in ("cost", "fuel", "money", "spend", "co2")):
             return (f"Fuel EUR {k['fuel_cost']} ({k['diesel_l']} L diesel, average EUR {snap['prices']['diesel_eur_l']}/L; "
@@ -541,13 +601,22 @@ class AgentTeam:
             evs = [v for v in snap["vehicles"] if v["unit"] == "kWh"]
             return "EVs: " + "; ".join(f"{v['id']} {v['energy_pct']}% ({v['range_km']} km) {v['status']}" for v in evs)
         if any(x in m for x in ("broken", "maint", "service", "repair")):
-            b = [v for v in snap["vehicles"] if v["status"] in ("broken", "service") or v["service_due_km"] < 2000]
-            return "Maintenance: " + ("; ".join(f"{v['id']} {v['status']}, service in {v['service_due_km']} km"
-                                                for v in b) or "all vehicles healthy.")
+            due = lambda v: any(p["status"] in ("due soon", "overdue") for p in v["service_plans"]) \
+                or v["service_due_km"] is not None and v["service_due_km"] < 2000                      # noqa: E731
+            b = [v for v in snap["vehicles"] if v["status"] in ("broken", "service") or due(v)]
+            return "Maintenance: " + ("; ".join(f"{v['id']} {v['status']}, service: {service_text(v)}" for v in b)
+                                      or "nothing broken and no service due that I know of.")
         c = snap["status_counts"]
         return (f"{snap['clock']}: {len(snap['vehicles'])} vehicles ({', '.join(f'{n} {s}' for s, n in c.items())}). "
                 f"{k['delivered']} delivered, on-time {k['on_time_pct']}%, {len(snap['jobs'])} open jobs, "
                 f"{len(snap['approvals'])} approvals waiting. Ask about a vehicle (e.g. LV-T03), costs, late jobs, EVs or maintenance.")
+
+
+def service_text(v):
+    """A vehicle of the snapshot: its most urgent service plan in words, or the km left."""
+    if v["service_plans"]:
+        return f"{v['service_plans'][0]['name']}, {v['service_plans'][0]['text']}"
+    return "no plan" if v["service_due_km"] is None else f"in {v['service_due_km']} km"
 
 
 def facts_of(cands):
@@ -706,7 +775,7 @@ def apply_service(w, choice, vid):
         elif x["status"] != "idle":
             w.add_log("Maintenance Agent", f"{vid} is busy now; it goes for service when it is free again.", "info")
         else:
-            w.team._send_for_service(x, x["service_km"] - x["km_since_service"], approved=True)
+            w.team._send_for_service(x, w.team._km_left(x), approved=True)
 
 
 @a_task

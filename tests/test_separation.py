@@ -5,6 +5,7 @@ import ast
 import base64
 import json
 import re
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -51,14 +52,25 @@ def make_company(tag, mark):
                               redo=lambda w: (True, "redone"))
         w.send_message("LV-T01", f"{mark} message")
     t.store.add_memory("assign", "Dispatch Agent", f"{mark} action", f"{mark} reason")
+    w.service_plans[f"plan-{tag}"] = {
+        "id": f"plan-{tag}", "vehicle_id": "LV-T01", "name": f"{mark} oil", "every_km": 30000, "every_months": None,
+        "due_date": None, "last_km": 1000, "last_date": "2026-06-01", "warn_km": None, "warn_days": None,
+        "updated_by": f"{mark} person", "updated_at": "2026-06-01T10:00:00"}
     t.store.sync(w)
+    t.store.save_import(f"imp-{tag}", "fuel", f"{mark}.csv", [{
+        "key": f"key-{tag}", "vehicle": "LV-T01", "date": date.today().isoformat(), "time": None, "category": "fuel",
+        "product": f"{mark} diesel", "quantity": 50.0, "unit": "l", "amount": 80.0, "currency": "EUR", "vat": None,
+        "vat_rate": None, "refund": False, "station": f"{mark} station", "card_last4": "1234", "receipt": f"{mark} 1",
+        "odometer_km": 5000}], [{"key": f"key-{tag}", "vehicle": "LV-T01", "date": date.today().isoformat(), "time": None,
+                                 "km": 5000}], 0, 0, True, by=f"{mark} person")
     inv, _ = t.store.create_invoice(done["id"], t.id, lambda seq: {
         "number": f"FM-2026-{seq:04d}", "seq": seq, "order_id": done["id"], "issued": "2026-12-22", "due": "2027-01-05",
         "seller": {"name": mark, "address": mark, "reg_no": "1", "vat_no": "1"}, "buyer": {"name": f"{mark} customer"},
         "lines": [{"description": mark, "quantity": 1, "unit_price": 1.0, "net": 1.0}], "net": 1.0, "vat_rate": 0.21,
         "vat": 0.21, "total": 1.21, "currency": "EUR"})
     t.bot = telegram_bot.Bot(w, t.store, telegram_bot.FakeTransport(), users=t.store.company_user)
-    return t, {"open": open_job["id"], "done": done["id"], "photo": pid, "action": aid, "invoice": inv["number"]}
+    return t, {"open": open_job["id"], "done": done["id"], "photo": pid, "action": aid, "invoice": inv["number"],
+               "plan": f"plan-{tag}", "import": f"imp-{tag}"}
 
 
 @pytest.fixture(scope="module")
@@ -87,7 +99,7 @@ def everything_of(t):
         live = {"vehicles": w.vehicles, "jobs": w.jobs, "approvals": {k: a["state"] for k, a in w.approvals.items()},
                 "actions": {k: a["state"] for k, a in w.actions.items()}, "messages": list(w.messages), "kpi": w.kpi,
                 "log": list(w.log), "places": w.locations, "depots": w.depots, "ask": sorted(w.ask_first_kinds),
-                "speed": w.speed, "paused": w.paused, "zones": w.zones, "storm": w.storm}
+                "plans": w.service_plans, "speed": w.speed, "paused": w.paused, "zones": w.zones, "storm": w.storm}
         out = json.dumps(live, default=str, sort_keys=True)
     with Session(t.store.engine) as s:
         for table in db.Base.metadata.sorted_tables:
@@ -107,7 +119,17 @@ def calls(b, ids):
     order = {"pickup": f"{MARK}_YARD", "dropoff": "OGRE", "weight": 500}
     depot = {"kind": "depots", "filename": "d.csv", "content_b64": csv_b64("name,lat,lon\nNew yard,56.9,24.2\n")}
     photo = {"content_b64": base64.b64encode(JPEG).decode(), "job_id": ids["done"]}
+    km = {"kind": "mileage", "filename": "km.csv", "content_b64": csv_b64("vehicle,date,odometer_km\nLV-T01,2026-12-01,900\n")}
     return [
+        ("GET /api/fuel?import_id=" + ids["import"], None), ("GET /api/fuel?vehicle=LV-T01", None),
+        ("GET /api/fuel/imports", None), ("GET /api/service", None),
+        ("POST /api/fuel/preview", km), ("POST /api/fuel/import", km),
+        ("POST /api/fuel/imports/{iid}/undo", {}, {"iid": ids["import"]}),
+        ("POST /api/service/{vid}", {"id": ids["plan"], "name": "Mine", "every_km": 5000, "last_km": 1}, {"vid": "LV-T01"}),
+        ("POST /api/service/{vid}", {"name": "Mine", "every_km": 5000, "last_km": 1}, {"vid": f"{MARK}-1"}),
+        ("POST /api/service/{vid}/{pid}/done", {"km": 9000}, {"vid": "LV-T01", "pid": ids["plan"]}),
+        ("POST /api/service/{vid}/{pid}/remove", {}, {"vid": "LV-T01", "pid": ids["plan"]}),
+        ("POST /api/vehicles/{vid}/back-in-use", {}, {"vid": f"{MARK}-1"}),
         ("GET /api/health", None), ("GET /api/auth/demo-accounts", None), ("GET /api/auth/me", None),
         ("GET /api/state", None), ("GET /api/actions", None), ("GET /api/orders/board", None), ("GET /api/memory", None),
         ("GET /api/autonomy", None), ("GET /api/settings", None), ("GET /api/users", None), ("GET /api/setup", None),

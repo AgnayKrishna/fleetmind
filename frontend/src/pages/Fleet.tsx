@@ -1,9 +1,9 @@
 // Fleet table (design/reference/fleet-table.reference.html): one row per vehicle, status filter pills
 // with counts, "/" to search, sortable columns, Export CSV. Rows are virtualised so 100+ vehicles stay fast.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Download, FileUp, Search } from 'lucide-react'
+import { ArrowDown, ArrowUp, Download, FileUp, Search, Wrench } from 'lucide-react'
 import { SetupImportDialog } from '@/components/SetupImport'
-import { doing, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, signalText, sourceLabel, statusOf, type StatusKey } from '@/lib/fleet'
+import { doing, dueService, LOW_ENERGY_PCT, STATUS, STATUS_ORDER, VEHICLE_COLOR, personOf, signalText, sourceLabel, statusOf, type StatusKey } from '@/lib/fleet'
 import type { FleetState, LogEntry, Place, Vehicle } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel, StatusChip } from '@/components/fm'
@@ -220,7 +220,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
               })}
             </div>
             <div role="rowgroup" style={{ height: rows.length * ROW_H, position: 'relative' }}>
-              {rows.slice(first, last).map((r, i) => (
+              {rows.slice(first, last).map((r, i) => { const service = dueService(r.v)[0]; return (
                 <div role="row" key={r.v.id} tabIndex={0} aria-rowindex={first + i + 2}
                   onClick={() => onSelect(r.v.id)} onKeyDown={e => { if (e.key === 'Enter') onSelect(r.v.id) }}
                   title={`Show ${r.v.id} on the map`}
@@ -230,6 +230,8 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
                     <span className="h-3.5 w-[26px] shrink-0 rounded-[4px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.15)]" style={{ background: VEHICLE_COLOR[r.v.type] }}
                       title={r.v.label} />
                     {r.v.id}
+                    {service && <span title={`${service.name}: ${service.text}`} className={service.status === 'overdue' ? 'text-act-text' : 'text-watch-text'}>
+                      <Wrench className="size-4" aria-hidden="true" /><span className="sr-only">Service {service.status}</span></span>}
                   </span>
                   <span role="cell" className="truncate">{r.v.driver}</span>
                   <span role="cell"><StatusChip status={r.status} label={r.v.gps?.state === 'never' && r.status === 'nosignal' ? 'No position' : null} /></span>
@@ -244,7 +246,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
                   <span role="cell" className={cn('font-bold', r.driveLeft < 1 && 'text-watch-text')}>{fmtHours(r.driveLeft)}</span>
                   <span role="cell" className="truncate text-[13px] text-muted-ink" title={r.note}>{r.note || '—'}</span>
                 </div>
-              ))}
+              ) })}
             </div>
             {rows.length === 0 && <p className="px-5 py-8 text-center text-muted-ink">No vehicles match. Try another filter or search.</p>}
           </div>

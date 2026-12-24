@@ -11,6 +11,8 @@ only an estimate from the recent km per day, and the text says so.
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
+from .untrusted import plain
+
 STATUSES = ("overdue", "due soon", "unknown", "ok")        # most urgent first
 WARN_KM, WARN_DAYS = 1000, 30
 OLD_DAYS = 30                    # an odometer reading older than this no longer proves "ok"
@@ -60,7 +62,7 @@ def clean_rule(rule):
         except ValueError:
             raise ValueError(f"{name} must be a date like 2026-12-31")
 
-    name = " ".join(str(rule.get("name") or "").split())[:60]
+    name = plain(rule.get("name") or "", 60)
     if not name:
         raise ValueError("the reminder needs a name, like Oil change")
     out = {"name": name, "vehicle_id": rule.get("vehicle_id") or None, "every_km": whole("every_km", 1, MAX_EVERY_KM),
