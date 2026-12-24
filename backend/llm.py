@@ -35,6 +35,8 @@ import tempfile
 import threading
 from collections import deque, namedtuple
 
+from .errorlog import note
+
 MODELS = {"orchestrator": os.getenv("ORCHESTRATOR_MODEL", "sonnet"),
           "specialist": os.getenv("SPECIALIST_MODEL", "haiku")}
 API_MODELS = {"orchestrator": os.getenv("API_ORCHESTRATOR_MODEL", "claude-sonnet-5-5"),
@@ -186,6 +188,7 @@ def send(system, prompt, schema, role, timeout):
 
 def record(role, tin=0, tout=0, cost=0.0, error=None):
     """Totals since the start, for FleetMind's own staff (status). error: a short reason, never a prompt or an answer."""
+    note("claude", error)
     with _lock:
         _status["calls"] += 1
         if error:
@@ -226,10 +229,12 @@ def ask(prompt: str, role: str = "specialist") -> str | None:
             data = json.loads(out)
             if data.get("is_error"):
                 raise RuntimeError(str(data.get("result"))[:300])
+            note("claude")
             return str(data.get("result", "")).strip()
         except json.JSONDecodeError:
             return out
     except Exception as e:  # noqa: BLE001
+        note("claude", e)
         with _lock:
             _status["errors"] += 1
             _status["last_error"] = str(e)[:300]

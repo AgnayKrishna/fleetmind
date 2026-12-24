@@ -5,15 +5,19 @@ https://owasp.org/www-project-secure-headers/ , https://developer.mozilla.org/do
 """
 import base64
 import hashlib
+import logging
 import os
 import re
+import secrets
 
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
-from . import auth, storage
+from . import auth, errorlog, storage
 
+log = logging.getLogger(__name__)
 MAX_BODY_OPEN = 250_000          # routes without a login: sign-in, Telegram, the GPS gateway (it has its own limit too)
 MAX_BODY = 8_000_000             # signed in: a 5 MB photo as base64 is 6.7 MB
 
@@ -55,6 +59,40 @@ class BodyLimit:
                 raise HTTPException(413, "too big")
             return message
         await self.app(scope, counted, send)
+
+
+# ---------- request ids and unexpected errors ----------
+class Requests:
+    """Every answer has a random id (X-Request-Id), which the log lines of that request have too. An error nobody caught is
+    logged by errorlog.py (kind and place, never its text), and the user gets a plain message with the id."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        rid, started = secrets.token_hex(4), False
+
+        async def with_id(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                MutableHeaders(scope=message)["X-Request-Id"] = rid
+            await send(message)
+        mine = errorlog.request.set((rid, scope))
+        try:
+            await self.app(scope, receive, with_id)
+        except ClientDisconnect:
+            pass                                 # the visitor is gone: nobody to answer, nothing to repair
+        except Exception:
+            log.exception("a request failed")
+            if started:
+                raise errorlog.CutOff from None
+            await JSONResponse({"ok": False, "id": rid, "error": "Something went wrong in FleetMind. Try again. If it happens "
+                                f"again, give FleetMind support this number: {rid}"}, status_code=500,
+                               headers={"Access-Control-Allow-Origin": "*"})(scope, receive, with_id)
+        finally:
+            errorlog.request.reset(mine)
 
 
 # ---------- headers ----------

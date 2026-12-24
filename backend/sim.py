@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from . import hours, service_due, services, tracking
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
+from .errorlog import logged
 from .untrusted import plain
 
 MOVING = ("to_pickup", "to_dropoff", "to_depot", "to_fuel")
@@ -858,7 +859,7 @@ class World:
                 if v["route_token"] == token and v["status"] == "routing":
                     self.set_route(v, route)
                     v["status"] = next_status
-        self.router.submit(work)
+        self.router.submit(logged(work))
 
     # ---------------- dispatch helpers ----------------
     def range_km(self, v):
