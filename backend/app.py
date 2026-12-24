@@ -189,9 +189,24 @@ def demo_accounts():
     return {"accounts": accounts, "guest": True, "passwords_shown": any("password" in a for a in accounts)}
 
 
+def _lang_home(user):
+    """(store, bot) that keep this account's language: its own company's. FleetMind staff belong to no carrier and look at
+    different ones, so theirs is in the default company, like their sign-in."""
+    t = tenants.get(DEFAULT_COMPANY if user["role"] == "superadmin" else user["company"])
+    return (t.store, t.bot) if t else (None, None)
+
+
+def _with_lang(user):
+    """The signed-in user plus "lang": lv, ru or en, or None if they never chose one."""
+    if not user:
+        return user
+    store_ = None if user["role"] == "guest" else _lang_home(user)[0]
+    return user | {"lang": store_ and telegram_bot.account_lang(store_, user["username"])}
+
+
 def _signed_in(request, token):
     """The answer to a sign-in: the token, also as a cookie, and who you are."""
-    r = JSONResponse({"ok": True, "token": token, "user": sessions.get(token)})
+    r = JSONResponse({"ok": True, "token": token, "user": _with_lang(sessions.get(token))})
     https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     r.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_TTL_S, httponly=True, samesite="lax", secure=https)
     return r
@@ -279,7 +294,21 @@ def logout_all(request: Request):
 
 @app.get("/api/auth/me")
 def me(request: Request):
-    return {"ok": True, "user": request.state.user}
+    return {"ok": True, "user": _with_lang(request.state.user)}
+
+
+class LanguageIn(BaseModel):
+    lang: str            # lv | ru | en
+
+
+@app.post("/api/auth/language")
+def set_language(body: LanguageIn, request: Request):
+    """Your own language, on every device and in Telegram (telegram_bot.LANGS_KEY)."""
+    if body.lang not in telegram_bot.LANGS:
+        return JSONResponse({"ok": False, "error": "the language must be lv, ru or en"}, status_code=422)
+    user = request.state.user
+    telegram_bot.save_lang(*_lang_home(user), user["username"], body.lang, by=user["name"])
+    return {"ok": True, "lang": body.lang}
 
 
 # ---------- driver phone view ----------

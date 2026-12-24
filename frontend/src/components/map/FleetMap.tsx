@@ -10,6 +10,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 // doesn't copy that file, so the worker failed to load and the map stayed blank. Ship it as an
 // asset and point MapLibre at it.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
+import { lang, t as ui, tr } from '@/i18n'
 import { STATUS, isMoving, isTruck, signalText, statusOf, VEHICLE_COLOR } from '@/lib/fleet'
 import { tileUrl } from '@/lib/api'
 import type { FleetState, RouteSource, Vehicle } from '@/lib/types'
@@ -92,9 +93,9 @@ const SCALE = 0.72
 
 /** Map credit for the route on screen, by the service that made it. OpenStreetMap is already credited for the map. */
 const ROUTE_CREDIT: Record<RouteSource, string> = {
-  tomtom: 'Route © <a href="https://www.tomtom.com" target="_blank">TomTom</a>',
-  here: 'Route © <a href="https://www.here.com" target="_blank">HERE</a>',
-  osrm: 'Route: <a href="https://project-osrm.org" target="_blank">OSRM</a>',
+  tomtom: ' © <a href="https://www.tomtom.com" target="_blank">TomTom</a>',
+  here: ' © <a href="https://www.here.com" target="_blank">HERE</a>',
+  osrm: ': <a href="https://project-osrm.org" target="_blank">OSRM</a>',
   fallback: '',
 }
 
@@ -119,7 +120,7 @@ function markerHtml(v: Vehicle, selected: boolean, lite: boolean) {
     </svg></div>
     <div class="plate"></div>`           // its text is set as text below: ids come from the company's own file
 }
-const plateText = (v: Vehicle) => (v.gps?.state === 'no_signal' ? `${v.id} · no signal since ${v.gps.since}` : v.id)
+const plateText = (v: Vehicle) => (v.gps?.state === 'no_signal' ? ui.map.plateNoSignal(v.id, tr(v.gps.since ?? '')) : v.id)
 
 export interface MapFocus { lon: number; lat: number; zoom?: number; key: number }
 
@@ -218,6 +219,13 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     const m = map.current
     const { state: s, selected: sel, lite: isLite } = latest.current
     if (!m || !s) return
+    const label = (what: string, text: string) => {
+      const b = box.current?.querySelector(`.maplibregl-ctrl-${what}`)
+      if (b && b.getAttribute('aria-label') !== text) { b.setAttribute('aria-label', text); b.setAttribute('title', text) }
+    }
+    label('zoom-in', ui.map.zoomIn)
+    label('zoom-out', ui.map.zoomOut)
+    label('attrib-button', ui.map.credits)
     // vehicles
     const seen = new Set<string>()
     const now = performance.now()
@@ -251,12 +259,12 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
         rec.angleTo = headingDeg(pos, [ahead[1], ahead[0]])
       }
       if (compass != null) rec.angleTo = compass
-      const key = `${v.status}|${statusOf(v)}|${sel === v.id}|${isLite}|${v.type}|${isMoving(v)}|${plateText(v)}`
+      const key = `${v.status}|${statusOf(v)}|${sel === v.id}|${isLite}|${v.type}|${isMoving(v)}|${plateText(v)}|${lang}`
       if (rec.key !== key) {
         rec.el.innerHTML = markerHtml(v, sel === v.id, isLite)
         rec.el.classList.toggle('sel', sel === v.id)
         rec.el.querySelector('.plate')!.textContent = plateText(v)
-        rec.el.setAttribute('aria-label', `${v.id}, ${signalText(v) ?? STATUS[statusOf(v)].label}`)
+        rec.el.setAttribute('aria-label', `${v.id}, ${signalText(v) ?? ui.common.status[statusOf(v)]}`)
         rec.el.style.zIndex = sel === v.id ? '3' : statusOf(v) === 'act' ? '2' : '1'
         rec.key = key
         const body = rec.el.querySelector<HTMLDivElement>('.body')
@@ -268,7 +276,7 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     // TomTom live traffic flow under our own layers, only while the server can get TomTom tiles (key, daily limit)
     if (s.map.tomtom_tiles && !m.getSource('traffic')) {
       m.addSource('traffic', { type: 'raster', tiles: [tileUrl('traffic')], tileSize: 256,
-        attribution: 'Live traffic © <a href="https://www.tomtom.com" target="_blank">TomTom</a>' })
+        attribution: `${ui.map.trafficCredit} © <a href="https://www.tomtom.com" target="_blank">TomTom</a>` })
       m.addLayer({ id: 'traffic', type: 'raster', source: 'traffic', paint: { 'raster-opacity': 0.8 } }, 'zones-fill')
     } else if (!s.map.tomtom_tiles && m.getSource('traffic')) {
       m.removeLayer('traffic')
@@ -326,10 +334,10 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
     const coords = v.route.slice(0, n).map(p => [p[1], p[0]])
     const rec = markers.current.get(v.id)
     if (rec) coords[0] = rec.pos
-    const sig = `${sel}|${v.route_source}|${n}|${v.route.length}|${v.route[v.route.length - 1]}|${coords[0]}`
+    const sig = `${lang}|${sel}|${v.route_source}|${n}|${v.route.length}|${v.route[v.route.length - 1]}|${coords[0]}`
     if ((src as unknown as { _fmSig?: string })._fmSig === sig) return
     ;(src as unknown as { _fmSig?: string })._fmSig = sig
-    src.attribution = v.route_source ? ROUTE_CREDIT[v.route_source] : ''     // setData below refreshes the credits
+    src.attribution = v.route_source && ROUTE_CREDIT[v.route_source] ? ui.map.routeCredit + ROUTE_CREDIT[v.route_source] : ''     // setData below refreshes the credits
     src.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } })
   }
 
@@ -338,7 +346,7 @@ export function FleetMap({ state, theme, lite, selected, onSelect, focus, bottom
   // (a 300 px strip, often empty). The outer div does the positioning; MapLibre gets a full-size inner div.
   return (
     <div className={'absolute inset-0 transition-[filter] duration-500' + (offline ? ' grayscale-[0.85] opacity-80' : '')}
-      aria-label="Live map of the fleet" role="region">
+      aria-label={ui.map.region} role="region">
       <div ref={box} className="fm-map h-full w-full" />
     </div>
   )

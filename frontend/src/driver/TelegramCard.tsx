@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { api, ApiError } from '@/lib/api'
-import type { Lang, STRINGS } from './i18n'
+import type { Lang } from '@/i18n'
+import type { STRINGS } from './i18n'
 
 interface Status { enabled: boolean; linked: boolean; code_open: boolean }
 interface Code { code: string; valid_min: number; link: string | null }
