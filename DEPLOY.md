@@ -39,6 +39,98 @@ photo for 5 minutes. Anyone who gets the link can open the photo until then. The
 
 Sources: [Render free plan](https://render.com/docs/free), [R2 data location](https://developers.cloudflare.com/r2/reference/data-location/)
 
+## Backup and restore
+
+**Off until you set it up. Not tried with a real bucket or the live database yet:** it was tested with a fake bucket, SQLite and
+a local PostgreSQL. Do the drill below once before real use.
+
+| | |
+|---|---|
+| In a backup | Every table of the database, from one moment: companies, orders, invoices, settings, users (passwords only as hashes) |
+| Not in it | **Photos** (only the list of them), who is signed in (everyone signs in again), the server's settings and keys |
+| Kept | The newest of each of the last 14 days and of each of the last 8 weeks. Old ones go only after a new one was read back and checked |
+
+A backup holds personal data and is not encrypted by FleetMind, so the bucket must be private and in the EU. Data that you
+delete in FleetMind stays in the backups for about 8 weeks.
+
+### Turn it on
+
+Set `BACKUP_ENABLED` to `1` on the server and restart it. Without a bucket the backups land on the app's own disk and are
+lost together with it; FleetMind warns about that.
+
+| Setting | Meaning |
+|---|---|
+| `BACKUP_ENABLED` | `1`: the app makes a backup every day |
+| `BACKUP_HOUR` | From this hour on, UTC. Default 2. A missed one is made when the app runs again |
+| `BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY` | Default 14 and 8 |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_REGION`, `BACKUP_S3_BUCKET`, `BACKUP_S3_KEY_ID`, `BACKUP_S3_SECRET` | Better: a separate bucket, at another provider or with another key. Without them the photos' bucket (`S3_...`) is used, under `backups/` |
+
+Use a bucket for one FleetMind only: a test server with the same bucket would mix its backups in.
+
+**Or as a cron job**, with `BACKUP_ENABLED` not set. The job needs the same `DATABASE_URL` and bucket settings as the app, and
+ends with an error code if the backup failed:
+
+```
+15 2 * * * cd /srv/fleetmind && .venv/bin/python -m dotenv run -- .venv/bin/python -m backend.backup create
+```
+
+**By hand**, for example before a big change:
+
+```
+python -m backend.backup create
+python -m backend.backup list
+python -m backend.backup check
+```
+
+### Restore
+
+You need the same `TRACKER_KEY_SECRET` as before. It is not in the backup; without it every company has to enter its Mapon key
+again. Everything after the last backup is lost.
+
+1. Stop the app.
+2. Make a **new, empty** PostgreSQL database in the EU. A database with anything in it is refused. Keep the old one for now.
+3. Restore. The bucket settings must be set in the same terminal. Use a name from `list`, or `latest`:
+
+   ```
+   export RESTORE_DATABASE_URL="postgresql://<the new database>"
+   python -m backend.backup restore latest
+   ```
+
+   It must say `row counts and checksums are right`. If it says `FAILED`, make another empty database and try again.
+4. Set `DATABASE_URL` on the server to the new database, and start the app. Don't start it before step 3 is done.
+5. Sign in, and compare the newest orders and invoices with what you know. **Invoices made after the backup are gone and their
+   numbers will be given out again**: before anyone makes a new invoice, look up which ones customers already have.
+
+A backup file you downloaded yourself: `python -m backend.backup restore --file <path>`.
+
+### Restore drill
+
+Do this now, then every three months. It runs on your own computer and doesn't touch the live database. In PowerShell, in the
+project folder, with the bucket settings in `.env`:
+
+```
+$env:RESTORE_DATABASE_URL = "sqlite:///drill.db"
+python -m dotenv run -- python -m backend.backup restore latest
+$env:FLEETMIND_NO_DOTENV = "1"; $env:AGENT_MODE = "rules"; $env:DATABASE_URL = "sqlite:///drill.db"
+python -m uvicorn backend.app:app --port 8001
+```
+
+Open http://localhost:8001, sign in and look at the orders. `FLEETMIND_NO_DOTENV` keeps the copy from using your real keys,
+so it sends no Telegram messages. Stop it with Ctrl+C, delete the copy (it holds real customer data) and close the window:
+
+```
+Remove-Item drill.db*
+```
+
+This tests the backup and the steps. Once, also restore into a new, empty PostgreSQL database at your host.
+
+### Photos
+
+**FleetMind does not back up photos.** They are only in the bucket (or on the disk). Turn on object versioning at your storage
+provider if it has it, or copy the bucket regularly to another one, for example with `rclone sync`. Versioning helps against
+deleted photos, not against losing the account or the provider; a copy elsewhere does. After a restore, photos show again as
+long as the same photo bucket is set.
+
 ## GPS trackers
 
 Only live companies use GPS. A simulation company never takes GPS data, and a live company never shows a made-up position.
