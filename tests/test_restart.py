@@ -537,7 +537,7 @@ def test_a_replaced_process_refuses_changes_and_stops_if_the_new_one_dies(monkey
             s.get(WorldRun, t.id).saved_at = "b"
         t.store._watch_owner()
         assert not gave_up
-        time.sleep(0.06)
+        time.sleep(0.2)          # well over the limit: the Windows clock moves in steps of 16 ms
         t.store._watch_owner()
         assert gave_up
     finally:

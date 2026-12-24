@@ -555,7 +555,7 @@ class AgentTeam:
     def chat(self, message):
         w = self.w
         snap = w.snapshot(log_after=10**9)
-        if llm.enabled():
+        if llm.enabled() and ai.wanted(self.company):
             ans = plain(llm.ask(self._chat_prompt(message, snap), role="orchestrator"), 2000, lines=True).strip()
             if ans and not has_link(ans):
                 return {"answer": ans, "model": llm.model_label("orchestrator")}
