@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import hours, service_due, services, tracking
+from . import audit, hours, service_due, services, tracking
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
 from .untrusted import plain
@@ -129,6 +129,7 @@ class World:
         # ("approval") and automatic ones a person undid ("undone"). The database keeps them by week.
         self.autonomy_events = deque(maxlen=5000)
         self.report_events = deque(maxlen=5000)   # savings report figures (count_report)
+        self.audit_events = []              # for the audit log, until Store.sync has saved them
         self._ctx = threading.local()       # .approval = the approval being applied in this thread
         self.seq = {"job": max(100, job_seq), "log": 0, "appr": appr_seq, "zone": 0, "act": 0, "msg": 0, "aut": 0}
         self.next_job_at = self.sim + 20
@@ -488,7 +489,13 @@ class World:
                 self.actions.pop(next(iter(self.actions)))
             if not approval:
                 self.count_autonomy(kind, "auto", aid)
+                self.audit(audit.AI, f"ai.{kind or 'action'}", aid, f"{agent}: {text}")
             return aid
+
+    def audit(self, user, action, target="", details="", money=False):
+        """An entry for the audit log (backend/audit.py), saved together with the change it is about."""
+        with self.lock:
+            self.audit_events.append(audit.note(user, action, target, details, money))
 
     # ---------------- autonomy metrics ----------------
     AUTONOMY_OUTCOMES = ("auto", "approval", "undone")

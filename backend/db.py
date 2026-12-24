@@ -28,7 +28,7 @@ from sqlalchemy import Text as _Text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
-from . import migrate, snapshot
+from . import ai, migrate, snapshot
 from .sim import is_task
 
 log = logging.getLogger(__name__)
@@ -421,6 +421,24 @@ class AiDay(Base):
     spent_usd: Mapped[float] = mapped_column(Float)
 
 
+class AuditEntry(Base):
+    """Who did what (backend/audit.py). Only ever added."""
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[float] = mapped_column(Float)              # seconds since 1970
+    company: Mapped[str] = mapped_column(String(64))      # ai.PLATFORM: FleetMind's own, e.g. a staff sign-in
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)      # None: the AI, or an unknown username
+    role: Mapped[str] = mapped_column(String(32))         # at that moment; also "ai" and "unknown"
+    kind: Mapped[str] = mapped_column(String(16))         # audit.KINDS
+    action: Mapped[str] = mapped_column(String(40))
+    target: Mapped[str] = mapped_column(String(120))
+    details: Mapped[str] = mapped_column(String(500))
+    money: Mapped[bool] = mapped_column(Boolean)          # the details are for the company admin only
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)            # sign-ins only
+    __table_args__ = (Index("ix_audit_log_company_id", "company", "id"), Index("ix_audit_log_company_at", "company", "at"),
+                      Index("ix_audit_log_role_id", "role", "id"))
+
+
 PLAN_FIELDS = ("name", "every_km", "every_months", "due_date", "last_km", "last_date", "warn_km", "warn_days", "updated_by",
                "updated_at")
 
@@ -473,6 +491,33 @@ class Store:
         """The same database, another company's data."""
         return Store(company=company, shared=self)
 
+    # ---------- the audit log (backend/audit.py) ----------
+    def _note(self, s, entry):
+        """Add an audit.note() to the transaction of the change it is about. None: nothing to say."""
+        if entry:
+            s.add(AuditEntry(**entry | {"company": entry["company"] or self.company}))
+
+    def add_audit(self, *entries):
+        """Entries in their own transaction. Raises if they can't be written."""
+        try:
+            with self.wlock, Session(self.engine) as s, s.begin():
+                for e in entries:
+                    self._note(s, e)
+        except Exception:
+            log.error("the audit log could not be written: %s", ", ".join(e["action"] for e in entries))
+            raise
+
+    def audit(self, company, username=None, role=None, kind=None, since=None, until=None, before=None, limit=50):
+        """Platform: entries of one company, or (None) of FleetMind's staff in every company. Newest first."""
+        a = AuditEntry
+        q = select(a).where(a.company == company if company else (a.role == "superadmin") | (a.company == ai.PLATFORM))
+        for value, rule in ((username, a.username == username), (role, a.role == role), (kind, a.kind == kind),
+                            (since, a.at >= since), (until, a.at < until), (before, a.id < before)):
+            if value is not None:
+                q = q.where(rule)
+        with Session(self.engine) as s:
+            return [{c.name: getattr(r, c.name) for c in a.__table__.columns} for r in s.scalars(q.order_by(a.id.desc()).limit(limit))]
+
     # ---------- platform: companies ----------
     @staticmethod
     def _company_dict(c):
@@ -482,13 +527,14 @@ class Store:
         with Session(self.engine) as s:
             return [self._company_dict(c) for c in s.scalars(select(Company).order_by(Company.created_at, Company.id))]
 
-    def add_company(self, cid, name, mode):
-        """The new company, or None if the id is taken."""
+    def add_company(self, cid, name, mode, note=None):
+        """The new company, or None if the id is taken. note (here and below): what the audit log says about it."""
         with self.wlock, Session(self.engine) as s, s.begin():
             if s.get(Company, cid) is not None:
                 return None
             c = Company(id=cid, name=name, mode=mode, status="active", created_at=_now())
             s.add(c)
+            self._note(s, note and note | {"company": cid, "target": cid})
             return self._company_dict(c)
 
     def update_company(self, cid, **fields):
@@ -524,7 +570,12 @@ class Store:
                 out.setdefault(u.company, []).append(self._user_dict(u))
         return out
 
-    def add_user(self, username, name, role, password_hash, vehicle_id=None, first=False):
+    def staff(self):
+        """Platform: FleetMind's own accounts."""
+        with Session(self.engine) as s:
+            return [self._user_dict(u) for u in s.scalars(select(User).where(User.company.is_(None)).order_by(User.username))]
+
+    def add_user(self, username, name, role, password_hash, vehicle_id=None, first=False, note=None):
         """A new account of this company, on a temporary password. False if the username is taken (in any company), or,
         with first=True, if the company already has an account."""
         with self.wlock, Session(self.engine) as s, s.begin():
@@ -534,9 +585,10 @@ class Store:
                 return False
             s.add(User(company=self.company, username=username, name=name, role=role, password_hash=password_hash,
                        vehicle_id=vehicle_id if role == "driver" else None, created_at=_now(), must_change_password=True))
+            self._note(s, note)
             return True
 
-    def change_user(self, username, **fields):
+    def change_user(self, username, note=None, **fields):
         """Change name, role, vehicle_id or status of an account of this company; returns it, or None if there is none.
         ValueError if the company would be left without an active admin. A new status ends every session of the user."""
         with self.wlock, Session(self.engine) as s, s.begin():
@@ -557,6 +609,7 @@ class Store:
                                                         TruckAssignment.username == u.username))
             if "status" in fields:
                 s.execute(delete(Login).where(Login.username == u.username))
+            self._note(s, note)
             out = self._user_dict(u)
         self.logins_changed()
         return out
@@ -572,7 +625,7 @@ class Store:
         u = self.get_user(username)
         return u if u and u["company"] == self.company else None
 
-    def set_password(self, username, password_hash, temporary=False, instead_of=None):
+    def set_password(self, username, password_hash, temporary=False, instead_of=None, note=None):
         """Also ends every session of that user. temporary: they must choose their own at the next sign-in.
         instead_of: only if this is still the saved hash (someone else may just have reset it). True if saved."""
         with self.wlock, Session(self.engine) as s, s.begin():
@@ -580,6 +633,7 @@ class Store:
             if u is None or (instead_of and u.password_hash != instead_of):
                 return False
             u.password_hash, u.must_change_password = password_hash, temporary
+            self._note(s, note)
             s.execute(delete(Login).where(Login.username == u.username))
         self.logins_changed()
         return True
@@ -595,7 +649,7 @@ class Store:
         disabled account): auth.Sessions then forgets what it has cached."""
         self.logins["version"] = object()
 
-    def add_login(self, token_hash, username, company, now, expires, password_hash=None):
+    def add_login(self, token_hash, username, company, now, expires, password_hash=None, note=None):
         """False if the account was disabled, or its password (hash) changed, since the sign-in was checked."""
         with self.wlock, Session(self.engine) as s, s.begin():
             if username is not None:
@@ -605,6 +659,7 @@ class Store:
             s.execute(delete(Login).where(Login.expires_at <= now))          # clean up the expired ones
             s.add(Login(token_hash=token_hash, username=username, company=company, created_at=now, seen_at=now,
                         expires_at=expires))
+            self._note(s, note)
             return True
 
     def get_login(self, token_hash):
@@ -627,9 +682,10 @@ class Store:
             s.execute(delete(Login).where(Login.token_hash == token_hash))
         self.logins_changed()
 
-    def end_sessions(self, username):
+    def end_sessions(self, username, note=None):
         """Every session of one user, on all devices."""
         with self.wlock, Session(self.engine) as s, s.begin():
+            self._note(s, note)
             s.execute(delete(Login).where(Login.username == username))
         self.logins_changed()
 
@@ -640,9 +696,12 @@ class Store:
             saved = {r.key: r.value.get("v") for r in s.scalars(select(Setting).where(Setting.company == self.company))}
         return {k: saved.get(k, v) for k, v in defaults.items()}
 
-    def set_setting(self, key, value, by=None):
+    def set_setting(self, key, value, by=None, note=None):
+        """note(the value until now, None if it was never set) -> what the audit log says, or None."""
         with self.wlock, Session(self.engine) as s, s.begin():
             row = s.get(Setting, (self.company, key)) or Setting(company=self.company, key=key)
+            if note:
+                self._note(s, note(row.value.get("v") if row.value else None))
             row.value, row.updated_by, row.updated_at = {"v": value}, by, _now()
             s.merge(row)
 
@@ -672,8 +731,9 @@ class Store:
                 select(TruckAssignment).where(TruckAssignment.company == self.company,
                                               TruckAssignment.username == username)))
 
-    def set_trucks(self, username, vehicle_ids):
+    def set_trucks(self, username, vehicle_ids, note=None):
         with self.wlock, Session(self.engine) as s, s.begin():
+            self._note(s, note)
             for r in s.scalars(select(TruckAssignment).where(TruckAssignment.company == self.company,
                                               TruckAssignment.username == username)):
                 s.delete(r)
@@ -824,7 +884,8 @@ class Store:
             logs = [dict(e) for e in world.log if e["id"] > self._last_log]
             auton = [dict(e) for e in getattr(world, "autonomy_events", ()) if e["id"] > self._last_aut]
             reps = [dict(e) for e in getattr(world, "report_events", ()) if e["id"] > self._last_rep]
-            dropped = self._open_appr - world.approvals.keys()       # taken off the list with their order or vehicle
+            notes = list(getattr(world, "audit_events", ()))
+            dropped = self._open_appr - world.approvals.keys()      # taken off the list with their order or vehicle
             plans = {pid: (dict(p), _fingerprint(p)) for pid, p in world.service_plans.items()}
             sim, parts, routes = world.sim, {}, {}
             if self.epoch:
@@ -837,7 +898,7 @@ class Store:
         old_plans = [pid for pid in self._seen_plans if pid not in plans]
         moved = parts or new_routes or old_routes or (world.SIMULATED and sim != self._sim) \
             or time.monotonic() - self._beat > BEAT_S
-        if not (orders or apprs or logs or auton or reps or dropped or forget or settings or new_plans or old_plans
+        if not (orders or apprs or logs or auton or reps or notes or dropped or forget or settings or new_plans or old_plans
                 or (self.epoch and moved)):
             self.still_mine()
             return 0
@@ -895,6 +956,11 @@ class Store:
                 s.add(ReportEvent(company=self.company, run=self.run, week=week, metric=e["metric"], value=float(e["value"]),
                                   detail=json.loads(_fingerprint(e.get("detail") or {})), sample=bool(e.get("sample", True)),
                                   sim_time=e.get("sim", ""), created_at=now))
+            for e in notes:
+                self._note(s, e)
+        if notes:                            # saved: only now they leave the world, so a failed save tries them again
+            with world.lock:
+                del world.audit_events[:len(notes)]
         self._seen_plans = {pid: fp for pid, (_, fp) in plans.items()}
         self._parts |= parts
         for k in old_routes:
@@ -973,9 +1039,9 @@ class Store:
             r = s.get(Order, (self.company, order_id))
             return None if r is None else {c.name: getattr(r, c.name) for c in Order.__table__.columns}
 
-    def create_invoice(self, order_id, company, build, by=None):
+    def create_invoice(self, order_id, company, build, by=None, note=None):
         """(invoice, created). The order's invoice if it already has one (same number every time); otherwise the
-        company's next number: build(seq) -> invoice dict with "number"."""
+        company's next number: build(seq) -> invoice dict with "number". note(invoice): for the audit log."""
         with self.wlock, Session(self.engine) as s, s.begin():
             old = s.scalars(select(Invoice).where(Invoice.company == company, Invoice.order_id == order_id)).first()
             if old is not None:
@@ -984,6 +1050,7 @@ class Store:
             inv = build(seq)
             s.add(Invoice(number=inv["number"], company=company, seq=seq, order_id=order_id, data=inv,
                           created_by=by, created_at=_now()))
+            self._note(s, note and note(inv))
             return inv, True
 
     def invoices(self, company, limit=200):
@@ -1098,9 +1165,10 @@ class Store:
         with Session(self.engine) as s:
             return set(s.scalars(select(t.key).where(t.company == self.company)))
 
-    def save_import(self, iid, kind, filename, fuel, readings, duplicates, refused, sample, by=None):
+    def save_import(self, iid, kind, filename, fuel, readings, duplicates, refused, sample, by=None, note=None):
         """One file, all in one transaction. Rows that are there already (two people import the same file at the same
-        moment) are skipped. Returns the import as in imports(), or None if nothing was new."""
+        moment) are skipped. Returns the import as in imports(), or None if nothing was new. note(import): for the
+        audit log, also in undo_import."""
         insert = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert
         with self.wlock, Session(self.engine) as s, s.begin():
             added = {}
@@ -1116,6 +1184,7 @@ class Store:
             x = FileImport(company=self.company, id=iid, kind=kind, filename=filename, rows=n, refused=refused, sample=sample,
                            duplicates=duplicates + wanted - n, created_by=by, created_at=_now())
             s.add(x)
+            self._note(s, note and note(self._import_dict(x)))
             return self._import_dict(x)
 
     @staticmethod
@@ -1127,7 +1196,7 @@ class Store:
             return [self._import_dict(x) for x in s.scalars(select(FileImport).where(FileImport.company == self.company)
                                                             .order_by(FileImport.created_at.desc(), FileImport.id).limit(limit))]
 
-    def undo_import(self, iid, by=None):
+    def undo_import(self, iid, by=None, note=None):
         """Delete the rows of one import. Returns (the import, its vehicles with an odometer reading), or None if there is
         no such import or it is undone already."""
         def mine(t):
@@ -1140,6 +1209,7 @@ class Store:
             for t in (FuelTransaction, OdometerReading):
                 s.execute(delete(t).where(*mine(t)))
             x.undone_by, x.undone_at = by, _now()
+            self._note(s, note and note(self._import_dict(x)))
             return self._import_dict(x), vehicles
 
     def fuel(self, start, end, vehicle=None):

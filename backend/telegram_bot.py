@@ -49,7 +49,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 
-from . import auth, photos
+from . import audit, auth, photos
 from .sim import MOVING, World, clock_str
 from .telegram_texts import EN, LANGS, TEXTS, language
 from .trackers.base import Reading, number
@@ -472,6 +472,7 @@ class Bot:
             lang = language(m.code)                                      # the daily summary has no language_code
         if lang:
             self._set_lang(user["username"], lang)
+        self.store.add_audit(audit.note(user, "telegram.connect", user["username"]))
         self.w.add_log("Fleet manager", f"{user['name']} connected Telegram.", "info")
         self._save()
         t = TEXTS[self._lang(m, user)]

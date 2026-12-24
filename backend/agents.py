@@ -87,6 +87,7 @@ class AgentTeam:
         label = next((o["label"] for o in a["options"] if o["id"] == option_id), option_id)
         w.add_log("Fleet manager", f"{'Approved' if approved else 'Rejected'} by {who}: {a['title']} -> {label}",
                   "approval")
+        w.audit(by, "approval.approved" if approved else "approval.rejected", appr_id, f"{a['title']} -> {label}")
         if option_id:
             w.apply_approved(appr_id, run_task, w, a["apply"], option_id)     # actions it records count as approved
         return {"ok": True, "decided_by": who}

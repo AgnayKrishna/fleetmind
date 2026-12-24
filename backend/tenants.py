@@ -6,7 +6,7 @@ import os
 import re
 import threading
 
-from . import ai, auth, fuel_service, quotes, setup_import, snapshot, tracking
+from . import ai, audit, auth, fuel_service, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
 from .db import DEFAULT_COMPANY
 from .sim import World
@@ -118,9 +118,10 @@ class Tenant:
         most, own = ai.default_cap(), self.settings()["ai_daily_cap_usd"]
         return most if own is None else min(ai.checked_cap(own), most)
 
-    def set_ask_first(self, kinds, who):
+    def set_ask_first(self, kinds, who, user=None):
+        """user: who did it, for the audit log."""
         kinds = sorted(set(kinds))
-        self.store.set_setting("ask_first", kinds, by=who)
+        self.store.set_setting("ask_first", kinds, by=who, note=user and audit.setting(user, "ask_first", kinds))
         self.world.ask_first_kinds = set(kinds)
 
     def admin_name(self):
@@ -194,13 +195,13 @@ class Tenants:
         for t in self.all():
             t.stop()
 
-    def create(self, name, mode):
+    def create(self, name, mode, note=None):
         """A new company, started. The id comes from the name: "SIA Ātrais Ceļš" -> sia-atrais-cels."""
         if mode not in MODES:
             raise ValueError("mode must be simulation or live")
         base = slug(name)
         with self._lock:
-            info = next(filter(None, (self.store.add_company(f"{base}-{n}" if n > 1 else base, name, mode)
+            info = next(filter(None, (self.store.add_company(f"{base}-{n}" if n > 1 else base, name, mode, note)
                                       for n in range(1, 1000))))
             t = self._t[info["id"]] = self._make(info)
         t.start()

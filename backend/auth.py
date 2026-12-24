@@ -70,7 +70,8 @@ PERMISSIONS = [
     ("POST", r"/api/companies/[^/]+/view", SUPER),        # which company support is looking at (read only)
     ("POST", r"/api/companies/[^/]+/admin", SUPER),       # a new company's first admin, or a locked-out admin's password
     ("GET", r"/api/ai/usage", SUPER),                     # what every company's AI use cost
-    ("GET", r"/api/ai/today", ADMIN),                     # their own company's use today, next to its limit
+    ("GET", r"/api/audit(?:\.csv)?", OPS),                # who did what: the admin's own company; staff: read only
+    ("GET", r"/api/ai/today", ADMIN),                    # their own company's use today, next to its limit
     ("GET", r"/api/settings", OPS | {"guest"}),   # superadmin: read only, for support
     ("POST", r"/api/settings", ADMIN),
     ("GET", r"/api/users", OPS),
@@ -347,11 +348,12 @@ class Sessions:
     def __init__(self, store):
         self.store, self._cache = store, {}      # token hash -> (logins version, read at, expires at, user)
 
-    def create(self, user):
-        """A new session's token, or None if the account was disabled or got another password in the meantime."""
+    def create(self, user, note=None):
+        """A new session's token, or None if the account was disabled or got another password in the meantime.
+        note: for the audit log, saved together with it."""
         token, now = secrets.token_urlsafe(32), time.time()
         ok = self.store.add_login(_hash(token), None if user["role"] == "guest" else user["username"], user["company"], now,
-                                  now + SESSION_TTL_S, user.get("password_hash"))
+                                  now + SESSION_TTL_S, user.get("password_hash"), note)
         return token if ok else None
 
     def get(self, token):
@@ -387,11 +389,11 @@ class Sessions:
         if token:
             self.store.end_session(_hash(token))
 
-    def drop_all(self, token):
+    def drop_all(self, token, note=None):
         """Log this session's user out everywhere. Guests share no account, so a guest only ends its own."""
         user = self.get(token)
         if user and user["role"] != "guest":
-            self.store.end_sessions(user["username"])
+            self.store.end_sessions(user["username"], note)
         else:
             self.drop(token)
 
