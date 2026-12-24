@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, auth, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import,
+from . import (ai, ai_log, auth, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import,
                telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
@@ -54,7 +54,7 @@ _load_dotenv()
 llm.init()
 tenants = Tenants(Store())
 demo = tenants.get(DEFAULT_COMPANY)       # the public demo company, also where guests look
-ai.plug_in(cap_of=tenants.ai_cap)         # before any company starts: its own daily AI cap, asked before every call
+ai.plug_in(ai_log.DbLedger(demo.store), tenants.ai_cap)      # before any company starts: the log and each daily AI cap
 gtm = GtmAgent(demo.world, demo.store)    # FleetMind's own sales outreach (super admin only)
 
 
@@ -1744,6 +1744,7 @@ def control(request: Request, c: ControlIn):
 
 # Fuel cards, mileage, service plans and "Back in use" (before the dashboard: that one takes every other address).
 app.include_router(fuel_service.router)
+app.include_router(ai_log.router)
 
 # Serve the dashboard from /docs when running locally.
 DOCS = Path(__file__).resolve().parent.parent / "docs"

@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
 import { Badge, Btn, Panel } from '@/components/fm'
+import { AiCosts } from '@/components/AiCosts'
 import { ConfirmDialog, FormDialog, TemporaryPasswordDialog, type NewPassword } from '@/components/Dialogs'
 
 interface Admin { username: string; name: string; status: string }
@@ -79,6 +80,7 @@ export function CompaniesPage() {
           </ul>
         </Panel>
       )}
+      <AiCosts />
 
       {creating && (
         <FormDialog title="New company" help="It starts with no users. Next you create its first admin." submit="Create company" onClose={() => setCreating(false)}

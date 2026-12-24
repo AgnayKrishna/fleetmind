@@ -8,6 +8,7 @@ import { RATE_FIELDS } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel } from '@/components/fm'
+import { AiToday } from '@/components/AiCosts'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
 
@@ -142,6 +143,7 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
             onClick={() => save('ai', { ai_daily_cap_usd: Number(draft.ai_daily_cap_usd) }, Number(draft.ai_daily_cap_usd) ? 'Daily limit saved' : 'Claude is off for your company')}>
             Save limit</Btn>
         </div>
+        <AiToday cap={s.ai_daily_cap_usd} />
       </Section>
 
       <Section title="Telegram" help="Drivers can see their job and report progress; you get a daily summary. No prices or costs are sent.">

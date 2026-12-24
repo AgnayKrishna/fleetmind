@@ -69,6 +69,8 @@ PERMISSIONS = [
     ("POST", r"/api/companies", SUPER),                   # create one
     ("POST", r"/api/companies/[^/]+/view", SUPER),        # which company support is looking at (read only)
     ("POST", r"/api/companies/[^/]+/admin", SUPER),       # a new company's first admin, or a locked-out admin's password
+    ("GET", r"/api/ai/usage", SUPER),                     # what every company's AI use cost
+    ("GET", r"/api/ai/today", ADMIN),                     # their own company's use today, next to its limit
     ("GET", r"/api/settings", OPS | {"guest"}),   # superadmin: read only, for support
     ("POST", r"/api/settings", ADMIN),
     ("GET", r"/api/users", OPS),

@@ -394,6 +394,33 @@ class ServicePlan(Base):
     updated_at: Mapped[str] = mapped_column(String(32))
 
 
+class AiCall(Base):
+    """One call to Claude and what it cost (backend/ai_log.py). Never the prompt or the answer."""
+    __tablename__ = "ai_calls"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    company: Mapped[str] = mapped_column(String(64))
+    day: Mapped[str] = mapped_column(String(10))          # in Riga: the day it counts for
+    at: Mapped[float] = mapped_column(Float)              # seconds since 1970
+    reason: Mapped[str] = mapped_column(String(64))       # breakdown | urgent_order | order message | chat | sales draft
+    model: Mapped[str] = mapped_column(String(80))
+    input_tokens: Mapped[int] = mapped_column(Integer)
+    output_tokens: Mapped[int] = mapped_column(Integer)
+    cost_usd: Mapped[float] = mapped_column(Float)
+    ms: Mapped[int] = mapped_column(Integer)
+    outcome: Mapped[str] = mapped_column(String(16))      # open | used | rejected | refused | timeout | error | cap
+    why: Mapped[str | None] = mapped_column(String(200), nullable=True)      # our own words, never the model's
+    __table_args__ = (Index("ix_ai_calls_company_day", "company", "day"), Index("ix_ai_calls_day", "day"))
+
+
+class AiDay(Base):
+    """What a company's calls of one day cost, with those still running at their highest possible cost. One row, so that
+    checking the daily cap and adding to it is one UPDATE, also with two processes."""
+    __tablename__ = "ai_days"
+    company: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    spent_usd: Mapped[float] = mapped_column(Float)
+
+
 PLAN_FIELDS = ("name", "every_km", "every_months", "due_date", "last_km", "last_date", "warn_km", "warn_days", "updated_by",
                "updated_at")
 
