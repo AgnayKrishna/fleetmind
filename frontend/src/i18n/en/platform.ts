@@ -5,7 +5,7 @@ const calls = (n: number) => en(n, 'call', 'calls')
 
 export const platform = {
   health: { ok: 'Healthy', watch: 'Watch', act: 'Act now', trial: 'Trial' },
-  plan: { Full: 'Full', 'On Mapon': 'On Mapon', Trial: 'Trial', Founding: 'Founding', Demo: 'Demo' }, phoneApp: 'Phone app',
+  plan: { Full: 'Full', Mapon: 'On Mapon', Trial: 'Trial', Founding: 'Founding', Demo: 'Demo' }, phoneApp: 'Phone app',
   noKey: 'No key set', ready: 'Ready, no routes yet', standby: 'Standby', okFailed: (ok: number, failed: number) => `${ok} ok, ${failed} failed`,
   totals: 'Platform totals',
   tile: {

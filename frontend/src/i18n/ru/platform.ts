@@ -6,7 +6,7 @@ const calls = (n: number) => ru(n, 'вызов', 'вызова', 'вызовов
 
 export const platform: typeof EN = {
   health: { ok: 'В порядке', watch: 'Под наблюдением', act: 'Срочно', trial: 'Пробный' },
-  plan: { Full: 'Полный', 'On Mapon': 'С Mapon', Trial: 'Пробный', Founding: 'Первые клиенты', Demo: 'Демо' }, phoneApp: 'Приложение в телефоне',
+  plan: { Full: 'Полный', Mapon: 'С Mapon', Trial: 'Пробный', Founding: 'Первые клиенты', Demo: 'Демо' }, phoneApp: 'Приложение в телефоне',
   noKey: 'Ключ не задан', ready: 'Готов, маршрутов ещё нет', standby: 'В резерве', okFailed: (ok, failed) => `успешно ${ok}, с ошибкой ${failed}`,
   totals: 'Итоги платформы',
   tile: {

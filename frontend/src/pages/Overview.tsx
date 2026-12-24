@@ -26,9 +26,9 @@ interface CompanyRow {
 // Made-up customers so the table shows what a real platform looks like. Labelled "Sample data".
 const SAMPLE_COMPANIES: CompanyRow[] = [
   { name: 'Kurzeme Logistika', city: 'Liepaja', users: 4, plan: 'Full', vehicles: 22, monthly: 770, source: 'Mapon API', decisions: 98, ai: 33, health: 'ok', sample: true },
-  { name: 'Daugava Trans', city: 'Daugavpils', users: 3, plan: 'On Mapon', vehicles: 18, monthly: 450, source: 'Mapon API', decisions: 61, ai: 22, health: 'watch', sample: true },
-  { name: 'Vidzeme Piegade', city: 'Valmiera', users: 2, plan: 'Full', vehicles: 9, monthly: 315, source: 'Phone app', decisions: 40, ai: 12, health: 'ok', sample: true },
-  { name: 'Riga Fresh Vans', city: 'Riga', users: 3, plan: 'Trial', vehicles: 12, monthly: 0, source: 'Phone app', decisions: 55, ai: 9, health: 'trial', sample: true },
+  { name: 'Daugava Trans', city: 'Daugavpils', users: 3, plan: 'Mapon', vehicles: 18, monthly: 450, source: 'Mapon API', decisions: 61, ai: 22, health: 'watch', sample: true },
+  { name: 'Vidzeme Piegade', city: 'Valmiera', users: 2, plan: 'Full', vehicles: 9, monthly: 315, source: 'phone', decisions: 40, ai: 12, health: 'ok', sample: true },
+  { name: 'Riga Fresh Vans', city: 'Riga', users: 3, plan: 'Trial', vehicles: 12, monthly: 0, source: 'phone', decisions: 55, ai: 9, health: 'trial', sample: true },
   { name: 'Ogre Buvmateriali', city: 'Ogre', users: 2, plan: 'Founding', vehicles: 14, monthly: 350, source: 'Navirec API', decisions: 47, ai: 15, health: 'ok', sample: true },
 ]
 
@@ -142,7 +142,7 @@ export function OverviewPage({ state }: { state: FleetState }) {
                   <span role="cell"><span className={cn('rounded-full px-2 py-0.5 text-[12px] font-bold', r.plan === 'Founding' ? 'bg-amber-tint text-amber-text' : r.plan === 'Trial' ? 'bg-load-tint text-load-text' : 'bg-chip')}>{pick(m.plan, r.plan) ?? r.plan}</span></span>
                   <span role="cell" className="font-bold">{r.vehicles}</span>
                   <span role="cell">{eur(r.monthly)}</span>
-                  <span role="cell">{r.source === 'Phone app' ? m.phoneApp : r.source}</span>
+                  <span role="cell">{r.source === 'phone' ? m.phoneApp : r.source}</span>
                   <span role="cell">{r.decisions}</span>
                   <span role="cell">{typeof r.ai === 'number' ? euro(r.ai) : r.ai}</span>
                   <span role="cell"><span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-bold" style={{ background: h.tint, color: h.text }}>

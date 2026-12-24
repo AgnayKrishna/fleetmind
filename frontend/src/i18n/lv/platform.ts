@@ -6,7 +6,7 @@ const calls = (n: number) => lv(n, 'izsaukums', 'izsaukumi', 'izsaukumu')
 
 export const platform: typeof EN = {
   health: { ok: 'Kārtībā', watch: 'Jāpieskata', act: 'Rīkojieties', trial: 'Izmēģinājums' },
-  plan: { Full: 'Pilnais', 'On Mapon': 'Ar Mapon', Trial: 'Izmēģinājums', Founding: 'Pirmie klienti', Demo: 'Demonstrācija' }, phoneApp: 'Telefona lietotne',
+  plan: { Full: 'Pilnais', Mapon: 'Ar Mapon', Trial: 'Izmēģinājums', Founding: 'Pirmie klienti', Demo: 'Demonstrācija' }, phoneApp: 'Telefona lietotne',
   noKey: 'Atslēga nav iestatīta', ready: 'Gatavs, maršrutu vēl nav', standby: 'Rezervē', okFailed: (ok, failed) => `izdevās ${ok}, neizdevās ${failed}`,
   totals: 'Platformas kopsavilkums',
   tile: {
