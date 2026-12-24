@@ -109,8 +109,8 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Claude API for exceptions: breakdowns, conflicts, messy orders. Checked output, a timeout, a cost cap, and rules as fallback. The model can only raise risk, never lower it.
 - [x] Treat text from customers, drivers and files as data, never as instructions. Add tests with hostile text.
 - [ ] Log each AI call with company, model, tokens, cost and reason. Show the cost to the super admin.
-- [ ] Telegram bot: link by one-time code, today's job, arrived, loaded, delivered, photo, problem, break, live location. LV, RU, EN.
-- [ ] Bot safety: only linked drivers, only their own jobs, repeated taps do nothing twice.
+- [x] Telegram bot: link by one-time code, today's job, arrived, loaded, delivered, photo, problem, break, live location. LV, RU, EN.
+- [x] Bot safety: only linked drivers, only their own jobs, repeated taps do nothing twice.
 
 ## Block 4: safety and running it
 
