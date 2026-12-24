@@ -21,8 +21,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, ai_log, audit, auth, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed, services, setup_import,
-               telegram_bot, tracking, whatif)
+from . import (ai, ai_log, audit, auth, backup, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed,
+               services, setup_import, telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
@@ -94,6 +94,7 @@ gtm.start()   # drafts only leads that have no saved draft yet
 
 @asynccontextmanager
 async def lifespan(_app):
+    backup.start()                              # a daily database backup, only with BACKUP_ENABLED=1
     yield
     await run_in_threadpool(tenants.stop)       # a clean shutdown (SIGTERM, Ctrl+C) saves everything one last time
 

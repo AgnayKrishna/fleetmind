@@ -11,6 +11,7 @@ backend/*.tmp
 backend/fleetmind.db*
 backend/route_cache.json
 backend/photos/
+backend/backups/
 
 nightly_logs/
 

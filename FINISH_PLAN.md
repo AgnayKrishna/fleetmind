@@ -115,10 +115,11 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 ## Block 4: safety and running it
 
 - [ ] Audit log of who did what, for logins, users, settings, money, approvals, AI actions and exports.
-- [ ] Daily backup, and a tested restore into an empty database with the steps written down.
+- [x] Daily backup, and a tested restore into an empty database with the steps written down.
 - [ ] Data retention job, plus export and delete for one company and for one driver.
 - [ ] Security review by a fresh session that did not write the code: logins, roles, separation, uploads, CSRF, headers, outdated packages, secrets. Fix what it finds and add tests.
-  First review done and fixed (24 Dec). Left: Python package audit, and a second look at what was merged after it.
+  First review done and fixed (24 Dec). Python package audit done (24 Dec, against osv.dev): nothing the app
+  can reach. Left: a second look at what was merged after the first review.
 - [ ] Error logging without personal data, a health check that tests the database, and an admin status page.
 - [ ] Load test: 5 companies with 100 vehicles each for 10 minutes. Record speed and memory, fix the worst problem.
 - [x] Drafts of a privacy notice, driver information sheet and data processing agreement, marked "Draft, needs a lawyer".

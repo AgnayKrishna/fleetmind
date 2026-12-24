@@ -1082,3 +1082,14 @@ Newest at the bottom.
   Also: size limits, security headers, forged addresses, locking others out, one driver's queue sent as another's.
   **Before deploying:** set every `FLEETMIND_PW_*` on the host, or those demo accounts can't sign in there.
   Not checked: outdated Python packages (`pip-audit` could not be installed). npm: 0 known holes.
+
+## 2026-12-24, finish plan: fifth run
+
+**Done**
+- Python packages checked against the public OSV database (58 installed). One finding, in Pillow 13.0.0 (its ImageMath
+  division); there is no fixed version yet, and FleetMind never uses that function. The other findings are in the
+  installer `pip` 25.0.1 on this PC, not in the app: update it when convenient.
+- Daily backup and a restore into an empty database (steps and a restore drill in DEPLOY.md). Tested with SQLite, a local
+  PostgreSQL and a fake bucket, not with a hosted database or a real bucket. It is off until `BACKUP_ENABLED=1`.
+  **For the owner:** photos are not in it (turn on bucket versioning), the files are not encrypted by FleetMind, and
+  `TRACKER_KEY_SECRET` must be kept somewhere else. Do the drill once before real use.
