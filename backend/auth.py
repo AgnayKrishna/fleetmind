@@ -115,7 +115,7 @@ PERMISSIONS = [
     ("POST", r"/api/driver/telegram/(?:code|disconnect)", DRIVER),
     ("POST", r"/api/driver/action", DRIVER),
     ("POST", r"/api/driver/problem", DRIVER),
-    ("POST", r"/api/driver/photo", DRIVER),               # delivery photo (checked, kept on the server's disk)
+    ("POST", r"/api/driver/photo", DRIVER),               # delivery photo (checked, kept in the photo store)
     ("GET", r"/api/orders/[^/]+/photos/[0-9a-f]+", DISPATCH),   # the photos on an order: admin and dispatchers
 ]
 
@@ -132,6 +132,7 @@ DEFAULT_SETTINGS = {"approval_limit_eur": 300, "company_name": "Baltic Freight (
                     "ask_first": [],     # AI action kinds that need approval ("Ask me first next time")
                     # company details (Settings page; printed on invoices)
                     "company_address": "", "company_reg_no": "", "company_vat_no": "",
+                    "ai_daily_cap_usd": None,     # Claude for exceptions: None = AI_DAILY_CAP_USD, 0 = off
                     "location_days": 90,      # live GPS: how long the location history is kept
                     # Telegram for this company: on/off and the admin's daily summary time (UTC). The bot itself
                     # only runs when the server has TELEGRAM_ENABLED and TELEGRAM_BOT_TOKEN.
@@ -289,7 +290,7 @@ def new_password_error(new, current, username):
 _MONEY_NAMES = {"cost", "price", "prices", "revenue", "profit", "fuel_cost", "energy_cost", "repairs", "penalties",
                 "total_cost", "cost_per_km", "fuel_savings", "cost_delta", "economics", "target_margin_pct",
                 "margin_pct", "saving", "savings", "rates", "loses_money"}
-_MONEY_SUFFIX = ("_eur", "_eur_l", "_eur_kwh", "_eur_h", "_eur_km")
+_MONEY_SUFFIX = ("_usd", "_eur", "_eur_l", "_eur_kwh", "_eur_h", "_eur_km")
 # "EUR 12.50", "€300", "EUR -4", "EUR 1.62/L", "300 EUR", "EUR {x} saved"
 _NUM = r"\d+(?:[.,\s]\d{3})*(?:[.,]\d+)?"
 _MONEY_TEXT = re.compile(rf"(?:EUR|€)\s?-?{_NUM}(?:\s?/\s?(?:L|kWh|km|h))?|{_NUM}\s?(?:EUR|€)")

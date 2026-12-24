@@ -1063,3 +1063,11 @@ Newest at the bottom.
 - A saved day that can't be read never stops the app: it is kept in the database, and the orders table is used instead.
 - One test hung and blocked the full run for 15 minutes. A test that hangs now fails after 3 minutes and shows where.
 - The secret scan allows two made-up test passwords by exact value, because an old commit on `nightly` holds them.
+
+## 2026-12-24, finish plan: fourth run
+
+**Done and in `nightly`**
+- Photos: private bucket when `S3_*` is set, opened through 5-minute links; otherwise the disk, as before.
+- Claude for exceptions is connected: a daily limit per company in Settings (0 = off), the rules decide everything else.
+- Typed text and text from files is cleaned on every route and given to the model only as data.
+- Fixed: a restart test failed now and then, because the Windows clock moves in steps of 16 ms.
