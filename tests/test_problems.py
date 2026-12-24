@@ -126,7 +126,9 @@ def client_for(username):
 def test_state_has_problems_for_every_dashboard_role():
     from backend.app import world
     with world.lock:
-        idle = next(x for x in world.vehicles.values() if x["status"] == "idle" and not x["job_id"])
+        # any vehicle: tests before this one may have left none idle in the shared world
+        idle = next(x for x in world.vehicles.values() if x["status"] != "broken")
+        before = {k: idle[k] for k in ("status", "fault", "phase_until")}
         idle["status"], idle["fault"], idle["phase_until"] = "broken", "Test fault", world.sim + 60
     try:
         for user in ("admin", "employee", "guest", "super"):
@@ -135,7 +137,7 @@ def test_state_has_problems_for_every_dashboard_role():
             assert p["fault"] == "Test fault" and p["fix"]["text"], user
     finally:
         with world.lock:
-            idle["status"], idle["fault"] = "idle", None
+            idle.update(before)
 
 
 def test_problem_cards_in_bundle():

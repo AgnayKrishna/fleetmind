@@ -12,7 +12,7 @@ import type { DriverHours, Gps, User } from '@/lib/types'
 import { PasswordForm } from '@/components/ChangePassword'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
-import { readQueue, sendQueue, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
+import { readQueue, sendQueue, splitQueue, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
 import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
 import { TelegramCard } from './TelegramCard'
 
@@ -79,7 +79,9 @@ export default function DriverApp() {
   const t = STRINGS[lang]
   const [d, setD] = useState<DriverView | null>(null)
   const [offline, setOffline] = useState(false)
-  const [queue, setQueue] = useState<Pending[]>(readQueue)
+  const [stored, setQueue] = useState<Pending[]>(readQueue)
+  const username = user?.username ?? ''
+  const queue = stored.filter(p => !p.user || p.user === username)        // not another driver's on the same phone
   const [screen, setScreen] = useState<'today' | 'delivery'>('today')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)   // null = form closed
@@ -109,23 +111,24 @@ export default function DriverApp() {
   const flush = useCallback(async (force = false) => {
     if (flushing.current) return
     const q = readQueue()
-    if (!q.length) return
+    const { mine, others } = splitQueue(q, username, Date.now())
+    if (!mine.length) return
     flushing.current = true
     try {
-      const left = await sendQueue(q, sendPhoto, async p => {
+      const left = await sendQueue(mine, sendPhoto, async p => {
         try { await api('/api/driver/action', { action: p.action, proof: p.proof }); toast.success(t.sent) }
-        catch (e) { if (e instanceof ApiError) toast.error(e.message); else throw e }      // refused: don't retry forever
+        catch (e) { if (e instanceof ApiError && e.status !== 401) toast.error(e.message); else throw e }      // refused: don't retry forever
       }, Date.now(), force)
-      const all = [...left, ...readQueue().slice(q.length)]        // and what was added meanwhile
+      const all = [...others, ...left, ...readQueue().slice(q.length)]        // and what was added meanwhile
       writeQueue(all)
       setQueue(all)
       if (force && unsentPhotos(left)) toast.error(t.photoFailed)
     } finally { flushing.current = false }
     refresh()
-  }, [refresh, t.sent, t.photoFailed])
+  }, [refresh, username, t.sent, t.photoFailed])
 
   function enqueue(p: Pending) {
-    if (writeQueue([...readQueue(), p])) toast.error(t.photoLost)
+    if (writeQueue([...readQueue(), { ...p, user: username }])) toast.error(t.photoLost)
     setQueue(readQueue())
   }
 

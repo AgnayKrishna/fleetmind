@@ -189,9 +189,26 @@ def demo_users(env=None):
 
 
 def public_demo(env=None):
-    """PUBLIC_DEMO=1 (true / yes / on): the site is public, so the login page shows no passwords."""
+    """PUBLIC_DEMO=1 (true / yes / on), or a server at Render or Railway: the site is public, so the login page shows no
+    passwords and the published default ones don't work (default_refused)."""
     env = os.environ if env is None else env
-    return (env.get("PUBLIC_DEMO") or "").strip().lower() in ("1", "true", "yes", "on")
+    return (env.get("PUBLIC_DEMO") or "").strip().lower() in ("1", "true", "yes", "on") \
+        or bool(env.get("RENDER") or env.get("RAILWAY_PROJECT_ID"))
+
+
+def default_refused(username, password, env=None):
+    """The default passwords in DEMO_USERS are public on GitHub: they never open an account on a public server, nor the
+    super admin while the PC is shared (share.bat sets DEMO_KEY). Set FLEETMIND_PW_... instead."""
+    env = os.environ if env is None else env
+    u = next((u for u in DEMO_USERS if u["username"] == username), None)
+    if u is None or password != u["password"]:
+        return False
+    return public_demo(env) or bool(not u.get("public", True) and (env.get("DEMO_KEY") or "").strip())
+
+
+def refused_defaults(env=None):
+    """The demo accounts that need a password of their own on this server."""
+    return [u["username"] for u in demo_users(env) if default_refused(u["username"], u["password"], env)]
 
 
 # ---------- login rate limit ----------
@@ -202,10 +219,13 @@ LOGIN_WINDOW_S = int(os.getenv("LOGIN_WINDOW_S", "300"))                  # ... 
 class LoginLimiter:
     """Counts failed sign-ins per client IP and per username in a sliding window. Once either is over the
     limit, every sign-in from that IP or for that username is refused (even with the right password) until
-    the window has passed. Good sign-ins don't count, so a class signing in from one university IP is fine."""
+    the window has passed. Good sign-ins don't count, so a class signing in from one university IP is fine.
+    Where a user signed in before, only that IP's own mistakes count: a stranger can't lock people out by typing wrong
+    passwords for their name."""
     def __init__(self, max_fails=LOGIN_FAILS_PER_WINDOW, window_s=LOGIN_WINDOW_S):
         self.max_fails, self.window_s = max_fails, window_s
         self._fails, self._lock = {}, threading.Lock()
+        self._known = {}         # (ip, username) of good sign-ins, the newest last
 
     def _recent(self, key, now):
         hits = [t for t in self._fails.get(key, ()) if now - t < self.window_s]
@@ -219,8 +239,10 @@ class LoginLimiter:
         """Seconds to wait before trying again; 0 = allowed now."""
         now = time.time() if now is None else now
         with self._lock:
-            wait = 0
-            for key in (("ip", ip), ("user", (username or "").strip().lower())):
+            wait, name = 0, (username or "").strip().lower()
+            for key in (("ip", ip), ("user", name)):
+                if key[0] == "user" and (ip, name) in self._known:
+                    continue
                 hits = self._recent(key, now)
                 if len(hits) >= self.max_fails:
                     wait = max(wait, int(hits[0] + self.window_s - now) + 1)
@@ -234,9 +256,18 @@ class LoginLimiter:
             if len(self._fails) > 10000:          # forget idle clients
                 self._fails = {k: v for k, v in self._fails.items() if v and now - v[-1] < self.window_s}
 
+    def succeeded(self, ip, username):
+        with self._lock:
+            key = (ip, (username or "").strip().lower())
+            self._known.pop(key, None)
+            self._known[key] = True
+            if len(self._known) > 10000:
+                del self._known[next(iter(self._known))]
+
     def reset(self):
         with self._lock:
             self._fails.clear()
+            self._known.clear()
 
 
 SESSION_TTL_S = 12 * 3600
@@ -261,6 +292,9 @@ def verify_password(pw, stored):
         return hmac.compare_digest(dk.hex(), digest)
     except (ValueError, AttributeError):
         return False
+
+
+NOBODY = hash_password(secrets.token_hex(16))      # checked when the username doesn't exist
 
 
 # ---------- accounts made by people (User management) ----------
