@@ -1082,3 +1082,10 @@ Newest at the bottom.
   Also: size limits, security headers, forged addresses, locking others out, one driver's queue sent as another's.
   **Before deploying:** set every `FLEETMIND_PW_*` on the host, or those demo accounts can't sign in there.
   Not checked: outdated Python packages (`pip-audit` could not be installed). npm: 0 known holes.
+
+## 2026-12-24, finish plan: fifth run
+
+**Done**
+- Python packages checked against the public OSV database (58 installed). One finding, in Pillow 13.0.0 (its ImageMath
+  division); there is no fixed version yet, and FleetMind never uses that function. The other findings are in the
+  installer `pip` 25.0.1 on this PC, not in the app: update it when convenient.
