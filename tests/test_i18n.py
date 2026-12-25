@@ -50,6 +50,7 @@ SAY = [
     # the activity log and the AI costs
     "role: driver; vehicle: LV-T02", "Dispatch Agent: Assigned J1005 to LV-T03 (approved).", "8000 kg, Riga -> Ventspils",
     "3 new, 0 updated, replaces the sample fleet", "the answer had an unusable cargo",
+    "deleted driver #01234567",
     "Jan Mar", "Something the list doesn't know. Not even this.",
 ]
 
@@ -112,7 +113,8 @@ def test_sentences_from_the_server_are_translated(texts):
     assert lv[8:13] == ["loma: vadītājs; auto: LV-T02", "Dispečeru aģents: J1005 piešķirts LV-T03 (apstiprināts).", "8000 kg, Riga -> Ventspils",
                         "jauni: 3, atjaunināti: 0, aizstāj parauga autoparku", "atbildē bija nederīgs lauks: krava"]
     assert ru[8] == "роль: водитель; машина: LV-T02" and ru[10] == "8000 кг, Riga -> Ventspils"
-    assert lv[13:] == ru[13:] == SAY[13:], "a name or an unknown sentence isn't touched"
+    assert (lv[13], ru[13]) == ("izdzēsts vadītājs Nr. 01234567", "удалённый водитель № 01234567")
+    assert lv[14:] == ru[14:] == SAY[14:], "a name or an unknown sentence isn't touched"
 
 
 def test_plurals_dates_and_money_follow_the_language(texts):

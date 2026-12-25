@@ -19,7 +19,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from . import backup, photos
-from .db import (AiCall, AiDay, Approval, AuditEntry, AutonomyEvent, Company, Decision, Login, Order, ReportEvent, Setting,
+from .db import (DEFAULT_COMPANY, AiCall, AiDay, Approval, AuditEntry, AutonomyEvent, Company, Decision, Login, Order, ReportEvent, Setting,
                  User, WorldPart, _now)
 from .tenants import UNDO_DAYS, UNDO_PART
 
@@ -169,10 +169,13 @@ def _telegram(store, now):
     for cid in linked:
         with store.wlock, Session(store.engine) as s, s.begin():
             people = set(s.scalars(select(User.username).where(User.company == cid, User.status == "active")))
+            # FleetMind's staff belong to no company: their language is kept in the first one (app._lang_home)
+            speak = people | set(s.scalars(select(User.username).where(User.company.is_(None), User.status == "active"))
+                                 if cid == DEFAULT_COMPANY else ())
             rows = {k: s.get(Setting, (cid, k), with_for_update=True) for k in ("telegram_links", "telegram_langs", "telegram_chats")}
             saved = {k: (r.value or {}).get("v") or {} for k, r in rows.items() if r}
             links = {c: u for c, u in saved.get("telegram_links", {}).items() if u in people}
-            good = {"telegram_links": links, "telegram_langs": {u: x for u, x in saved.get("telegram_langs", {}).items() if u in people},
+            good = {"telegram_links": links, "telegram_langs": {u: x for u, x in saved.get("telegram_langs", {}).items() if u in speak},
                     "telegram_chats": {c: x for c, x in saved.get("telegram_chats", {}).items() if c in links}}
             for k, v in saved.items():
                 if good[k] != v:
