@@ -1,6 +1,7 @@
 // Dispatcher home, "My shift" (design/reference/dispatcher-shift.reference.html): their assigned trucks,
 // Needs you with approvals up to their limit (bigger ones go to the company admin), and driver messages.
 import { MessageSquare } from 'lucide-react'
+import { t, tr } from '@/i18n'
 import { attention, doing, eur, hhmm, hmin, nextStopText, signalText, statusOf, VEHICLE_COLOR, type AttentionItem } from '@/lib/fleet'
 import type { Approval, DriverHours, FleetState, LogEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -10,14 +11,14 @@ import { ProblemDetails } from '@/components/NeedsYou'
 /** Driving-time co-pilot for one driver (EU 561/2006): left today, left this week, next stop. */
 function HoursLine({ h }: { h: DriverHours }) {
   const tone = h.level === 'ok' ? 'text-muted-ink' : h.level === 'soon' ? 'font-bold text-watch-text' : 'font-bold text-act-text'
-  const full = `Driving time (EU 561/2006): ${hmin(h.drive_left_today_min)} left today of ${hmin(h.daily_limit_min)}, `
-    + `${hmin(h.drive_left_week_min)} left this week${h.fortnight_binds ? ' (two-week 90 h limit)' : ''}. Next: ${nextStopText(h)}.`
-    + `${h.extensions_left ? ` ${h.extensions_left} 10 h day${h.extensions_left > 1 ? 's' : ''} left this week.` : ''}`
-    + ` Weekly rest due by ${h.weekly_rest.due_by_str}.${h.warning ? ` ${h.warning.text}` : ''}`
+  const a = t.activity
+  const full = `${a.hours(hmin(h.drive_left_today_min), hmin(h.daily_limit_min), hmin(h.drive_left_week_min))}${h.fortnight_binds ? ` ${a.fortnight}` : ''}. `
+    + `${a.next(nextStopText(h))}${h.extensions_left ? ` ${a.longDays(h.extensions_left)}` : ''}`
+    + ` ${a.weeklyRestBy(tr(h.weekly_rest.due_by_str))}${h.warning ? ` ${tr(h.warning.text)}` : ''}`
   return (
     <span className={cn('basis-full truncate pl-8 text-[12px]', tone)} title={full}>
-      {h.warning && h.level !== 'ok' ? h.warning.text
-        : `${hmin(h.drive_left_today_min)} left today · ${hmin(h.drive_left_week_min)} this week · ${nextStopText(h)}`}
+      {h.warning && h.level !== 'ok' ? tr(h.warning.text)
+        : `${a.hoursShort(hmin(h.drive_left_today_min), hmin(h.drive_left_week_min))} · ${nextStopText(h)}`}
     </span>
   )
 }
@@ -45,19 +46,19 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
 
   return (
     <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto lg:grid-cols-[320px_minmax(0,1fr)_340px] lg:overflow-visible xl:grid-cols-[360px_minmax(0,1fr)_380px]">
-      <Panel aria-label="My trucks" className="flex min-h-0 flex-col gap-2 rounded-[18px] bg-[var(--fm-solid)] p-[18px]">
+      <Panel aria-label={t.activity.myTrucks} className="flex min-h-0 flex-col gap-2 rounded-[18px] bg-[var(--fm-solid)] p-[18px]">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-[18px] font-extrabold">My trucks</h2>
-          <span className="text-[13px] text-muted-ink">{trucks.length} of {state.vehicles.length}</span>
+          <h2 className="text-[18px] font-extrabold">{t.activity.myTrucks}</h2>
+          <span className="text-[13px] text-muted-ink">{t.activity.trucksOf(trucks.length, state.vehicles.length)}</span>
         </div>
-        <p className="mb-1.5 text-[13px] text-muted-ink">Assigned to you. Ask {admin} to change them.</p>
+        <p className="mb-1.5 text-[13px] text-muted-ink">{t.activity.assignedToYou(admin)}</p>
         <ul className="scroll-thin -mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1">
-          {trucks.length === 0 && <li className="py-3 text-[13px] text-muted-ink">No trucks assigned to you yet.</li>}
+          {trucks.length === 0 && <li className="py-3 text-[13px] text-muted-ink">{t.activity.noTrucks}</li>}
           {trucks.map(v => {
             const st = statusOf(v)
             return (
               <li key={v.id} className={cn('group flex items-center rounded-[10px] hover:bg-chip', st === 'act' && 'bg-[color-mix(in_srgb,var(--fm-act-tint)_55%,transparent)]')}>
-                <button onClick={() => onSelectVehicle(v.id)} title={`Show ${v.id} on the map`}
+                <button onClick={() => onSelectVehicle(v.id)} title={t.fleet.showOnMap(v.id)}
                   className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-[10px] px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-amber">
                   <span className="h-3 w-[22px] shrink-0 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.15)]" style={{ background: VEHICLE_COLOR[v.type] }} />
                   <span className="w-16 shrink-0 text-[14px] font-extrabold">{v.id}</span>
@@ -67,7 +68,7 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
                   <StatusChip status={st} />
                   {v.hours && <HoursLine h={v.hours} />}
                 </button>
-                <button onClick={() => onMessage(v.id)} aria-label={`Message ${v.driver} (${v.id})`} title={`Message ${v.driver}`}
+                <button onClick={() => onMessage(v.id)} aria-label={t.activity.messageTo(`${v.driver} (${v.id})`)} title={t.activity.messageTo(v.driver)}
                   className="mr-1 flex size-9 shrink-0 items-center justify-center rounded-[10px] text-muted-ink hover:bg-chip hover:text-ink focus-visible:outline-2 focus-visible:outline-amber">
                   <MessageSquare className="size-4" />
                 </button>
@@ -77,34 +78,34 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
         </ul>
       </Panel>
 
-      <Panel aria-label="Needs you" className="flex min-h-0 flex-col gap-3 rounded-[18px] bg-[var(--fm-solid)] p-5">
+      <Panel aria-label={t.map.needsYou} className="flex min-h-0 flex-col gap-3 rounded-[18px] bg-[var(--fm-solid)] p-5">
         <div>
-          <h1 className="text-[22px] font-extrabold">Needs you</h1>
+          <h1 className="text-[22px] font-extrabold">{t.map.needsYou}</h1>
           <p className="mt-1 text-[14px] text-muted-ink">
-            {limit != null ? `You can approve changes up to ${eur(limit)} cost impact. Bigger ones go to ${admin}, the company admin.`
-              : 'Decisions for a person, one clear button each.'}
+            {limit != null ? t.activity.limit(eur(limit), admin)
+              : t.activity.noLimit}
           </p>
         </div>
         <div className="scroll-thin -mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 pb-1">
           {approvals.length === 0 && others.length === 0 && (
-            <p className="rounded-[14px] bg-chip p-4 text-[14px]"><b>All clear on your trucks.</b> <span className="text-muted-ink">Low-risk decisions are applied by the AI team.</span></p>
+            <p className="rounded-[14px] bg-chip p-4 text-[14px]"><b>{t.activity.clearTrucks}</b> <span className="text-muted-ink">{t.activity.clearText}</span></p>
           )}
           {approvals.map((a, i) => {
             const pick = a.options.find(o => o.id === a.recommended)
             return (
               <article key={a.id} className={cn('rounded-[14px] p-4', i === 0 ? 'bg-[var(--fm-solid)] shadow-[inset_0_0_0_2px_var(--fm-act)]' : 'bg-chip')}>
                 <div className="flex justify-between gap-3">
-                  <div className="text-[16px] font-extrabold">{a.title}</div>
+                  <div className="text-[16px] font-extrabold">{tr(a.title)}</div>
                   <span className="text-[12px] whitespace-nowrap text-muted-ink">{hhmm(a.created)}</span>
                 </div>
-                <p className="mt-1.5 text-[14px] leading-[1.5] text-[var(--fm-park-text)]">{a.summary}</p>
+                <p className="mt-1.5 text-[14px] leading-[1.5] text-[var(--fm-park-text)]">{tr(a.summary)}</p>
                 <p className={cn('mt-2 text-[13px] font-bold', a.can_decide ? 'text-good-text' : 'text-watch-text')}>
-                  {a.can_decide ? (a.cost_eur != null ? `Cost impact ${eur(a.cost_eur)}, within your limit` : 'Within your limit')
-                    : a.blocked_reason ?? `Sent to ${admin} for approval`}
+                  {a.can_decide ? (a.cost_eur != null ? t.activity.costWithin(eur(a.cost_eur)) : t.activity.within)
+                    : a.blocked_reason ? tr(a.blocked_reason) : t.activity.sentTo(admin)}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {a.can_decide && <Btn tone="primary" onClick={() => onReview(a)}>{pick ? pick.label : 'Review'}</Btn>}
-                  <Btn tone="outline" onClick={() => onReview(a)}>{a.can_decide ? 'See other options' : 'View'}</Btn>
+                  {a.can_decide && <Btn tone="primary" className="py-2 whitespace-normal" onClick={() => onReview(a)}>{pick ? tr(pick.label) : t.map.review}</Btn>}
+                  <Btn tone="outline" onClick={() => onReview(a)}>{a.can_decide ? t.activity.otherOptions : t.map.view}</Btn>
                 </div>
               </article>
             )
@@ -124,25 +125,25 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
         </div>
       </Panel>
 
-      <Panel aria-label="Driver messages" className="flex min-h-0 flex-col gap-2.5 rounded-[18px] bg-[var(--fm-solid)] p-[18px]">
+      <Panel aria-label={t.activity.messages} className="flex min-h-0 flex-col gap-2.5 rounded-[18px] bg-[var(--fm-solid)] p-[18px]">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-[18px] font-extrabold">Driver messages</h2>
-          <span className="text-[13px] text-muted-ink">your trucks</span>
+          <h2 className="text-[18px] font-extrabold">{t.activity.messages}</h2>
+          <span className="text-[13px] text-muted-ink">{t.activity.yourTrucks}</span>
         </div>
-        <p className="text-[12px] text-muted-ink">Messages you sent and problems drivers reported from their phone page or Telegram.</p>
+        <p className="text-[12px] text-muted-ink">{t.activity.messagesHelp}</p>
         <ul className="scroll-thin flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
-          {msgs.length === 0 && <li className="text-[13px] text-muted-ink">No messages yet this shift.</li>}
+          {msgs.length === 0 && <li className="text-[13px] text-muted-ink">{t.activity.noMessages}</li>}
           {msgs.map(m => {
             const problem = m.text.includes('reported a problem')
             return (
               <li key={m.id} className={cn('rounded-[12px] p-3', problem ? 'bg-act-tint' : 'bg-chip')}>
-                <div className="flex justify-between text-[13px]"><b>{problem ? 'Driver report' : 'You sent'}</b><span className="text-muted-ink">{hhmm(m.t)}</span></div>
-                <p className="mt-1 text-[14px]">{m.text}</p>
+                <div className="flex justify-between text-[13px]"><b>{problem ? t.activity.report : t.activity.youSent}</b><span className="text-muted-ink">{hhmm(m.t)}</span></div>
+                <p className="mt-1 text-[14px]">{tr(m.text)}</p>
               </li>
             )
           })}
         </ul>
-        <p className="text-[12px] text-muted-ink">To message a driver, use the speech bubble next to their truck.</p>
+        <p className="text-[12px] text-muted-ink">{t.activity.messageHow}</p>
       </Panel>
     </div>
   )

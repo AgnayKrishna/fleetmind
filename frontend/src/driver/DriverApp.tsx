@@ -5,15 +5,17 @@
 // wait on the phone and send when there is signal. The server checks the job state again every time.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Camera, ChevronLeft, Navigation, WifiOff } from 'lucide-react'
+import { LOCALE, tr, useLang, type Lang } from '@/i18n'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
-import { api, ApiError, logout, logoutAll, me, onLoginRequired } from '@/lib/api'
+import { api, ApiError, logout, logoutAll, me, onLoginRequired, setLanguage } from '@/lib/api'
 import type { DriverHours, Gps, User } from '@/lib/types'
 import { PasswordForm } from '@/components/ChangePassword'
+import { LangSwitch } from '@/components/fm'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
 import { readQueue, sendQueue, splitQueue, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
-import { LANGS, LOCALE, savedLang, STRINGS, type Lang } from './i18n'
+import { STRINGS } from './i18n'
 import { TelegramCard } from './TelegramCard'
 
 interface DriverView {
@@ -31,10 +33,10 @@ interface DriverView {
 }
 
 /** " (+2 d)" when the weekly rest is due on a later sim day than now ("Day 3 14:00" vs "Day 1 06:20"). */
-function dayDiff(dueBy: number, clock: string) {
+function dayDiff(dueBy: number, clock: string, t: typeof STRINGS.en) {
   const today = Number(/^Day (\d+)/.exec(clock)?.[1] ?? 0)
   const due = Math.floor(dueBy / 1440) + 1
-  return due > today ? ` (+${due - today} d)` : ''
+  return due > today ? ` (+${due - today} ${t.dayUnit})` : ''
 }
 
 /** A photo on the delivery screen. waiting: no signal; failed: the server couldn't save it now; refused: it doesn't take it. */
@@ -75,7 +77,7 @@ const hm = (h: number, t: typeof STRINGS.en) => `${Math.floor(h)} ${t.hoursUnit}
 export default function DriverApp() {
   const [user, setUser] = useState<User | null>(null)
   const [booting, setBooting] = useState(true)
-  const [lang, setLangState] = useState<Lang>(savedLang)
+  const lang = useLang()
   const t = STRINGS[lang]
   const [d, setD] = useState<DriverView | null>(null)
   const [offline, setOffline] = useState(false)
@@ -90,8 +92,7 @@ export default function DriverApp() {
   const [telegram, setTelegram] = useState(false)
   const flushing = useRef(false)
 
-  useEffect(() => { document.documentElement.lang = lang }, [lang])
-  const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem('fmLang', l) } catch { /* not kept */ } }
+  const setLang = async (l: Lang) => { if (await setLanguage(l, user) !== 'ok') toast.error(STRINGS[l].langNotSaved) }
 
   useEffect(() => {
     me().then(u => { setUser(u); setBooting(false) })
@@ -190,15 +191,7 @@ export default function DriverApp() {
     )
   }
 
-  const langBtn = (
-    <div className="flex gap-1" role="group" aria-label="Language">
-      {LANGS.map(l => (
-        <button key={l} onClick={() => setLang(l)} aria-pressed={lang === l}
-          className={cn('h-[34px] min-w-[40px] rounded-full border px-2.5 text-[13px] font-extrabold uppercase',
-            lang === l ? 'border-ink bg-ink text-[var(--fm-solid)]' : 'border-line bg-[var(--fm-solid)] text-ink')}>{l}</button>
-      ))}
-    </div>
-  )
+  const langBtn = <LangSwitch lang={lang} onChange={setLang} label={t.language} className="shrink-0" />
 
   if (user.must_change_password || askPassword) {
     const forced = !!user.must_change_password
@@ -238,11 +231,11 @@ export default function DriverApp() {
     : d.allowed.arrived ? { label: t.arrived, run: () => act('arrived') } : null
 
   const later: { what: string; note: string }[] = []
-  if (j && ['assigned', 'loading'].includes(j.status) && v.status !== 'unloading') later.push({ what: `${t.deliverTo} ${place(j.dropoff)}`, note: `${t.arriveBy} ${j.deadline} · ${t.photosSignature}` })
+  if (j && ['assigned', 'loading'].includes(j.status) && v.status !== 'unloading') later.push({ what: `${t.deliverTo} ${place(j.dropoff)}`, note: `${t.arriveBy} ${tr(j.deadline)} · ${t.photosSignature}` })
   if (j || v.status === 'to_depot') later.push({ what: t.backToDepot, note: v.energy_pct != null && v.energy_pct < 20 ? t.fuelStop : '' })
   // where distances and times on this page come from
   const source = d.mode !== 'live' ? t.simulation : v.gps?.state === 'ok' ? t.liveGps
-    : v.gps?.state === 'no_signal' ? `${t.noSignalSince} ${v.gps.since}` : t.noPosition
+    : v.gps?.state === 'no_signal' ? `${t.noSignalSince} ${tr(v.gps.since ?? '')}` : t.noPosition
 
   return (
     <Shell>
@@ -255,7 +248,7 @@ export default function DriverApp() {
         </div>
       )}
 
-      <section aria-label="Driving time" className="mx-4 flex flex-col gap-2 rounded-[14px] bg-[var(--fm-solid)] px-3.5 py-3">
+      <section aria-label={t.drivingTime} className="mx-4 flex flex-col gap-2 rounded-[14px] bg-[var(--fm-solid)] px-3.5 py-3">
         <div className="flex justify-between gap-2 text-[14px]">
           <b>{hm(left, t)} {t.drivingLeft}{h?.extended_today ? ` · ${t.extendedDay}` : ''}</b>
           <span className={cn('text-right text-muted-ink', breakIn < 0.5 && 'font-bold text-watch-text')}>
@@ -271,13 +264,13 @@ export default function DriverApp() {
           <div className="flex justify-between gap-2 text-[13px] text-muted-ink">
             <span>{t.thisWeek}: <b className="text-ink">{hm(h.drive_left_week_min / 60, t)}</b> {t.left}</span>
             <span className="text-right">{t.weeklyRestBy} {h.weekly_rest.due_by_str.replace(/^Day \d+ /, '')
-              }{dayDiff(h.weekly_rest.due_by, d.clock)}</span>
+              }{dayDiff(h.weekly_rest.due_by, d.clock, t)}</span>
           </div>
         )}
         {h && h.level !== 'ok' && h.warning && (
           <p role="alert" className={cn('rounded-[10px] px-3 py-2 text-[14px] font-extrabold',
             h.level === 'soon' ? 'bg-watch-tint text-watch-text' : 'bg-act-tint text-act-text')}>
-            {(t.hw[h.warning.code] ?? h.warning.text).replace('{t}', hm(h.warning.min / 60, t))}
+            {(t.hw[h.warning.code] ?? tr(h.warning.text)).replace('{t}', hm(h.warning.min / 60, t))}
           </p>
         )}
       </section>
@@ -289,17 +282,17 @@ export default function DriverApp() {
             {j.priority === 'urgent' && <span className="rounded-full bg-act-tint px-2.5 py-1 text-[12px] font-extrabold text-act-text">{t.urgent}</span>}
             {j.hazmat && <span className="rounded-full bg-watch-tint px-2.5 py-1 text-[12px] font-extrabold text-watch-text">{t.hazmat}</span>}
           </div>
-          <h2 className="text-[20px] leading-tight font-extrabold">{n ? `${n.action}: ${place(n.name)}` : `${place(j.pickup)} → ${place(j.dropoff)}`}</h2>
-          <p className="text-[14px] leading-[1.5] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString(LOCALE[lang])} kg · {place(j.pickup)} → {place(j.dropoff)}</p>
+          <h2 className="text-[20px] leading-tight font-extrabold">{n ? `${tr(n.action)}: ${place(n.name)}` : `${place(j.pickup)} → ${place(j.dropoff)}`}</h2>
+          <p className="text-[14px] leading-[1.5] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString(LOCALE[lang])} {t.kg} · {place(j.pickup)} → {place(j.dropoff)}</p>
           {d.trip && (
             <p className="text-[14px]">
-              <b>{d.trip.eta}</b> · {d.trip.remaining_km} {t.kmLeft}
-              {d.trip.deadline && <> · {t.arriveBy} {d.trip.deadline} · <b className={d.trip.on_time === false ? 'text-act-text' : 'text-good-text'}>
+              <b>{tr(d.trip.eta)}</b> · {d.trip.remaining_km} {t.kmLeft}
+              {d.trip.deadline && <> · {t.arriveBy} {tr(d.trip.deadline)} · <b className={d.trip.on_time === false ? 'text-act-text' : 'text-good-text'}>
                 {d.trip.on_time === false ? `${d.trip.late_min} ${t.late}` : t.onTime}</b></>}
             </p>
           )}
           {v.gps?.at_stop && d.allowed.arrived && <p className="text-[14px] font-bold text-good-text">{t.atStop}</p>}
-          {v.fault && <p className="text-[14px] font-bold text-act-text">{v.fault}</p>}
+          {v.fault && <p className="text-[14px] font-bold text-act-text">{tr(v.fault)}</p>}
           <div className="mt-1 flex gap-2">
             {n && (
               <a href={`https://www.google.com/maps/dir/?api=1&destination=${n.lat},${n.lon}&travelmode=driving`} target="_blank" rel="noreferrer"
@@ -336,7 +329,7 @@ export default function DriverApp() {
         <ul className="mx-4 flex flex-col gap-2">
           {d.messages.slice().reverse().map(m => (
             <li key={m.id} className="rounded-[14px] bg-[var(--fm-solid)] p-3 text-[14px]">
-              <div className="flex justify-between text-[12px] text-muted-ink"><b className="text-ink">{m.from}</b>{m.t.slice(-5)}</div>{m.text}
+              <div className="flex justify-between text-[12px] text-muted-ink"><b className="text-ink">{tr(m.from)}</b>{m.t.slice(-5)}</div>{m.text}
             </li>
           ))}
         </ul>

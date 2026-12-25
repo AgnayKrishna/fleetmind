@@ -290,6 +290,17 @@ def linked(store):
     return sorted(set((store.get_settings({"telegram_links": {}})["telegram_links"] or {}).values()))
 
 
+def account_lang(store, username):
+    """The language chosen for this account, on any page or in Telegram, or None. The same for every role."""
+    return language((store.get_settings({LANGS_KEY: {}})[LANGS_KEY] or {}).get(username))
+
+
+def save_lang(store, bot, username, lang, by):
+    """One language per account: the dashboard, the driver page and the bot all read and write this one."""
+    with bot.lock if bot else threading.Lock():
+        store.set_setting(LANGS_KEY, (store.get_settings({LANGS_KEY: {}})[LANGS_KEY] or {}) | {username: lang}, by=by)
+
+
 def _command(word):
     return word.split("@")[0].lower() if word.startswith("/") else ""       # /job@FleetMindBot
 
@@ -321,7 +332,8 @@ class Bot:
         return self._saved("telegram_links")
 
     def make_code(self, username, lang=None):
-        """A new code; an older one for the same account stops working. lang: the bot's language once it is used."""
+        """A new code; an older one for the same account stops working. lang: the page's language, for an account
+        that has none yet."""
         with self.lock:
             now = time.time()
             self._codes = {c: v for c, v in self._codes.items() if v[1] > now and v[0] != username}
@@ -413,10 +425,10 @@ class Bot:
     # ---------- languages ----------
     def _lang(self, m, user):
         """The one chosen for the account, else the one of their Telegram."""
-        return (user and language(self._saved(LANGS_KEY).get(user["username"]))) or language(m.code) or "en"
+        return (user and account_lang(self.store, user["username"])) or language(m.code) or "en"
 
     def _set_lang(self, username, lang):
-        self.store.set_setting(LANGS_KEY, self._saved(LANGS_KEY) | {username: lang}, by="Telegram bot")
+        save_lang(self.store, self, username, lang, by="Telegram bot")
 
     # ---------- incoming ----------
     def handle(self, update):
@@ -473,9 +485,9 @@ class Bot:
         if not user:
             return self._wrong_code(m, t)
         self._link(m.chat, user["username"], audit.note(user, "telegram.connect", user["username"]))
-        if not lang and user["username"] not in self._saved(LANGS_KEY):
-            lang = language(m.code)                                      # the daily summary has no language_code
-        if lang:
+        # a language chosen on the account wins; without one: the page the code came from, then Telegram's own
+        # (kept, because the daily summary has no language_code)
+        if not account_lang(self.store, user["username"]) and (lang := lang or language(m.code)):
             self._set_lang(user["username"], lang)
         self.w.add_log("Fleet manager", f"{user['name']} connected Telegram.", "info")
         self._save()

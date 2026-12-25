@@ -1,0 +1,62 @@
+// The activity (audit) log and what Claude costs.
+import { en } from '../lang.ts'
+
+export const logs = {
+  audit: {
+    title: 'Activity log',
+    help: 'Who did what in your company. Nobody can edit an entry. Entries are deleted after one year.',
+    helpStaff: 'Who did what. Prices and amounts are hidden. Nobody can edit an entry. Entries are deleted after one year.',
+    company: 'Company', staffOnly: 'FleetMind staff',
+    person: 'Person', everyone: 'Everyone', support: 'FleetMind support', ai: 'AI team', unknown: 'Unknown username',
+    kind: 'Kind', allKinds: 'Everything', from: 'From', to: 'To',
+    time: 'Time', who: 'Who', what: 'What', target: 'About', details: 'Details',
+    address: (ip: string) => `Network address: ${ip}`,
+    empty: 'No entries for this choice.', more: 'Load more',
+    csv: 'Download CSV', preparing: 'Preparing…',
+    cantLoad: (why: string) => `Couldn't load the log: ${why}`, cantDownload: (why: string) => `Couldn't download the file: ${why}`,
+    kinds: {
+      login: 'Sign-ins', user: 'Users', company: 'Companies', settings: 'Settings', money: 'Prices and invoices', approval: 'Approvals and undo',
+      ai: 'AI actions', order: 'Orders', export: 'Downloads', import: 'Imports', tracker: 'GPS trackers', telegram: 'Telegram',
+    },
+    actions: {
+      'login.ok': 'Signed in', 'login.failed': 'Failed sign-in', 'login.out': 'Signed out', 'login.out_everywhere': 'Signed out on all devices',
+      'user.create': 'Added a user', 'user.change': 'Changed a user', 'user.disable': 'Disabled a user', 'user.enable': 'Enabled a user',
+      'user.temporary_password': 'Set a temporary password', 'user.own_password': 'Changed their own password', 'user.trucks': 'Changed assigned trucks',
+      'user.delete': 'Deleted a driver for good', 'export.company': 'Downloaded all company data', 'export.driver': "Downloaded a driver's data",
+      'company.disable': 'Disabled the company', 'company.enable': 'Enabled the company', 'company.delete': 'Deleted a company for good',
+      'company.create':'Created the company', 'company.view': 'Opened the company', 'settings.change': 'Changed a setting',
+      'money.rates': 'Changed a rate', 'money.price': 'Set an order price', 'money.invoice': 'Made an invoice',
+      'approval.approved': 'Approved', 'approval.rejected': 'Rejected', 'approval.undo': 'Undid an AI action', 'approval.redo': 'Redid an AI action',
+      'ai.assign': 'Assigned an order', 'ai.reroute': 'Rerouted vehicles', 'ai.service_trip': 'Sent a vehicle for service',
+      'ai.customer_notice': 'Told customers about a delay', 'ai.action': 'Did something on its own',
+      'order.create': 'Created an order', 'order.assign': 'Assigned an order', 'order.loaded': 'Loaded an order', 'order.delivered': 'Delivered an order',
+      'order.sample_add': 'Added sample orders', 'order.sample_remove': 'Removed sample orders',
+      'export.invoice': 'Opened or downloaded an invoice', 'export.savings': 'Downloaded the savings report', 'export.audit': 'Downloaded this log',
+      'import.depots': 'Imported depots', 'import.vehicles': 'Imported vehicles', 'import.drivers': 'Imported drivers',
+      'import.fuel': 'Imported fuel cards', 'import.mileage': 'Imported mileage', 'import.undo': 'Undid an import',
+      'tracker.connect': 'Connected a tracker account', 'tracker.match': 'Matched vehicles with trackers', 'tracker.disconnect': 'Disconnected a tracker account',
+      'tracker.device_add': 'Added a tracker', 'tracker.device_remove': 'Removed a tracker',
+      'telegram.code': 'Made a Telegram code', 'telegram.connect': 'Connected Telegram', 'telegram.disconnect': 'Disconnected Telegram',
+    },
+  },
+
+  costs: {
+    title: 'AI costs',
+    help: 'Every call to Claude: which company, why and what it cost. What was asked and answered is never kept.',
+    month: 'Month', cantLoad: (why: string) => `Couldn't load the AI costs: ${why}`, empty: 'No calls to Claude in this month.',
+    company: 'Company', day: 'Day', reason: 'Reason', calls: 'Calls', failed: 'Not usable', overLimit: 'Stopped by the limit', tokens: 'Tokens', cost: 'Cost',
+    what: 'What happened', times: 'Times', total: 'Total',
+    subscription: (usd: string) => `Of this, ${usd} ran on FleetMind's own Claude subscription: counted at list price, not billed per call.`,
+    perCompany: 'Per company', perDay: 'Per day', perReason: 'Why Claude was asked', failures: 'Calls without a usable answer',
+    reasons: { breakdown: 'Breakdown', urgent_order: 'Urgent order', 'order message': 'Order message', chat: 'Chat', 'sales draft': 'Sales e-mail draft' },
+    outcomes: {
+      open: 'Still running, or cut off by a restart', rejected: 'Answer failed a check', refused: 'Claude declined', timeout: 'No answer in time', error: 'Error',
+      cap: 'Daily limit reached',
+    },
+    today: (spent: string, cap: string) => `Used today: ${spent} of ${cap}`,
+    todayOff: (spent: string) => `Used today: ${spent}. Claude is off for your company.`,
+    todayCalls: (n: number, failed: number) => `${en(n, 'call', 'calls')}${failed ? `, ${failed} without a usable answer` : ''}. The day starts again at midnight.`,
+    todayStopped: 'The limit was reached today, so the rules answered instead.',
+    todayAlsoChat: 'The chat counts too.',
+  },
+}

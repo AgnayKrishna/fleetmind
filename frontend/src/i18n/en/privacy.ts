@@ -1,0 +1,35 @@
+// How long data is kept, downloading and deleting it; closing a company (FleetMind staff).
+import { en } from '../lang.ts'
+
+export const privacy = {
+  title: 'Data and privacy', help: 'How long data is kept, and what to do when somebody asks for their data or wants it deleted.',
+  cantLoad: (why: string) => `Couldn't load this: ${why}`,
+  keptTitle: 'How long data is kept',
+  keptHelp: 'Older data is deleted every night. Deleted data stays in the backups for about 8 weeks. The periods still need a lawyer’s check.',
+  days: (n: number) => en(n, 'day', 'days'), soon: 'Deleted once it is not needed', noLimit: 'Not deleted automatically',
+  locationDays: 'Location history, days', daysSaved: 'Location history saved',
+  what: {
+    locations: 'Location history', photos: 'Delivery photos, receiver names and notes', login_addresses: 'Network addresses of sign-ins',
+    audit_log: 'Activity log', ai_calls: 'List of AI calls', decisions: 'Decision log and report figures', sessions: 'Ended sign-ins',
+    telegram: 'Telegram links of removed people', invoices: 'Invoices', orders: 'Orders, fuel cards and mileage', accounts: 'User accounts',
+  },
+  exportTitle: 'All data of your company', exportHelp: 'A ZIP file with every table, also with prices. No passwords or keys. Keep it safe.',
+  withPhotos: 'With delivery photos', download: 'Download', preparing: 'Preparing…', cantDownload: (why: string) => `Couldn't download the file: ${why}`,
+  driverTitle: 'One driver', driver: 'Driver', choose: 'Choose a driver', noDrivers: 'There are no driver accounts.', disabled: 'disabled',
+  driverHelp: 'Download what FleetMind has about a driver, or delete the driver for good.',
+  downloadDriver: 'Download their data', deleteDriver: 'Delete this driver',
+  deleteTitle: (name: string) => `Delete ${name}?`,
+  deleteHelp: 'This can’t be undone. Their account, phone number, licence, Telegram link, messages and location history are deleted.',
+  stays: 'Orders, invoices and delivery photos stay, without their name.',
+  shared: 'If another driver uses the same vehicle, the location history of that time goes for both.',
+  otherNames: (names: string) => `These names on the same vehicle stay, because it isn’t certain whose they are: ${names}.`,
+  onJob: (id: string) => `Their vehicle is on order ${id}. Wait until it is delivered.`,
+  typeName: (name: string) => `Type the name to confirm: ${name}`, deleteForGood: 'Delete for good', deletedDriver: 'The driver is deleted',
+  disable: 'Disable', disableOf: (name: string) => `Disable ${name}`, enable: 'Enable', enableOf: (name: string) => `Enable ${name}`,
+  deleteCompany: 'Delete', deleteOf: (name: string) => `Delete ${name}`,
+  disableTitle: (name: string) => `Disable ${name}?`,
+  disableHelp: 'Everybody in this company is signed out and can’t sign in. Nothing is deleted, and you can enable it again.',
+  companyHelp: 'This can’t be undone. All users, orders, invoices, photos and settings of this company are deleted. If its admin still needs a copy of the data, enable it again first.',
+  disabledDone: (name: string) => `${name} is disabled`, enabledDone: (name: string) => `${name} is active again`, deletedDone: (name: string) => `${name} is deleted`,
+  notFinished: 'The deletion didn’t finish. Delete it again.',
+}
