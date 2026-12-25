@@ -54,6 +54,7 @@ DAILY_LIMITS = {"tomtom": ("TOMTOM_DAILY_LIMIT", 600), "tomtom_tiles": ("TOMTOM_
                 "here": ("HERE_DAILY_LIMIT", 150)}
 SERVICES = ("tomtom", "tomtom_tiles", "here", "osrm")       # counted and paused one by one
 TIMEOUT = httpx.Timeout(connect=3, read=6, write=3, pool=3)
+TLS = httpx.create_ssl_context()     # made once: httpx.get reads every root certificate again without it, 0.3 s of CPU a call
 FAIL_PAUSE_S = 120          # after 3 failures in a row (timeouts, server errors)
 BUSY_PAUSE_S = 60           # after a 429 without a Retry-After
 KEY_PAUSE_S = 3600          # after a 401 / 403: a refused key doesn't fix itself
@@ -331,11 +332,11 @@ def parse_here(data):
 def _fetch(provider, a, b, alternatives, profile):
     if provider == "tomtom":
         r = httpx.get(TOMTOM_URL.format(a=f"{a[0]},{a[1]}", b=f"{b[0]},{b[1]}"),
-                      params=tomtom_params(profile, alternatives), timeout=TIMEOUT)
+                      params=tomtom_params(profile, alternatives), timeout=TIMEOUT, verify=TLS)
         r.raise_for_status()
         return parse_tomtom(r.json())
     if provider == "here":
-        r = httpx.get(HERE_URL, params=here_params(a, b, profile, alternatives), timeout=TIMEOUT)
+        r = httpx.get(HERE_URL, params=here_params(a, b, profile, alternatives), timeout=TIMEOUT, verify=TLS)
         r.raise_for_status()
         return parse_here(r.json())
     # The public OSRM demo server allows about 1 request per second: take the next free second, then wait for it.
@@ -347,7 +348,7 @@ def _fetch(provider, a, b, alternatives, profile):
     url = OSRM_URL.format(a=f"{a[1]},{a[0]}", b=f"{b[1]},{b[0]}")
     # overview=full: every bend of the road, so a truck on the map stays on the road; thinned to ~10 m below.
     params = {"overview": "full", "geometries": "geojson", "alternatives": "true" if alternatives else "false"}
-    r = httpx.get(url, params=params, timeout=TIMEOUT, headers={"User-Agent": "FleetMind-student-demo"})
+    r = httpx.get(url, params=params, timeout=TIMEOUT, verify=TLS, headers={"User-Agent": "FleetMind-student-demo"})
     r.raise_for_status()
     return parse_osrm(r.json())
 
@@ -558,7 +559,7 @@ def _fetch_tile(k):
     if not _take("tomtom_tiles"):
         return None
     try:
-        r = httpx.get(TOMTOM_TILES[layer].format(style="main", z=z, x=x, y=y),
+        r = httpx.get(TOMTOM_TILES[layer].format(style="main", z=z, x=x, y=y), verify=TLS,
                       params={"key": _key("TOMTOM_API_KEY")}, timeout=TIMEOUT)
         r.raise_for_status()
     except Exception as e:  # noqa: BLE001 - the map works without this tile
@@ -580,7 +581,7 @@ WEATHER_CODES = {0: "Clear", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast
 def get_weather(lat=56.95, lon=24.11):
     """Current Riga weather from Open-Meteo (free, no key)."""
     try:
-        r = httpx.get(METEO_URL, timeout=8, params={
+        r = httpx.get(METEO_URL, timeout=8, verify=TLS, params={
             "latitude": lat, "longitude": lon,
             "current": "temperature_2m,precipitation,snowfall,wind_speed_10m,weather_code",
             "timezone": "Europe/Riga"})
