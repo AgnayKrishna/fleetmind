@@ -1,6 +1,7 @@
 // Empty, offline and error states (design/reference/states.reference.html). The screen never goes
 // blank: it says what fell back and what to watch out for.
 import { RefreshCw, WifiOff } from 'lucide-react'
+import { t } from '@/i18n'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel } from './fm'
@@ -17,16 +18,16 @@ export function OfflineBanner({ since, queued, onRetry, className }: {
   return (
     <div role="status" className={cn('pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[16px] bg-[#18191C] px-4 py-3 text-[14px] font-bold text-[#F1EFEA] shadow-[var(--fm-shadow)] dark:bg-[#F1EFEA] dark:text-[#18191C]', className)}>
       <WifiOff className="size-[18px] shrink-0" aria-hidden="true" />
-      <span>You're offline.{since ? ` Positions are from ${since}.` : ''}</span>
+      <span>{t.shell.offline}{since ? ` ${t.shell.positionsFrom(since)}` : ''}</span>
       {queued.length > 0 && (
         <span className="font-semibold opacity-80" title={queued.map(q => q.label).join(', ')}>
-          {queued.length} {queued.length === 1 ? 'change' : 'changes'} waiting to send: {queued.map(q => q.label).slice(0, 3).join(', ')}{queued.length > 3 ? '…' : ''}
+          {t.shell.waiting(queued.length)}: {queued.map(q => q.label).slice(0, 3).join(', ')}{queued.length > 3 ? '…' : ''}
         </span>
       )}
       <span className="flex-1" />
       <button onClick={onRetry}
         className="flex min-h-9 items-center gap-1.5 rounded-[10px] border border-current/25 px-3 text-[13px] font-extrabold hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber">
-        <RefreshCw className="size-3.5" />Try to reconnect
+        <RefreshCw className="size-3.5" />{t.shell.reconnect}
       </button>
     </div>
   )
@@ -44,20 +45,20 @@ export function serviceAlerts(s: FleetState): ServiceAlert[] {
   const wantsTruckRouting = s.map.chain?.some(p => p === 'tomtom' || p === 'here')
   const osrm = moving.filter(v => v.route_source === 'osrm')
   if (basic.length) {
-    out.push({ key: 'route-basic', tone: 'watch', title: 'Truck routing is unavailable',
-      text: `No routing service is answering, so ${basic.length === 1 ? `${basic[0].id}'s route is a` : `${basic.length} routes are`} straight-line estimate${basic.length === 1 ? '' : 's'} for now. Check bridge heights and weight limits before sending trucks.` })
+    out.push({ key: 'route-basic', tone: 'watch', title: t.shell.noTruckRouting,
+      text: basic.length === 1 ? t.shell.noTruckRoutingOne(basic[0].id) : t.shell.noTruckRoutingMany(basic.length) })
   } else if (wantsTruckRouting && osrm.length) {
-    out.push({ key: 'route-osrm', tone: 'watch', title: 'Truck routing fell back to basic roads',
-      text: `${s.map.chain?.includes('tomtom') ? 'TomTom' : 'HERE'} isn't responding, so ${osrm.length} route${osrm.length === 1 ? '' : 's'} use OpenStreetMap roads without truck limits or live traffic.` })
+    out.push({ key: 'route-osrm', tone: 'watch', title: t.shell.basicRoads,
+      text: t.shell.basicRoadsText(s.map.chain?.includes('tomtom') ? 'TomTom' : 'HERE', osrm.length) })
   }
   const a = s.agents
   if (a.mode !== 'rules' && a.errors > 0 && a.last_error) {
-    out.push({ key: 'ai', tone: 'watch', title: 'The AI team isn’t answering',
-      text: 'The rules engine keeps dispatching and rerouting. Anything bigger waits for you in Needs you.' })
+    out.push({ key: 'ai', tone: 'watch', title: t.shell.noAi,
+      text: t.shell.noAiText })
   }
   if (s.weather.source === 'offline default') {
-    out.push({ key: 'weather', tone: 'watch', title: 'Live weather is unavailable',
-      text: 'Weather shows a default. Snow and storm warnings won’t come in by themselves until it’s back.' })
+    out.push({ key: 'weather', tone: 'watch', title: t.shell.noWeather,
+      text: t.shell.noWeatherText })
   }
   return out
 }
@@ -70,7 +71,7 @@ export function ServiceAlerts({ alerts, onDismiss, className }: { alerts: Servic
         <Panel key={a.key} role="alert" className="flex items-start gap-3 rounded-[14px] p-3.5 text-[14px]">
           <span className="mt-[5px] size-2.5 shrink-0 rounded-full" style={{ background: a.tone === 'act' ? 'var(--fm-act)' : 'var(--fm-watch)' }} />
           <div className="min-w-0 flex-1"><b>{a.title}</b><br /><span className="text-[var(--fm-park-text)]">{a.text}</span></div>
-          <button onClick={() => onDismiss(a.key)} className="min-h-8 rounded-[8px] px-2 text-[13px] font-bold text-muted-ink hover:bg-chip">Got it</button>
+          <button onClick={() => onDismiss(a.key)} className="min-h-8 rounded-[8px] px-2 text-[13px] font-bold text-muted-ink hover:bg-chip">{t.shell.gotIt}</button>
         </Panel>
       ))}
     </div>
@@ -79,12 +80,9 @@ export function ServiceAlerts({ alerts, onDismiss, className }: { alerts: Servic
 
 /** No vehicles yet: what to do first. */
 export function EmptyFleet({ className }: { className?: string }) {
-  const ways: [string, string][] = [
-    ['1. Add your vehicles', 'Fleet, Import from file: a CSV or Excel list'],
-    ['2. Connect their GPS', 'Settings, GPS trackers: your Mapon account, or Teltonika devices'],
-  ]
+
   return (
-    <Panel aria-label="No trucks connected yet" className={cn('flex w-[420px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[22px]', className)}>
+    <Panel aria-label={t.shell.noTrucks} className={cn('flex w-[420px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-[22px]', className)}>
       <div className="flex h-[180px] items-center justify-center bg-[var(--fm-bg)]" aria-hidden="true">
         <svg width="100%" height="180" viewBox="0 0 440 180">
           <g stroke="var(--fm-road)" strokeWidth="10" fill="none" strokeLinecap="round"><path d="M0 90H440" /><path d="M150 0V180" /><path d="M0 20L440 170" /></g>
@@ -95,13 +93,13 @@ export function EmptyFleet({ className }: { className?: string }) {
         </svg>
       </div>
       <div className="flex flex-col gap-3.5 p-6">
-        <h2 className="text-[22px] font-extrabold">Connect your first truck</h2>
-        <p className="text-[15px] leading-[1.5] text-[var(--fm-park-text)]">Your map fills in as soon as one vehicle sends its position. The company admin does this once:</p>
+        <h2 className="text-[22px] font-extrabold">{t.shell.firstTruck}</h2>
+        <p className="text-[15px] leading-[1.5] text-[var(--fm-park-text)]">{t.shell.firstTruckText}</p>
         <ul className="flex flex-col gap-2 text-[14px]">
-          {ways.map(([t, d]) => <li key={t} className="rounded-[12px] bg-chip p-3"><b>{t}</b><br /><span className="text-muted-ink">{d}</span></li>)}
+          {t.shell.ways.map(([what, d]) => <li key={what} className="rounded-[12px] bg-chip p-3"><b>{what}</b><br /><span className="text-muted-ink">{d}</span></li>)}
         </ul>
         <Btn tone="primary" size="lg" className="text-[16px]"
-          onClick={() => { location.hash = '#/fleet' }}>Add vehicles</Btn>
+          onClick={() => { location.hash = '#/fleet' }}>{t.shell.addVehicles}</Btn>
       </div>
     </Panel>
   )
@@ -111,12 +109,12 @@ export function EmptyFleet({ className }: { className?: string }) {
 export function LoadError({ error, onRetry }: { error: string | null; onRetry: () => void }) {
   return (
     <Panel role="alert" className="flex w-[420px] max-w-[calc(100%-24px)] flex-col gap-3 p-6">
-      <h2 className="text-[20px] font-extrabold">{error ? 'Can’t reach FleetMind' : 'Loading the fleet…'}</h2>
+      <h2 className="text-[20px] font-extrabold">{error ? t.shell.cantReachFleetMind : t.shell.loadingFleet}</h2>
       {error && <>
         <p className="text-[14px] leading-[1.5] text-[var(--fm-park-text)]">
-          The server didn’t answer ({error}). If it was asleep it can take up to a minute to wake up. The AI team keeps working on the server.
+          {t.shell.noAnswer(error)}
         </p>
-        <Btn tone="outline" size="lg" onClick={onRetry}><RefreshCw className="size-4" />Try again</Btn>
+        <Btn tone="outline" size="lg" onClick={onRetry}><RefreshCw className="size-4" />{t.common.tryAgain}</Btn>
       </>}
     </Panel>
   )

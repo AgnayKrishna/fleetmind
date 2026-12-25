@@ -139,5 +139,5 @@ def test_render_yaml_lists_public_demo_and_the_password_variables_without_values
 def test_replace_option_in_bundle():
     from tests.test_frontend import bundle
     _, js = bundle()
-    for needle in ("sample vehicles with the vehicles in this file", "replace_sample"):
+    for needle in ("sample vehicles", "with the vehicles in this file", "replace_sample"):
         assert needle in js, needle

@@ -269,9 +269,12 @@ def test_here_gets_the_current_and_the_maximum_weight():
 
 
 def test_the_screen_has_a_plain_label_for_every_source():
-    src = (Path(__file__).resolve().parent.parent / "frontend/src/components/VehicleSheet.tsx").read_text(encoding="utf-8")
-    for label in ("TomTom, live traffic", "HERE, live traffic", "OpenStreetMap roads (no traffic)", "straight-line estimate"):
-        assert label in src, label
+    src = Path(__file__).resolve().parent.parent / "frontend/src"
+    assert "m.route[v.route_source]" in (src / "components/VehicleSheet.tsx").read_text(encoding="utf-8")
+    english = (src / "i18n/en/map.ts").read_text(encoding="utf-8")
+    for label in ("tomtom: 'TomTom, live traffic'", "here: 'HERE, live traffic'", "osrm: 'OpenStreetMap roads (no traffic)'",
+                  "fallback: 'straight-line estimate'"):
+        assert label in english, label
 
 
 def test_the_vehicle_shows_where_its_route_came_from():

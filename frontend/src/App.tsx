@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { toast } from 'sonner'
+import { t, tr, useLang, type Lang } from '@/i18n'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { api, ApiError, logout, logoutAll, me, onLoginRequired } from '@/lib/api'
+import { api, ApiError, logout, logoutAll, me, onLoginRequired, setLanguage } from '@/lib/api'
 import { EmptyFleet, LoadError, OfflineBanner, ServiceAlerts, serviceAlerts, type QueuedChange } from '@/components/States'
 import { can, hhmm, type AttentionItem } from '@/lib/fleet'
 import type { AiAction, Approval, User } from '@/lib/types'
@@ -19,7 +20,7 @@ import { VehicleSheet } from '@/components/VehicleSheet'
 import { WhatIfDialog, type WhatIfStart } from '@/components/WhatIf'
 import { Tour } from '@/components/Tour'
 import { ApprovalDialog, ChangePasswordDialog, LogoutAllDialog, MessageDialog } from '@/components/Dialogs'
-import { ForcedPasswordChange, PASSWORD_TEXT } from '@/components/ChangePassword'
+import { ForcedPasswordChange } from '@/components/ChangePassword'
 import { Chat } from '@/components/Chat'
 import { VehicleSymbols } from '@/components/VehicleSymbols'
 import { Btn } from '@/components/fm'
@@ -45,23 +46,24 @@ const pageFromHash = (): Page | null => {
 
 function errText(e: unknown) { return e instanceof Error ? e.message : String(e) }
 
-/** "Approve A3", "Assign J12", ... for the offline queue. */
+/** "Decision A3", "Assign J12", ... for the offline queue. */
 function changeLabel(path: string) {
-  const p = decodeURIComponent(path)
+  const p = decodeURIComponent(path), c = t.shell.change
   const id = (re: RegExp) => re.exec(p)?.[1] ?? ''
-  if (p.startsWith('/api/approvals/')) return `Decision ${id(/approvals\/([^/]+)/)}`
-  if (p.endsWith('/assign')) return `Assign ${id(/orders\/([^/]+)/)}`
-  if (p.endsWith('/undo')) return `Undo ${id(/actions\/([^/]+)/)}`
-  if (p.endsWith('/redo')) return `Redo ${id(/actions\/([^/]+)/)}`
-  if (p.endsWith('/message')) return `Message ${id(/vehicles\/([^/]+)/)}`
-  if (p.endsWith('/energy_stop')) return `Fuel stop ${id(/vehicles\/([^/]+)/)}`
-  if (p.endsWith('/back-in-use')) return `Back in use ${id(/vehicles\/([^/]+)/)}`
-  if (p === '/api/orders') return 'New order'
-  if (p === '/api/event') return 'Simulated event'
-  return 'Change'
+  if (p.startsWith('/api/approvals/')) return c.decision(id(/approvals\/([^/]+)/))
+  if (p.endsWith('/assign')) return c.assign(id(/orders\/([^/]+)/))
+  if (p.endsWith('/undo')) return c.undo(id(/actions\/([^/]+)/))
+  if (p.endsWith('/redo')) return c.redo(id(/actions\/([^/]+)/))
+  if (p.endsWith('/message')) return c.message(id(/vehicles\/([^/]+)/))
+  if (p.endsWith('/energy_stop')) return c.fuelStop(id(/vehicles\/([^/]+)/))
+  if (p.endsWith('/back-in-use')) return c.backInUse(id(/vehicles\/([^/]+)/))
+  if (p === '/api/orders') return c.newOrder
+  if (p === '/api/event') return c.event
+  return c.other
 }
 
 export default function App() {
+  useLang()                     // everything on the page changes with the language
   const [user, setUser] = useState<User | null>(null)
   const [booting, setBooting] = useState(true)
   const { theme, toggle } = useTheme()
@@ -149,8 +151,8 @@ export default function App() {
     if (role === 'logistics_admin') {
       try {
         const r = await api<{ removed: string[] }>('/api/demo/sample/remove', {})
-        if (r.removed.length) toast.success(`Tour ended: sample orders ${r.removed.join(', ')} removed`)
-      } catch { toast.error('Tour ended, but the sample orders could not be removed. They are still tagged Sample.') }
+        if (r.removed.length) toast.success(t.shell.tourEnded(r.removed.join(', ')))
+      } catch { toast.error(t.shell.tourNotCleaned) }
     }
   }, [role])
   useEffect(() => {
@@ -161,7 +163,7 @@ export default function App() {
   const [queued, setQueued] = useState<QueuedChange[]>([])
   const enqueue = useCallback((path: string, body: unknown) => {
     setQueued(q => [...q, { path, body, label: changeLabel(path) }])
-    toast('Saved. It sends as soon as you’re back online.')
+    toast(t.shell.savedOffline)
   }, [])
   const flushing = useRef(false)
   useEffect(() => {
@@ -177,7 +179,7 @@ export default function App() {
           else { setQueued(q => [...q, c]); continue }     // still no connection: keep it
         }
       }
-      if (sent) toast.success(`Back online. Sent ${sent} waiting ${sent === 1 ? 'change' : 'changes'}.`)
+      if (sent) toast.success(t.shell.backOnline(sent))
       feed.refresh()
       flushing.current = false
     })()
@@ -204,9 +206,9 @@ export default function App() {
     if (a.kind === 'approval') setApprovalId(a.id)
     else if (a.kind === 'vehicle') selectVehicle(a.id)
     else if (a.kind === 'service') { setFuelFor(a.id); setPage('fuel') }
-    else if (a.kind === 'energy') await write(`/api/vehicles/${encodeURIComponent(a.id)}/energy_stop`, {}, `Stop added for ${a.id}`)
+    else if (a.kind === 'energy') await write(`/api/vehicles/${encodeURIComponent(a.id)}/energy_stop`, {}, t.shell.stopAdded(a.id))
     else if (a.kind === 'assign') await write(`/api/orders/${encodeURIComponent(a.id)}/assign`, { vehicle_id: a.vehicle ?? null },
-      `${a.id} assigned to ${a.vehicle ?? 'the best vehicle'}`)
+      t.shell.assignedTo(a.id, a.vehicle ?? t.shell.bestVehicle))
     else if (a.kind === 'dismiss') setWhatIfCard(null)
     else if (a.kind === 'job') {
       const j = s?.jobs.find(x => x.id === a.id)
@@ -216,22 +218,22 @@ export default function App() {
 
   async function decide(a: Approval, optionId: string, approve: boolean) {
     const r = await write<{ ok: boolean; decided_by?: string; error?: string }>(`/api/approvals/${a.id}`, { option_id: optionId, approve })
-    if (r?.ok) { toast.success(approve ? 'Approved. The AI team is on it.' : 'Rejected.'); setApprovalId(null) }
-    else if (r && !r.ok) toast.error(r.error ?? 'Not applied')
+    if (r?.ok) { toast.success(approve ? t.shell.approved : t.shell.rejected); setApprovalId(null) }
+    else if (r && !r.ok) toast.error(r.error ? tr(r.error) : t.shell.notApplied)
   }
 
   async function undoAction(a: AiAction, reason: string, askFirst: boolean) {
     const r = await write<{ ok: boolean; instead?: string; error?: string }>(`/api/actions/${encodeURIComponent(a.id)}/undo`,
       { reason, ask_first: askFirst })
-    if (r?.ok) toast.success(`Undone. ${r.instead ?? ''}${askFirst ? ' From now on the AI team asks you first.' : ' The team will remember why.'}`)
-    else if (r && !r.ok) toast.error(r.error ?? 'Not undone')
+    if (r?.ok) toast.success([t.shell.undone, tr(r.instead ?? ''), askFirst ? t.shell.askFirstOn : t.shell.remembers].filter(Boolean).join(' '))
+    else if (r && !r.ok) toast.error(r.error ? tr(r.error) : t.shell.notUndone)
     return !!r?.ok
   }
 
   async function redoAction(a: AiAction) {
     const r = await write<{ ok: boolean; done?: string; error?: string }>(`/api/actions/${encodeURIComponent(a.id)}/redo`, {})
-    if (r?.ok) toast.success(`Redone. ${r.done ?? ''}`)
-    else if (r && !r.ok) toast.error(r.error ?? 'Not redone')
+    if (r?.ok) toast.success(`${t.shell.redone} ${tr(r.done ?? '')}`)
+    else if (r && !r.ok) toast.error(r.error ? tr(r.error) : t.shell.notRedone)
     return !!r?.ok
   }
 
@@ -239,6 +241,10 @@ export default function App() {
   if (!user) return <><VehicleSymbols /><Login onSignedIn={setUser} /></>
   if (user.role === 'driver') return null
   const signOut = async () => { await logout(); setUser(null) }
+  const chooseLang = async (l: Lang) => {
+    const r = await setLanguage(l, user)
+    if (r !== 'ok') toast.error(r === 'not saved' ? t.shell.languageNotSaved : t.shell.languageNotLoaded)
+  }
   if (user.must_change_password) return <ForcedPasswordChange user={user} onDone={setUser} onSignOut={signOut} />
 
   const alerts = s ? serviceAlerts(s).filter(a => !dismissed.has(a.key)) : []
@@ -260,15 +266,15 @@ export default function App() {
           lite ? 'top-0 right-0 left-0' : 'top-5 right-5 left-5 max-[900px]:fixed max-[900px]:top-2 max-[900px]:right-2 max-[900px]:left-2')}>
           <TopBar state={s} user={user} page={page} onPage={setPage} onSelectVehicle={selectVehicle}
             extra={page === 'orders' && canWrite
-              ? <Btn tone="primary" className="h-[42px] min-h-0 rounded-[12px]" onClick={() => setNewOrder(true)}><Plus className="size-4" />New order</Btn>
+              ? <Btn tone="primary" className="h-[42px] min-h-0 rounded-[12px]" onClick={() => setNewOrder(true)}><Plus className="size-4" />{t.shell.newOrder}</Btn>
               : undefined}
             lite={lite} liteAuto={liteMode.auto} liteReason={liteMode.reason} onLite={liteMode.toggle} onLiteReset={liteMode.reset}
             onTour={startTour}
             onAsk={q => setChat({ open: true, q: { text: q, key: Date.now() } })}
-            onEvent={type => write('/api/event', { type, vehicle_id: selected }, 'Event started. Watch the AI team.')}
+            onEvent={type => write('/api/event', { type, vehicle_id: selected }, t.shell.eventStarted)}
             onWhatIf={() => setWhatIf(selected ? { kind: 'breakdown', vehicle: selected } : { kind: 'breakdown' })}
             onControl={(action, value) => write('/api/control', { action, value })}
-            theme={theme} onTheme={toggle} onLogout={signOut} onChangePassword={user.role === 'guest' ? undefined : () => setAskPassword(true)}
+            theme={theme} onTheme={toggle} onLang={chooseLang} onLogout={signOut} onChangePassword={user.role === 'guest' ? undefined : () => setAskPassword(true)}
             onLogoutAll={user.role === 'guest' ? undefined : () => setAskLogoutAll(true)} />
           {(feed.offline || alerts.length > 0) && (
             <div className={cn('mx-auto mt-2 flex w-[min(640px,calc(100%-24px))] flex-col gap-2', lite && 'mt-3')}>
@@ -289,8 +295,8 @@ export default function App() {
               {vehicle && (
                 <VehicleSheet key={vehicle.id} v={vehicle} approval={approvalFor(vehicle.id)} canWrite={canWrite} compact={lite}
                   onClose={() => setSelected(null)} onMessage={() => setMsgFor(vehicle.id)}
-                  onEnergy={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/energy_stop`, {}, `Stop added for ${vehicle.id}`) }}
-                  onBackInUse={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/back-in-use`, {}, `${vehicle.id} is back in use`) }}
+                  onEnergy={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/energy_stop`, {}, t.shell.stopAdded(vehicle.id)) }}
+                  onBackInUse={async () => { await write(`/api/vehicles/${encodeURIComponent(vehicle.id)}/back-in-use`, {}, t.shell.backInUse(vehicle.id)) }}
                   onService={() => { setFuelFor(vehicle.id); setPage('fuel') }}
                   onReview={a => setApprovalId(a.id)}
                   onWhatIf={() => setWhatIf({ kind: 'breakdown', vehicle: vehicle.id })}
@@ -319,10 +325,10 @@ export default function App() {
               <OrdersPage state={s} canWrite={canWrite} newOrder={newOrder} onNewOrderClose={() => setNewOrder(false)}
                 onWhatIf={o => setWhatIf({ kind: 'order', ...o })} pasteText={pasteText} onPasteOpened={() => setPasteText(null)}
                 onAssign={async (jid, vid) => !!(await write<{ ok: boolean }>(`/api/orders/${encodeURIComponent(jid)}/assign`, { vehicle_id: vid ?? null },
-                  vid ? `${jid} assigned to ${vid}` : `${jid} assigned`))}
+                  vid ? t.shell.assignedTo(jid, vid) : t.shell.assigned(jid)))}
                 onCreate={async o => {
                   const r = await write<{ ok: boolean; job: { id: string } }>('/api/orders', o)
-                  if (r?.ok) toast.success(`Order ${r.job.id} created. Dina is looking for a vehicle.`)
+                  if (r?.ok) toast.success(t.shell.orderCreated(r.job.id))
                   return !!r?.ok
                 }}
                 onReview={a => setApprovalId(a.id)} onShowVehicle={selectVehicle} />
@@ -350,15 +356,15 @@ export default function App() {
           openWhatIf: st => setWhatIf(st),
           // clear first, so going Back to this step opens the dialog again
           openPaste: text => { setPasteText(null); window.setTimeout(() => setPasteText(text), 0) } }} />}
-      <MessageDialog vehicle={msgFor} driver={s?.vehicles.find(v => v.id === msgFor)?.driver ?? 'the driver'}
+      <MessageDialog vehicle={msgFor} driver={s?.vehicles.find(v => v.id === msgFor)?.driver ?? t.shell.theDriver}
         onClose={() => setMsgFor(null)}
-        onSend={async text => { const r = await write(`/api/vehicles/${encodeURIComponent(msgFor!)}/message`, { text }, 'Message sent'); if (r) setMsgFor(null) }} />
+        onSend={async text => { const r = await write(`/api/vehicles/${encodeURIComponent(msgFor!)}/message`, { text }, t.shell.messageSent); if (r) setMsgFor(null) }} />
       {askPassword && <ChangePasswordDialog user={user} onClose={() => setAskPassword(false)}
-        onDone={u => { setUser(u); setAskPassword(false); toast.success(PASSWORD_TEXT.done) }} />}
+        onDone={u => { setUser(u); setAskPassword(false); toast.success(t.password.done) }} />}
       {askLogoutAll && <LogoutAllDialog onClose={() => setAskLogoutAll(false)}
         onConfirm={async () => {
           try { await logoutAll(); setAskLogoutAll(false); setUser(null) }
-          catch (e) { toast.error(e instanceof ApiError ? e.message : 'No connection. You are still logged in. Try again.') }
+          catch (e) { toast.error(e instanceof ApiError ? e.message : t.shell.stillLoggedIn) }
         }} />}
       {canWrite && <Chat open={chat.open} question={chat.q} onClose={() => setChat(c => ({ ...c, open: false }))} />}
       <Toaster position="bottom-center" />

@@ -175,6 +175,7 @@ def calls(b, ids):
         ("POST /api/users/{username}/reset-password", None, {"username": "b-logistics_admin"}),
         ("POST /api/companies/{cid}/admin", {"username": "b-logistics_admin"}, {"cid": b.id}),
         ("POST /api/auth/password", {"current_password": "guess", "new_password": "a-longer-one"}),
+        ("POST /api/auth/language", {"lang": "ru", "username": "b-driver"}),
         ("POST /api/telegram/disconnect", {"username": "b-driver"}), ("GET /api/driver/telegram", None),
         ("POST /api/driver/telegram/code", {"lang": "lv", "username": "b-driver"}),
         ("POST /api/driver/telegram/disconnect", {"username": "b-driver"}),

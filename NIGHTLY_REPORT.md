@@ -1109,3 +1109,6 @@ Newest at the bottom.
   picked here, not by you: check it with the lawyer (one table in `backend/retention.py`). Deleting a driver keeps the
   delivery photos. Deleted data stays in backups for about 8 weeks. A nickname or misspelled name in free text isn't found.
 - The empty-drive test that failed now and then makes its own vehicle now.
+- LV / RU / EN on every screen, also for the server's messages. The switch saves the language on the account, shared with
+  Telegram. A test finds English left in a screen. **For the owner:** a native speaker must read the LV and RU texts
+  (`frontend/src/i18n/lv` and `ru`). The activity log's CSV stays in English.

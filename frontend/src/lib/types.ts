@@ -1,4 +1,5 @@
 // Shapes returned by the FastAPI backend (backend/app.py, backend/sim.py).
+import type { Lang } from '@/i18n/lang.ts'
 
 export type Role = 'superadmin' | 'logistics_admin' | 'employee' | 'driver' | 'guest'
 
@@ -8,6 +9,7 @@ export interface User {
   role: Role
   vehicle_id?: string | null
   must_change_password?: boolean     // signed in with a temporary password: only the change-password screen works
+  lang?: Lang | null                 // the language saved on the account; null = never chosen
 }
 
 export interface Place { key?: string; name: string; lat: number; lon: number }

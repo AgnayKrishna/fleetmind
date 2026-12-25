@@ -58,6 +58,7 @@ PERMISSIONS = [
     ("POST", r"/api/auth/guest", OPEN),
     ("GET", r"/api/auth/me", ANY),
     ("POST", r"/api/auth/password", ANY - {"guest"}),     # change your own password
+    ("POST", r"/api/auth/language", ANY - {"guest"}),     # your own language (a guest's stays in the browser)
     ("POST", r"/api/gtm/open", OPEN),          # prospects from an outreach email have no login
     ("GET", r"/api/map/tile/[^/]+/\d+/\d+/\d+\.png", OPEN),   # map images can't send a bearer header
     ("GET", r"/api/state", STAFF),

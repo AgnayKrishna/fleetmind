@@ -3,9 +3,10 @@
 // 2px red border and the proposed fix. Prices only reach the company admin (the server strips them).
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Calculator, Camera, ClipboardPaste, Moon } from 'lucide-react'
+import { num, t, tr } from '@/i18n'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { eur, EXCL_VAT, net, RATE_FIELDS } from '@/lib/fleet'
+import { eur, net, RATE_FIELDS } from '@/lib/fleet'
 import type { Approval, FleetState, Job, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, SampleTag } from '@/components/fm'
@@ -17,10 +18,10 @@ export interface Suggestion { vehicle: string; type: string; driver: string; dea
 
 /** "2-day trip: night rest 11 h from Day 1 19:40, about 120 km after Port of Liepaja; arrives Day 2 10:05". */
 function planText(p: TripPlan) {
-  const rest = p.rest_start_str ? `night rest ${Math.round((p.rest_min ?? 660) / 60)} h from ${p.rest_start_str}${p.rest_where ? `, ${p.rest_where}` : ''}; ` : ''
-  return `2-day trip: ${rest}arrives ${p.arrive_str}`
+  const rest = p.rest_start_str ? t.orders.planRest(Math.round((p.rest_min ?? 660) / 60), tr(p.rest_start_str), tr(p.rest_where ?? '')) : ''
+  return t.orders.plan(rest, tr(p.arrive_str))
 }
-const planTitle = (p: TripPlan) => `${p.drive_h} h of driving at ${p.kmh} km/h, ${p.breaks} break${p.breaks === 1 ? '' : 's'}. ${p.rule}.`
+const planTitle = (p: TripPlan) => `${t.orders.planTitle(num(p.drive_h), p.kmh, p.breaks)} ${tr(p.rule)}.`
 export interface DeliveredJob extends Job { delivered_str: string | null }
 export interface CostBreakdown {
   vehicle_type: string; vehicle_label: string; km: number; empty_km: number; driver_hours: number
@@ -37,12 +38,12 @@ interface Board {
 }
 
 type Col = 'new' | 'assigned' | 'progress' | 'delivered' | 'problem'
-const COLS: { id: Col; title: string; dot: string }[] = [
-  { id: 'new', title: 'New', dot: 'var(--fm-ink)' },
-  { id: 'assigned', title: 'Assigned', dot: 'var(--fm-load)' },
-  { id: 'progress', title: 'In progress', dot: 'var(--fm-good)' },
-  { id: 'delivered', title: 'Delivered', dot: 'var(--fm-park-dot)' },
-  { id: 'problem', title: 'Problem', dot: 'var(--fm-act)' },
+const COLS: { id: Col; dot: string }[] = [       // the titles are in t.orders.col
+  { id: 'new', dot: 'var(--fm-ink)' },
+  { id: 'assigned', dot: 'var(--fm-load)' },
+  { id: 'progress', dot: 'var(--fm-good)' },
+  { id: 'delivered', dot: 'var(--fm-park-dot)' },
+  { id: 'problem', dot: 'var(--fm-act)' },
 ]
 
 const BOARD_POLL_MS = 5000
@@ -80,8 +81,8 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
   }, [])
   useEffect(() => {
     load()
-    const t = window.setInterval(load, BOARD_POLL_MS)
-    return () => window.clearInterval(t)
+    const timer = window.setInterval(load, BOARD_POLL_MS)
+    return () => window.clearInterval(timer)
   }, [load])
 
   const live = new Set(state.jobs.map(j => j.id))
@@ -109,26 +110,26 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
-        <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">Orders today</h1>
-        <span className="text-[14px] text-muted-ink">{jobs.length} orders{showPrices ? `, ${net(planned)} revenue planned` : ''}</span>
-        {losing > 0 && <Badge tone="act">{losing} order{losing > 1 ? 's' : ''} lose{losing > 1 ? '' : 's'} money</Badge>}
-        <div className="ml-auto flex gap-2 self-center">
-          {canWrite && <Btn size="sm" onClick={() => setPasteOpen(true)}><ClipboardPaste className="mr-1.5 size-4" />From a message</Btn>}
-          {econ && <Btn size="sm" onClick={() => setQuoteOpen(true)}><Calculator className="mr-1.5 size-4" />Quote</Btn>}
+        <h1 className="text-[26px] font-extrabold tracking-[-0.4px]">{t.orders.title}</h1>
+        <span className="text-[14px] text-muted-ink">{t.common.orders(jobs.length)}{showPrices ? `, ${t.orders.revenue(net(planned))}` : ''}</span>
+        {losing > 0 && <Badge tone="act">{t.orders.losing(losing)}</Badge>}
+        <div className="ml-auto flex flex-wrap gap-2 self-center">
+          {canWrite && <Btn size="sm" onClick={() => setPasteOpen(true)}><ClipboardPaste className="mr-1.5 size-4" />{t.orders.fromMessage}</Btn>}
+          {econ && <Btn size="sm" onClick={() => setQuoteOpen(true)}><Calculator className="mr-1.5 size-4" />{t.orders.quote}</Btn>}
         </div>
       </div>
       <div className="grid min-h-0 flex-1 gap-3.5 overflow-x-auto max-lg:auto-cols-[260px] max-lg:grid-flow-col lg:grid-cols-5">
         {COLS.map(c => {
           const list = byCol.get(c.id)!
           return (
-            <section key={c.id} aria-label={c.title} className="flex min-h-0 flex-col gap-2.5 rounded-[16px] bg-[color-mix(in_srgb,var(--fm-ink)_6%,var(--fm-bg))] p-3">
+            <section key={c.id} aria-label={t.orders.col[c.id]} className="flex min-h-0 flex-col gap-2.5 rounded-[16px] bg-[color-mix(in_srgb,var(--fm-ink)_6%,var(--fm-bg))] p-3">
               <div className="flex items-center gap-2 px-1 pt-0.5">
                 <span className="size-[9px] rounded-full" style={{ background: c.dot }} />
-                <h2 className="text-[15px] font-extrabold">{c.title}</h2>
+                <h2 className="text-[15px] font-extrabold">{t.orders.col[c.id]}</h2>
                 <span className="text-[13px] font-bold text-muted-ink">{list.length}</span>
               </div>
               <div className="scroll-thin -mx-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto px-1 pb-1">
-                {list.length === 0 && <p className="px-1 py-3 text-[13px] text-muted-ink">{c.id === 'problem' ? 'No problems.' : 'Nothing here.'}</p>}
+                {list.length === 0 && <p className="px-1 py-3 text-[13px] text-muted-ink">{c.id === 'problem' ? t.orders.noProblems : t.orders.nothing}</p>}
                 {list.map(j => (
                   <OrderCard key={j.id} j={j} col={c.id} state={state} canWrite={canWrite} busy={busy === j.id}
                     suggestion={board?.suggestions[j.id]} approval={approvalFor(j)} econ={econ?.[j.id]}
@@ -151,10 +152,10 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
 }
 
 function costTitle(e: Economics) {
-  const b = e.breakdown
-  return `Price ${net(e.price_eur)} − cost ${eur(e.cost_eur)} = ${eur(e.profit_eur)} (${e.margin_pct}% margin, target ${e.target_margin_pct}%).\n`
-    + `${b.vehicle_label}, ${b.km} km${b.empty_km ? ` (${b.empty_km} km empty to the pickup)` : ''}:\n`
-    + `${b.energy_unit === 'L' ? 'Fuel' : 'Electricity'} ${eur(b.energy_eur)} · driver ${b.driver_hours} h ${eur(b.driver_eur)} · tolls ${eur(b.tolls_eur)}`
+  const b = e.breakdown, o = t.orders
+  return `${o.costLine(net(e.price_eur), eur(e.cost_eur), eur(e.profit_eur), num(e.margin_pct), num(e.target_margin_pct))}\n`
+    + `${o.costVehicle(tr(b.vehicle_label), num(b.km))}${b.empty_km ? ` (${o.costEmpty(num(b.empty_km))})` : ''}:\n`
+    + `${b.energy_unit === 'L' ? o.fuel : o.electricity} ${eur(b.energy_eur)} · ${o.costDriver(num(b.driver_hours), eur(b.driver_eur))} · ${o.costTolls(eur(b.tolls_eur))}`
 }
 
 function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, onAssign, onReview, onShowVehicle }: {
@@ -173,33 +174,34 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
   const v = j.vehicle ? state.vehicles.find(x => x.id === j.vehicle) : null
   const trip = v && v.job_id === j.id ? v.trip : null
   const [showPhotos, setShowPhotos] = useState(false)
-  let when = `By ${j.window_end_str}`
-  if (col === 'progress' && trip) when = `Arrives ${trip.eta}${trip.on_time === false ? `, ${trip.late_min} min late` : ', on time'}`
-  if (col === 'delivered') when = `Delivered ${(j as DeliveredJob).delivered_str ?? ''}${j.late ? ', late' : ''}`
-  if (col === 'problem' && j.status === 'pending') when = `Was due ${j.window_end_str}`
+  const o = t.orders
+  let when = o.by(tr(j.window_end_str))
+  if (col === 'progress' && trip) when = o.arrives(tr(trip.eta), trip.on_time === false ? t.common.minLate(trip.late_min ?? 0) : t.common.onTime)
+  if (col === 'delivered') when = `${o.delivered(tr((j as DeliveredJob).delivered_str ?? ''))}${j.late ? `, ${o.late}` : ''}`
+  if (col === 'problem' && j.status === 'pending') when = o.wasDue(tr(j.window_end_str))
 
   let meta: { text: string; tone: 'amber' | 'watch' | 'act' | 'plain' } | null = null
   let action: { label: string; primary: boolean; run: () => void } | null = null
   if (col === 'new' || (col === 'problem' && j.status === 'pending')) {
     if (suggestion) {
-      meta = { text: `Dina suggests ${suggestion.vehicle} (${suggestion.driver.split(' ')[0]}), ${suggestion.deadhead_km} km away, ETA ${suggestion.eta.slice(-5)}${suggestion.on_time ? '' : ', late'}`,
+      meta = { text: `${o.suggests(suggestion.vehicle, suggestion.driver.split(' ')[0], suggestion.deadhead_km, suggestion.eta.slice(-5))}${suggestion.on_time ? '' : `, ${o.late}`}`,
         tone: col === 'problem' ? 'act' : 'amber' }
-      if (canWrite) action = { label: `Assign ${suggestion.vehicle}`, primary: true, run: () => onAssign(suggestion.vehicle) }
-    } else meta = { text: j.hold ? 'On hold' : 'No vehicle can take it right now (busy, too small, hours or range)', tone: 'watch' }
+      if (canWrite) action = { label: o.assignTo(suggestion.vehicle), primary: true, run: () => onAssign(suggestion.vehicle) }
+    } else meta = { text: j.hold ? o.onHold : o.noVehicle, tone: 'watch' }
   } else if (col === 'problem') {
-    meta = { text: v?.status === 'broken' ? `${v.id} broke down${v.fault ? `: ${v.fault}` : ''}.` : `${v?.id} running ${trip?.late_min} min late.`, tone: 'act' }
+    meta = { text: v?.status === 'broken' ? `${t.map.brokeDown(v.id)}${v.fault ? `: ${tr(v.fault)}` : ''}.` : `${t.map.runningLate(v?.id ?? '', trip?.late_min ?? 0)}.`, tone: 'act' }
     if (approval) {
-      meta.text += approval.can_decide ? ` Proposed fix: ${approval.options.find(o => o.id === approval.recommended)?.label ?? approval.title}.` : ` ${approval.blocked_reason ?? ''}`
-      if (canWrite && approval.can_decide) action = { label: 'Review the fix', primary: true, run: () => onReview(approval) }
+      meta.text += approval.can_decide ? ` ${o.proposedFix(tr(approval.options.find(x => x.id === approval.recommended)?.label ?? approval.title))}` : ` ${tr(approval.blocked_reason ?? '')}`
+      if (canWrite && approval.can_decide) action = { label: o.reviewFix, primary: true, run: () => onReview(approval) }
     }
   } else if (v) {
-    meta = { text: `${v.id} · ${v.driver.split(' ')[0]}${v.fuel_stop ? ', fuel or charge stop planned' : ''}${j.customer_notified ? ', customer told' : ''}`,
+    meta = { text: `${v.id} · ${v.driver.split(' ')[0]}${v.fuel_stop ? `, ${o.stopPlanned}` : ''}${j.customer_notified ? `, ${o.customerTold}` : ''}`,
       tone: trip?.on_time === false ? 'watch' : 'plain' }
   } else if (col === 'delivered') {
     const p = j.proof
     meta = p ? {
-      text: [p.receiver ? `Received by ${p.receiver}` : 'Delivered', p.signed && 'signed', p.photos ? `${p.photos} photo${p.photos === 1 ? '' : 's'}` : '',
-        j.vehicle].filter(Boolean).join(', ') + (p.damaged ? `. Damage reported: ${p.note ?? 'no details'}` : ''),
+      text: [p.receiver ? o.receivedBy(p.receiver) : t.common.order.delivered, p.signed && o.signed, p.photos ? o.photos(p.photos) : '',
+        j.vehicle].filter(Boolean).join(', ') + (p.damaged ? `. ${o.damage(p.note ?? o.noDetails)}` : ''),
       tone: p.damaged ? 'act' : 'plain',
     } : j.vehicle ? { text: j.vehicle, tone: 'plain' } : null
   }
@@ -212,44 +214,44 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
       col === 'problem' ? 'shadow-[inset_0_0_0_2px_var(--fm-act)]' : 'shadow-[inset_0_0_0_1px_var(--fm-line)]')}>
       <div className="flex justify-between gap-2 text-[12px] font-bold text-muted-ink">
         <span>{j.id}</span>
-        {j.price_eur != null && <span title={econ ? costTitle(econ) : undefined} className={cn(econ?.loses_money && 'text-act-text')}>{eur(j.price_eur)} <span className="font-medium">{EXCL_VAT}</span></span>}
+        {j.price_eur != null && <span title={econ ? costTitle(econ) : undefined} className={cn(econ?.loses_money && 'text-act-text')}>{eur(j.price_eur)} <span className="font-medium">{t.common.exclVat}</span></span>}
       </div>
       <div className="text-[15px] leading-snug font-extrabold">{placeName(j.pickup.name)} → {placeName(j.dropoff.name)}</div>
-      <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo} · {j.weight.toLocaleString()} kg{j.customer ? ` · ${j.customer}` : ''}</div>
+      <div className="text-[13px] text-[var(--fm-park-text)]">{j.cargo === 'general cargo' ? o.generalCargo : j.cargo} · {num(j.weight)} {t.common.kg}{j.customer ? ` · ${j.customer}` : ''}</div>
       <div className="text-[13px] text-[var(--fm-park-text)]">{when}</div>
       {(j.priority === 'urgent' || j.hazmat || j.sample || j.multi_day) && (
         <div className="flex flex-wrap gap-1.5">
           {j.sample && <SampleTag />}
-          {j.multi_day && <Badge tone="load" title={`About ${Math.round(j.est_km)} km: more than one 9 h driving day, so it is planned over two days with an 11 h night rest (EU 561/2006).`}>
-            <Moon className="mr-1 size-3" />2-day trip</Badge>}
-          {j.priority === 'urgent' && <Badge tone="act">Urgent</Badge>}
-          {j.hazmat && <Badge tone="watch" title="ADR dangerous goods: needs a trained driver"><AlertTriangle className="mr-1 size-3" />Dangerous goods</Badge>}
+          {j.multi_day && <Badge tone="load" title={o.twoDaysTitle(num(Math.round(j.est_km)))}>
+            <Moon className="mr-1 size-3" />{o.twoDays}</Badge>}
+          {j.priority === 'urgent' && <Badge tone="act">{o.urgent}</Badge>}
+          {j.hazmat && <Badge tone="watch" title={o.hazmatTitle}><AlertTriangle className="mr-1 size-3" />{o.hazmat}</Badge>}
         </div>
       )}
       {econ && (econ.loses_money || econ.under_margin) && (
         <div title={costTitle(econ)} className={cn('rounded-[8px] px-2 py-1 text-[13px] font-bold',
           econ.loses_money ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
           {econ.loses_money
-            ? `This order loses money: ${eur(-econ.profit_eur)} below its cost of ${eur(econ.cost_eur)}`
-            : `Low margin: ${econ.margin_pct}% (target ${econ.target_margin_pct}%)`}
+            ? o.losesMoney(eur(-econ.profit_eur), eur(econ.cost_eur))
+            : o.lowMargin(num(econ.margin_pct), num(econ.target_margin_pct))}
         </div>
       )}
       {meta && <div className={cn('text-[13px] font-bold', metaCls[meta.tone])}>{meta.text}</div>}
       {plan && col !== 'delivered' && (
         <div title={planTitle(plan)} className="rounded-[8px] bg-load-tint px-2 py-1 text-[13px] font-bold text-load-text">
-          {v?.night_rest && v.job_id === j.id ? `${v.id} is on its 11 h night rest; arrives about ${trip?.eta ?? plan.arrive_str}` : planText(plan)}
+          {v?.night_rest && v.job_id === j.id ? o.nightRestNow(v.id, tr(trip?.eta ?? plan.arrive_str)) : planText(plan)}
         </div>
       )}
-      <div className="mt-0.5 flex gap-2">
+      <div className="mt-0.5 flex flex-wrap gap-2">
         {action && (
           <Btn size="sm" tone={action.primary ? 'primary' : 'secondary'} className="min-h-[38px] flex-1" disabled={busy} onClick={action.run}>
-            {busy ? 'Assigning…' : action.label}
+            {busy ? o.assigning : action.label}
           </Btn>
         )}
-        {v && col !== 'delivered' && <Btn size="sm" className="min-h-[38px]" onClick={() => onShowVehicle(v.id)}>Map</Btn>}
+        {v && col !== 'delivered' && <Btn size="sm" className="min-h-[38px]" onClick={() => onShowVehicle(v.id)}>{o.map}</Btn>}
         {canWrite && !!j.photos?.length && (
           <Btn size="sm" className="min-h-[38px]" onClick={() => setShowPhotos(true)}>
-            <Camera className="size-4" />Photos ({j.photos.length})</Btn>
+            <Camera className="size-4" />{o.photosN(j.photos.length)}</Btn>
         )}
       </div>
       {showPhotos && j.photos && <OrderPhotos orderId={j.id} photos={j.photos} onClose={() => setShowPhotos(false)} />}
@@ -273,8 +275,8 @@ function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
   return (
     <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className="glass max-w-[520px] rounded-[22px] border-0 p-6 text-ink sm:max-w-[520px]">
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">New order</DialogTitle>
-        <DialogDescription className="text-[13px] text-muted-ink">It goes into the queue and Dina suggests a vehicle straight away.</DialogDescription>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.orders.newOrder}</DialogTitle>
+        <DialogDescription className="text-[13px] text-muted-ink">{t.orders.newOrderHelp}</DialogDescription>
         <form className="grid grid-cols-2 gap-3" onSubmit={async e => {
           e.preventDefault()
           if (!valid) return
@@ -284,38 +286,38 @@ function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
               setF(x => ({ ...x, cargo: '' }))
           } finally { setBusy(false) }
         }}>
-          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">Pickup
+          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">{t.orders.pickup}
             <select required value={f.pickup} onChange={set('pickup')} className={field}>
-              <option value="">Choose…</option>
+              <option value="">{t.common.choose}</option>
               {places.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
-          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">Drop-off
+          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">{t.orders.dropoff}
             <select required value={f.dropoff} onChange={set('dropoff')} className={field}>
-              <option value="">Choose…</option>
+              <option value="">{t.common.choose}</option>
               {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-[13px] font-bold">Weight (kg)
+          <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.weightKg}
             <input type="number" min={1} max={40000} required value={f.weight} onChange={set('weight')} className={field} />
           </label>
-          <label className="flex flex-col gap-1 text-[13px] font-bold">Priority
+          <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.priority}
             <select value={f.priority} onChange={set('priority')} className={field}>
-              <option value="normal">Normal</option>
-              <option value="urgent">Urgent</option>
+              <option value="normal">{t.orders.normal}</option>
+              <option value="urgent">{t.orders.urgent}</option>
             </select>
           </label>
-          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold">Cargo (optional)
-            <input value={f.cargo} maxLength={80} onChange={set('cargo')} placeholder="e.g. 12 pallets of timber" className={field} />
+          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold">{t.orders.cargoOptional}
+            <input value={f.cargo} maxLength={80} onChange={set('cargo')} placeholder={t.orders.cargoExample} className={field} />
           </label>
           {onWhatIf && (
-            <Btn type="button" size="lg" className="col-span-2 sm:col-span-1" disabled={!valid}
+            <Btn type="button" size="lg" className="col-span-2 py-2 whitespace-normal sm:col-span-1" disabled={!valid}
               onClick={() => onWhatIf({ pickup: f.pickup, dropoff: f.dropoff, weight: w, urgent: f.priority === 'urgent' })}>
-              Check the impact first
+              {t.orders.checkImpact}
             </Btn>
           )}
           <Btn tone="primary" size="lg" type="submit" className={cn('col-span-2', onWhatIf && 'sm:col-span-1')} disabled={busy || !valid}>
-            {busy ? 'Creating…' : 'Create order'}
+            {busy ? t.orders.creating : t.orders.create}
           </Btn>
         </form>
       </DialogContent>
@@ -384,58 +386,58 @@ function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
   return (
     <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className="glass max-h-[92vh] max-w-[620px] overflow-y-auto rounded-[22px] border-0 p-6 text-ink sm:max-w-[620px]">
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Quote</DialogTitle>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.orders.quote}</DialogTitle>
         <DialogDescription className="text-[13px] text-muted-ink">
-          Fuel or electricity, driver time and tolls for the smallest vehicle that fits, plus your margin. Only you see prices and these rates.
+          {t.orders.quoteHelp}
         </DialogDescription>
         <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1 text-[13px] font-bold">Pickup
+          <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.pickup}
             <select value={f.pickup} onChange={e => setF(x => ({ ...x, pickup: e.target.value }))} className={field}>
               {places.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-[13px] font-bold">Drop-off
+          <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.dropoff}
             <select value={f.dropoff} onChange={e => setF(x => ({ ...x, dropoff: e.target.value }))} className={field}>
               {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-[13px] font-bold">Weight (kg)
+          <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.weightKg}
             <input type="number" min={1} max={40000} value={f.weight} onChange={e => setF(x => ({ ...x, weight: e.target.value }))} className={field} />
           </label>
           <label className="flex items-end gap-2 pb-2 text-[14px] font-bold">
             <input type="checkbox" checked={f.urgent} onChange={e => setF(x => ({ ...x, urgent: e.target.checked }))} className="size-5 accent-[var(--fm-amber)]" />
-            Urgent (+20%)
+            {t.orders.urgentPlus}
           </label>
         </div>
         {err && <p className="text-[13px] font-bold text-act-text">{err}</p>}
         {q && valid && (
-          <section aria-label="Quote result" className="flex flex-col gap-1.5 rounded-[14px] bg-[var(--fm-solid)] p-4">
+          <section aria-label={t.orders.quoteResult} className="flex flex-col gap-1.5 rounded-[14px] bg-[var(--fm-solid)] p-4">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-[14px] text-muted-ink">{q.vehicle_label} · {q.km} km · {q.driver_hours} h</span>
-              <span className="text-[26px] font-extrabold tracking-[-0.4px]">{eur(q.price_eur)} <span className="text-[13px] font-medium text-muted-ink">{EXCL_VAT}</span></span>
+              <span className="text-[14px] text-muted-ink">{tr(q.vehicle_label)} · {num(q.km)} {t.common.km} · {num(q.driver_hours)} {t.common.h}</span>
+              <span className="text-[26px] font-extrabold tracking-[-0.4px]">{eur(q.price_eur)} <span className="text-[13px] font-medium text-muted-ink">{t.common.exclVat}</span></span>
             </div>
-            {row(q.energy_unit === 'L' ? 'Fuel' : 'Electricity', eur(q.energy_eur))}
-            {row('Driver time', eur(q.driver_eur))}
-            {row('Tolls', eur(q.tolls_eur))}
-            {row('Cost', eur(q.cost_eur), true)}
-            {row(`Profit (${q.margin_pct}% margin${q.urgent_surcharge_pct ? ' + urgent' : ''})`, net(q.profit_eur))}
-            <p className="text-[12px] text-muted-ink">The empty drive to the pickup isn’t included: it depends on which vehicle takes the order. The orders board counts it once a vehicle is chosen.</p>
+            {row(q.energy_unit === 'L' ? t.orders.fuel : t.orders.electricity, eur(q.energy_eur))}
+            {row(t.orders.driverTime, eur(q.driver_eur))}
+            {row(t.orders.tolls, eur(q.tolls_eur))}
+            {row(t.orders.cost, eur(q.cost_eur), true)}
+            {row(t.orders.profit(num(q.margin_pct), !!q.urgent_surcharge_pct), net(q.profit_eur))}
+            <p className="text-[12px] text-muted-ink">{t.orders.emptyNote}</p>
           </section>
         )}
-        <section aria-label="Pricing settings" className="flex flex-col gap-2">
-          <h3 className="text-[15px] font-extrabold">Pricing settings{!canEdit && <span className="ml-2 text-[12px] font-bold text-muted-ink">read only</span>}</h3>
+        <section aria-label={t.orders.pricing} className="flex flex-col gap-2">
+          <h3 className="text-[15px] font-extrabold">{t.orders.pricing}{!canEdit && <span className="ml-2 text-[12px] font-bold text-muted-ink">{t.orders.readOnly}</span>}</h3>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
             {RATE_FIELDS.map(r => (
-              <label key={r.key} className="flex flex-col gap-1 text-[12px] font-bold">{r.label}
+              <label key={r.key} className="flex flex-col gap-1 text-[12px] font-bold">{t.common.rates[r.key]}
                 <input type="number" step={r.step} min={0} disabled={!canEdit} value={draft[r.key] ?? ''}
                   onChange={e => setDraft(d => ({ ...d, [r.key]: e.target.value }))} className={field} />
               </label>
             ))}
           </div>
-          <p className="text-[12px] text-muted-ink">Starting values are estimates for a Latvian carrier. Put in your own.</p>
+          <p className="text-[12px] text-muted-ink">{t.orders.pricingHelp}</p>
           {canEdit && (
             <Btn tone="primary" disabled={saving || changed.length === 0} onClick={save}>
-              {saving ? 'Saving…' : saved ? 'Saved' : changed.length ? `Save ${changed.length} change${changed.length > 1 ? 's' : ''}` : 'No changes'}
+              {saving ? t.common.saving : saved ? t.orders.saved : changed.length ? t.orders.saveChanges(changed.length) : t.orders.noChanges}
             </Btn>
           )}
         </section>
@@ -451,7 +453,6 @@ interface Draft {
   customer: string | null; found: string[]; missing: string[]; ready: boolean; check: string[]
   suggestions: { field: 'pickup' | 'dropoff' | 'weight' | 'cargo' | 'deadline' | 'customer'; value: string | number; label: string; quote: string }[]
 }
-const FIELD_NAMES = { pickup: 'Pickup', dropoff: 'Drop-off', weight: 'Weight', cargo: 'Cargo', deadline: 'Deadline', customer: 'Customer' }
 
 /** Orders from pasted text: read an email or message (simple rules on the server; Claude only suggests what they
  *  couldn't read, if it is on), check the draft, then Create order. Nothing is created before that button. */
@@ -486,31 +487,31 @@ function PasteOrderDialog({ places, initial, onClose, onCreate }: {
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className="glass max-h-[92vh] max-w-[620px] overflow-y-auto rounded-[22px] border-0 p-6 text-ink sm:max-w-[620px]">
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Order from a message</DialogTitle>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.orders.paste}</DialogTitle>
         <DialogDescription className="text-[13px] text-muted-ink">
-          Paste an email or chat message (English, Latvian or Russian). FleetMind fills in a draft; nothing is created until you press Create order.
+          {t.orders.pasteHelp}
         </DialogDescription>
         <textarea value={text} onChange={e => { setText(e.target.value); setDraft(null) }} rows={draft ? 4 : 8} maxLength={5000}
-          aria-label="Message" placeholder={'e.g. "Hi, we need 12 t of timber from the Freeport of Riga to Valmiera by 15:00. SIA Baltic Wood"'}
+          aria-label={t.orders.message} placeholder={t.orders.pasteExample}
           className="rounded-[14px] border border-line bg-chip p-3 text-[14px] outline-none focus-visible:border-amber" />
-        {!draft && <Btn tone="primary" disabled={busy || text.trim().length < 10} onClick={read}>{busy ? 'Reading…' : 'Read it'}</Btn>}
+        {!draft && <Btn tone="primary" disabled={busy || text.trim().length < 10} onClick={read}>{busy ? t.orders.reading : t.orders.read}</Btn>}
         {err && <p className="text-[13px] font-bold text-act-text">{err}</p>}
         {draft && <>
-          <section aria-label="What FleetMind read" className="rounded-[14px] bg-[var(--fm-solid)] p-3 text-[13px] leading-[1.55]">
-            {draft.found.length > 0 && <ul className="list-disc pl-5">{draft.found.map(x => <li key={x}>{x}</li>)}</ul>}
-            {draft.missing.length > 0 && <p className="mt-1 font-bold text-watch-text">{draft.suggestions.length > 0 ? 'Not clear' : 'Not in the message'}: {draft.missing.join(', ')}. Fill it in below.</p>}
+          <section aria-label={t.orders.whatRead} className="rounded-[14px] bg-[var(--fm-solid)] p-3 text-[13px] leading-[1.55]">
+            {draft.found.length > 0 && <ul className="list-disc pl-5">{draft.found.map(x => <li key={x}>{tr(x)}</li>)}</ul>}
+            {draft.missing.length > 0 && <p className="mt-1 font-bold text-watch-text">{(draft.suggestions.length > 0 ? t.orders.notClear : t.orders.notInMessage)(draft.missing.map(x => tr(x)).join(', '))}</p>}
           </section>
           {draft.suggestions.length > 0 && (
-            <section aria-label="AI suggestions" className="flex flex-col gap-2 rounded-[14px] border border-line p-3 text-[13px]">
-              <p className="font-bold">AI suggestions. Check each one against the message.</p>
+            <section aria-label={t.orders.aiSuggestions} className="flex flex-col gap-2 rounded-[14px] border border-line p-3 text-[13px]">
+              <p className="font-bold">{t.orders.aiCheck}</p>
               {draft.suggestions.map(s => {
                 const used = f[s.field] === String(s.value)
                 return (
                   <div key={s.field} className="flex items-center justify-between gap-3">
-                    <span className="min-w-0 break-words"><b>{FIELD_NAMES[s.field]}: {s.label}</b>
+                    <span className="min-w-0 break-words"><b>{t.orders.field[s.field]}: {s.label}</b>
                       <span className="block text-muted-ink">“{s.quote}”</span></span>
-                    <Btn type="button" disabled={used} aria-label={`Use ${FIELD_NAMES[s.field]}: ${s.label}`}
-                      onClick={() => setF(x => ({ ...x, [s.field]: String(s.value) }))}>{used ? 'Used' : 'Use'}</Btn>
+                    <Btn type="button" disabled={used} aria-label={t.orders.useThis(`${t.orders.field[s.field]}: ${s.label}`)}
+                      onClick={() => setF(x => ({ ...x, [s.field]: String(s.value) }))}>{used ? t.orders.used : t.orders.use}</Btn>
                   </div>
                 )
               })}
@@ -525,35 +526,35 @@ function PasteOrderDialog({ places, initial, onClose, onCreate }: {
                 priority: f.urgent ? 'urgent' : 'normal', deadline: f.deadline || undefined, customer: f.customer.trim() || undefined })
             } finally { setBusy(false) }
           }}>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">Pickup
+            <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.pickup}
               <select required value={f.pickup} onChange={e => setF(x => ({ ...x, pickup: e.target.value }))} className={cn(field, flag('pickup'))}>
-                <option value="">Choose…</option>
+                <option value="">{t.common.choose}</option>
                 {places.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">Drop-off
+            <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.dropoff}
               <select required value={f.dropoff} onChange={e => setF(x => ({ ...x, dropoff: e.target.value }))} className={cn(field, flag('dropoff'))}>
-                <option value="">Choose…</option>
+                <option value="">{t.common.choose}</option>
                 {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
               </select>
             </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">Weight (kg){draft.weight_estimated && <span className="font-normal text-watch-text"> estimated</span>}
+            <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.weightKg}{draft.weight_estimated && <span className="font-normal text-watch-text"> {t.orders.estimated}</span>}
               <input type="number" min={1} max={40000} required value={f.weight} onChange={e => setF(x => ({ ...x, weight: e.target.value }))} className={cn(field, flag('weight'))} />
             </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">Cargo
-              <input value={f.cargo} maxLength={80} onChange={e => setF(x => ({ ...x, cargo: e.target.value }))} placeholder="general cargo" className={field} />
+            <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.field.cargo}
+              <input value={f.cargo} maxLength={80} onChange={e => setF(x => ({ ...x, cargo: e.target.value }))} placeholder={t.orders.generalCargo} className={field} />
             </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">Deadline (HH:MM)
-              <input value={f.deadline} maxLength={5} onChange={e => setF(x => ({ ...x, deadline: e.target.value }))} placeholder="usual window" className={field} />
+            <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.deadlineHm}
+              <input value={f.deadline} maxLength={5} onChange={e => setF(x => ({ ...x, deadline: e.target.value }))} placeholder={t.orders.usualWindow} className={field} />
             </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">Customer
+            <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.field.customer}
               <input value={f.customer} maxLength={80} onChange={e => setF(x => ({ ...x, customer: e.target.value }))} className={field} />
             </label>
             <label className="col-span-2 flex items-center gap-2 text-[14px] font-bold">
-              <input type="checkbox" checked={f.urgent} onChange={e => setF(x => ({ ...x, urgent: e.target.checked }))} className="size-5 accent-[var(--fm-amber)]" />Urgent
+              <input type="checkbox" checked={f.urgent} onChange={e => setF(x => ({ ...x, urgent: e.target.checked }))} className="size-5 accent-[var(--fm-amber)]" />{t.orders.urgent}
             </label>
-            <Btn type="button" className="col-span-2 sm:col-span-1" onClick={() => setDraft(null)}>Read again</Btn>
-            <Btn tone="primary" type="submit" className="col-span-2 sm:col-span-1" disabled={busy || !valid}>{busy ? 'Creating…' : 'Create order'}</Btn>
+            <Btn type="button" className="col-span-2 sm:col-span-1" onClick={() => setDraft(null)}>{t.orders.readAgain}</Btn>
+            <Btn tone="primary" type="submit" className="col-span-2 sm:col-span-1" disabled={busy || !valid}>{busy ? t.orders.creating : t.orders.create}</Btn>
           </form>
         </>}
       </DialogContent>
