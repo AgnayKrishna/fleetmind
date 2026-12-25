@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 
 from . import audit, auth, photos
+from .db import NotActive
 from .errorlog import note
 from .sim import MOVING, World, clock_str
 from .telegram_texts import EN, LANGS, TEXTS, language
@@ -418,7 +419,10 @@ class Bot:
             seen = list(self.store.get_settings({SEEN_KEY: []})[SEEN_KEY] or [])
             if update_id in seen:
                 return False
-            self.store.set_setting(SEEN_KEY, (seen + [update_id])[-KEEP_SEEN:], by="Telegram bot")
+            try:
+                self.store.set_setting(SEEN_KEY, (seen + [update_id])[-KEEP_SEEN:], by="Telegram bot")
+            except NotActive:
+                pass                                 # handle() says that the company is off, and does nothing
             return True
 
     # ---------- languages ----------

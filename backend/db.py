@@ -707,7 +707,7 @@ class Store:
     def set_password(self, username, password_hash, temporary=False, instead_of=None, note=None):
         """Also ends every session of that user. temporary: they must choose their own at the next sign-in.
         instead_of: only if this is still the saved hash (someone else may just have reset it). True if saved."""
-        with self._write() as s:
+        with self.wlock, Session(self.engine) as s, s.begin():       # any company's account; one that is gone has none
             u = s.get(User, username, with_for_update=True)
             if u is None or (instead_of and u.password_hash != instead_of):
                 return False
