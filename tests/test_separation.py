@@ -130,6 +130,7 @@ def calls(b, ids):
         ("POST /api/service/{vid}/{pid}/done", {"km": 9000}, {"vid": "LV-T01", "pid": ids["plan"]}),
         ("POST /api/service/{vid}/{pid}/remove", {}, {"vid": "LV-T01", "pid": ids["plan"]}),
         ("POST /api/vehicles/{vid}/back-in-use", {}, {"vid": f"{MARK}-1"}),
+        ("GET /api/status", None), ("GET /api/status/mine", None),
         ("GET /api/ai/usage", None), ("GET /api/ai/today", None),
         ("GET /api/audit", None), ("GET /api/audit?person=b-employee", None), ("GET /api/audit?company=" + b.id, None),
         ("GET /api/audit.csv", None), ("GET /api/audit.csv?company=" + b.id, None),

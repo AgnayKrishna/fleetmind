@@ -37,6 +37,8 @@ from pathlib import Path
 
 import httpx
 
+from .errorlog import note
+
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving/{a};{b}"
 TOMTOM_URL = "https://api.tomtom.com/routing/1/calculateRoute/{a}:{b}/json"
 HERE_URL = "https://router.hereapi.com/v8/routes"
@@ -176,6 +178,7 @@ def _retry_after(response):
 
 
 def _succeeded(name):
+    note(name)
     with _state_lock:
         _streak[name] = 0
         stats[f"{name}_ok"] = stats.get(f"{name}_ok", 0) + 1
@@ -189,6 +192,7 @@ def _failed(name, error):
     """Decide how long to leave a provider alone after this error."""
     response = error.response if isinstance(error, httpx.HTTPStatusError) else None
     code = response.status_code if response is not None else None
+    note(name, None if isinstance(error, NoRoute) else error)
     with _state_lock:
         stats[f"{name}_fail"] = stats.get(f"{name}_fail", 0) + 1
         if code == 429:
@@ -583,11 +587,13 @@ def get_weather(lat=56.95, lon=24.11):
         r.raise_for_status()
         c = r.json()["current"]
         stats["weather_ok"] += 1
+        note("weather")
         code = int(c.get("weather_code", 0))
         return {"temp_c": c.get("temperature_2m"), "precip_mm": c.get("precipitation", 0),
                 "snow_cm": c.get("snowfall", 0), "wind_kmh": c.get("wind_speed_10m", 0),
                 "code": code, "text": WEATHER_CODES.get(code, "Unknown"), "source": "Open-Meteo (live)"}
-    except Exception:
+    except Exception as e:  # noqa: BLE001
+        note("weather", e)
         stats["weather_fail"] += 1
         return {"temp_c": 1.0, "precip_mm": 0.2, "snow_cm": 0, "wind_kmh": 14, "code": 3,
                 "text": "Overcast", "source": "offline default"}

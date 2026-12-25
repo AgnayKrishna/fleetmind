@@ -68,7 +68,7 @@ Settings (environment variables): `AGENT_MODE` = `auto` / `claude` / `rules`, `O
 
 The approval log and database record who approved each decision.
 
-**Claude API mode (paid key).** `AGENT_MODE=api` uses the official `anthropic` SDK with `ANTHROPIC_API_KEY` from the environment. Never commit the key. The Orchestrator, chat and GTM run on Sonnet (`API_ORCHESTRATOR_MODEL`, default `claude-sonnet-5-5`); the specialists run on Haiku (`API_SPECIALIST_MODEL`, default `claude-haiku-5-5`). If a call fails, that decision falls back to the rules engine. Every call is logged with its tokens and estimated cost, and the totals appear on the mode badge (hover for details) and in `/api/health`. Set the prices with `API_PRICE_ORCHESTRATOR_IN/OUT` and `API_PRICE_SPECIALIST_IN/OUT` (USD per million tokens). The defaults are estimates. `run.bat` / `run.sh` clear `ANTHROPIC_API_KEY`, so start API mode with `uvicorn backend.app:app` yourself.
+**Claude API mode (paid key).** `AGENT_MODE=api` uses the official `anthropic` SDK with `ANTHROPIC_API_KEY` from the environment. Never commit the key. The Orchestrator, chat and GTM run on Sonnet (`API_ORCHESTRATOR_MODEL`, default `claude-sonnet-5-5`); the specialists run on Haiku (`API_SPECIALIST_MODEL`, default `claude-haiku-5-5`). If a call fails, that decision falls back to the rules engine. Every call is logged with its tokens and estimated cost, and the totals appear on the mode badge (hover for details). Set the prices with `API_PRICE_ORCHESTRATOR_IN/OUT` and `API_PRICE_SPECIALIST_IN/OUT` (USD per million tokens). The defaults are estimates. `run.bat` / `run.sh` clear `ANTHROPIC_API_KEY`, so start API mode with `uvicorn backend.app:app` yourself.
 
 **Truck routing and live traffic (powered by TomTom).** Put `TOMTOM_API_KEY` and, optionally, `HERE_API_KEY` in `.env`. Never commit them. Routes are planned as truck routes using each vehicle's height, width, length, weight (empty plus load), axle count and hazmat flag (fertiliser loads count as hazmat), with live traffic in the ETA. `ROUTING_PROVIDER` = `tomtom` / `here` / `osrm` picks the first provider. TomTom is the main one, HERE the automatic backup and OSRM the last fallback; with no keys everything runs on OSRM as before. With a TomTom key, the map uses TomTom tiles with a live traffic layer, proxied through `/api/map/tile/...` so the key stays on the server. Without one, it uses OpenFreeMap. The vehicle popup shows which service planned each route.
 
@@ -129,7 +129,7 @@ the driver page or from Settings, Users and roles. How to turn it on: [DEPLOY.md
 | POST | `/api/approvals/{id}` `{option_id, approve}` | Manager decision |
 | POST | `/api/chat` `{message}` | Ask the Orchestrator |
 | POST | `/api/control` `{action, value?}` | `pause`, `resume`, `speed` |
-| GET | `/api/health` | Agent mode and status |
+| GET | `/api/health` | For the host: does the database answer (200 or 503) |
 
 ## Project layout
 
