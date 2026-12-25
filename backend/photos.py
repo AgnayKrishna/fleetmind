@@ -117,6 +117,19 @@ def save(company, order_id, data, kind):
     return pid
 
 
+def save_for(store, order_id, data, kind):
+    """save() for a company of which the photo may arrive too late: disabled or deleted in the meantime, it is deleted
+    again. Checked after the file is there: a deletion that starts later finds it."""
+    pid = save(store.company, order_id, data, kind)
+    if not store.is_active():
+        try:
+            delete(store.company, order_id, pid, kind)
+        except storage.StorageError as e:
+            log.error("a photo of a company that isn't active could not be deleted: %s", e)
+        raise PhotoStoreError("the photo was not saved, try again in a moment")
+    return pid
+
+
 def load(company, order_id, photo_id, kind):
     """(bytes, media type) or None. Ids are checked, so a path can't leave the photo store. PhotoStoreError: the bucket
     doesn't answer, so nobody knows whether the photo is there."""

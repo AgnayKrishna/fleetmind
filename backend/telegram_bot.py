@@ -297,8 +297,7 @@ def account_lang(store, username):
 
 def save_lang(store, bot, username, lang, by):
     """One language per account: the dashboard, the driver page and the bot all read and write this one."""
-    with bot.lock if bot else threading.Lock():
-        store.set_setting(LANGS_KEY, (store.get_settings({LANGS_KEY: {}})[LANGS_KEY] or {}) | {username: lang}, by=by)
+    store.change_setting(LANGS_KEY, lambda old: (old or {}) | {username: lang}, by=by)
 
 
 def _command(word):
@@ -662,7 +661,7 @@ class Bot:
             if self._photo_from(m)[:2] != (user, vid):            # disabled or moved while it was downloading
                 return t["photo_failed"]
             try:
-                pid = photos.save(self.store.company, jid, data, kind)
+                pid = photos.save_for(self.store, jid, data, kind)
             except photos.PhotoStoreError:
                 return t["photo_failed"]
             with self.lock:
