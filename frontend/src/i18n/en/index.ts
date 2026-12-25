@@ -3,6 +3,7 @@ import { common } from './common.ts'
 import { fleet } from './fleet.ts'
 import { fuel } from './fuel.ts'
 import { gtm } from './gtm.ts'
+import { logs } from './logs.ts'
 import { map } from './map.ts'
 import { orders } from './orders.ts'
 import { password } from './password.ts'
@@ -12,5 +13,5 @@ import { settings } from './settings.ts'
 import { shell } from './shell.ts'
 import { tour } from './tour.ts'
 
-export const EN = { activity, common, fleet, fuel, gtm, map, orders, password, platform, reports, settings, shell, tour }
+export const EN = { activity, common, fleet, fuel, gtm, logs, map, orders, password, platform, reports, settings, shell, tour }
 export type Texts = typeof EN

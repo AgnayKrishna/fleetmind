@@ -47,6 +47,9 @@ SAY = [
     "Day 2 14:05", "24 Dec 14:05", "24 Nov – 30 Nov",
     "Alex Logistics messaged the driver of LV-T01: \"Stop. Break now: 45 min.\"",
     "New freight order J1 is late. J. Ozols assigned J1005 to LV-T03 (12 km away, ETA 14:05).",
+    # the activity log and the AI costs
+    "role: driver; vehicle: LV-T02", "Dispatch Agent: Assigned J1005 to LV-T03 (approved).", "8000 kg, Riga -> Ventspils",
+    "3 new, 0 updated, replaces the sample fleet", "the answer had an unusable cargo",
     "Jan Mar", "Something the list doesn't know. Not even this.",
 ]
 
@@ -106,7 +109,10 @@ def test_sentences_from_the_server_are_translated(texts):
     assert ru[3:6] == ["день 2, 14:05", "24 дек. 14:05", "24 нояб. – 30 нояб."]
     assert lv[6] == "Alex Logistics: ziņa vadītājam (LV-T01): “Stop. Break now: 45 min.”", "what a person wrote stays as it is"
     assert lv[7] == "New freight order J1 is late. J. Ozols: J1005 piešķirts LV-T03 (12 km attālumā, plkst. 14:05)."
-    assert lv[8:] == ru[8:] == SAY[8:], "a name or an unknown sentence isn't touched"
+    assert lv[8:13] == ["loma: vadītājs; auto: LV-T02", "Dispečeru aģents: J1005 piešķirts LV-T03 (apstiprināts).", "8000 kg, Riga -> Ventspils",
+                        "jauni: 3, atjaunināti: 0, aizstāj parauga autoparku", "atbildē bija nederīgs lauks: krava"]
+    assert ru[8] == "роль: водитель; машина: LV-T02" and ru[10] == "8000 кг, Riga -> Ventspils"
+    assert lv[13:] == ru[13:] == SAY[13:], "a name or an unknown sentence isn't touched"
 
 
 def test_plurals_dates_and_money_follow_the_language(texts):
