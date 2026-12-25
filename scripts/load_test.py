@@ -42,6 +42,7 @@ KEEP_ENV = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "HOME", "USERP
 TYPES = ["truck_diesel"] * 5 + ["van_diesel"] * 3 + ["truck_ev", "van_ev"]       # about the mix of the sample fleet
 GPS_S, STATE_S, BOARD_S, DRIVER_S = 30, 1.5, 5, 3
 GPS_KMH = 70
+TICK_S = 0.5             # the pause in sim.World.run_forever
 
 
 # ==================== the child: the real app, with the outside world replaced ====================
@@ -55,6 +56,13 @@ def serve(port, fake, probe):
             raise OSError("load test: no outside connections")
         return real_connect(sock, address)
     socket.socket.connect = connect
+    real_lookup = socket.getaddrinfo
+
+    def lookup(host, *args, **kw):               # not even the name of an outside service is looked up
+        if host not in (None, "127.0.0.1", "::1", "localhost", b"127.0.0.1", b"localhost"):
+            raise socket.gaierror("load test: no outside connections")
+        return real_lookup(host, *args, **kw)
+    socket.getaddrinfo = lookup
 
     import uvicorn
 
@@ -73,7 +81,8 @@ def serve(port, fake, probe):
             try:
                 return inner(self, *args, **kw)
             finally:
-                out.write(json.dumps([kind, time.time(), who(self), (time.perf_counter() - began) * 1000]) + "\n")
+                if not getattr(self, "projection", False):         # a what-if copy of a company is not its clock
+                    out.write(json.dumps([kind, time.time(), who(self), (time.perf_counter() - began) * 1000, id(self)]) + "\n")
         setattr(cls, name, outer)
     timed(sim.World, "tick", "tick", lambda w: w.mode)
     timed(db.Store, "_sync", "save", lambda s: s.company)
@@ -181,6 +190,26 @@ def percentile(values, p):
 def spread(values):
     return {"n": len(values), "p50": percentile(values, 50), "p95": percentile(values, 95), "p99": percentile(values, 99),
             "max": percentile(values, 100)}
+
+
+def lateness(probes):
+    """How late each company's clock ran, in ms: a tick should end TICK_S after the one before it."""
+    last, late = {}, []
+    for x in probes:
+        if x[0] == "tick":
+            if x[4] in last:
+                late.append(max(0.0, (x[1] - last[x[4]] - TICK_S) * 1000))
+            last[x[4]] = x[1]
+    return late
+
+
+def growth(points):
+    """MB per minute that memory grows after the first quarter (the start fills caches): the slope of a straight line."""
+    rest = points[len(points) // 4:]
+    if len(rest) < 3:
+        return None
+    mx, my = (sum(p[k] for p in rest) / len(rest) for k in (0, 1))
+    return round(60 * sum((p[0] - mx) * (p[1] - my) for p in rest) / sum((p[0] - mx) ** 2 for p in rest), 2)
 
 
 class Numbers:
@@ -443,9 +472,12 @@ def probe_lines(path):
 
 
 async def watch(process, numbers, seconds):
+    """(second, MB, CPU % of one core since the point before) about 60 times."""
     began = time.monotonic()
+    process.cpu_percent()
     while True:
-        numbers.memory.append((round(time.monotonic() - began, 1), round(process.memory_info().rss / 1e6, 1)))
+        numbers.memory.append((round(time.monotonic() - began, 1), round(process.memory_info().rss / 1e6, 1),
+                               round(process.cpu_percent())))
         await asyncio.sleep(max(1, seconds / 60))
 
 
@@ -475,13 +507,15 @@ async def measure(a, base, secret, folder, url, proc):
         print(f"set up in {time.monotonic() - began:.0f} s; playing for {a.minutes:g} min ...", flush=True)
 
         seconds, before = a.minutes * 60, database_mb(url, folder)
+        psutil.cpu_percent()
+        own = time.process_time()
         numbers.on, start, cpu, clock = True, time.time(), process.cpu_times(), time.monotonic()
         watching = asyncio.create_task(watch(process, numbers, seconds))
         await play(companies, http, numbers, secret, seconds)
         took, used = time.monotonic() - clock, process.cpu_times()
-        numbers.on = False
+        numbers.on, own, pc = False, time.process_time() - own, psutil.cpu_percent()
         watching.cancel()
-        memory = [m for _, m in numbers.memory] + [round(process.memory_info().rss / 1e6, 1)]
+        memory = [x[1] for x in numbers.memory] + [round(process.memory_info().rss / 1e6, 1)]
         probes = [x for x in probe_lines(folder / "probe.jsonl") if x[1] >= start]
         routes = numbers.routes(took)
         return {
@@ -492,7 +526,9 @@ async def measure(a, base, secret, folder, url, proc):
             "tick_ms": {k: spread([x[3] for x in probes if x[0] == "tick" and x[2] == k]) for k in ("live", "simulation")},
             "save_ms": spread([x[3] for x in probes if x[0] == "save"]),
             "cpu_pct": round(100 * (used.user + used.system - cpu.user - cpu.system) / took),
-            "memory_mb": {"start": memory[0], "end": memory[-1], "max": max(memory)}, "memory_over_time": numbers.memory,
+            "clock_late_ms": spread(lateness(probes)), "test_cpu_pct": round(100 * own / took), "pc_cpu_pct": round(pc),
+            "memory_mb": {"start": memory[0], "end": memory[-1], "max": max(memory), "per_min": growth(numbers.memory)},
+            "over_time": numbers.memory,
             "database_mb": {"start": before, "end": database_mb(url, folder)},
             "error_examples": numbers.examples, "failures": numbers.failures}
 
@@ -504,10 +540,15 @@ def show(r):
               f"{x['errors']:>5}{x['refused']:>5}")
     print(f"\n{r['requests']} requests in {r['seconds']} s = {r['per_s']}/s, {r['errors']} errors")
     for name, s in (("live feed delay (GPS sent -> on a dashboard)", r["feed_ms"]), ("tick, live company", r["tick_ms"]["live"]),
-                    ("tick, simulation", r["tick_ms"]["simulation"]), ("save to the database", r["save_ms"])):
+                    ("tick, simulation", r["tick_ms"]["simulation"]), ("clock late (0 = a tick every 0.5 s)", r["clock_late_ms"]),
+                    ("save to the database", r["save_ms"])):
         print(f"{name:46} p50 {s['p50']}  p95 {s['p95']}  max {s['max']} ms  (n {s['n']})")
-    print(f"CPU {r['cpu_pct']}% of one core; memory {r['memory_mb']['start']} -> {r['memory_mb']['end']} MB (most "
-          f"{r['memory_mb']['max']}); database {r['database_mb']['start']} -> {r['database_mb']['end']} MB")
+    m, points = r["memory_mb"], r["over_time"][1:]
+    print(f"server CPU {r['cpu_pct']}% of one core; this test {r['test_cpu_pct']}%; the whole PC {r['pc_cpu_pct']}% of all cores"
+          + ("\n  NOTE: this test itself was busy, so the answer times look longer than they are" if r["test_cpu_pct"] > 80 else ""))
+    print(f"memory {m['start']} -> {m['end']} MB (most {m['max']}, growing {m['per_min']} MB/min); database "
+          f"{r['database_mb']['start']} -> {r['database_mb']['end']} MB")
+    print("over time: " + ", ".join(f"{t:.0f}s {mb:.0f}MB {c}%" for t, mb, c in points[::max(1, len(points) // 10)]))
     for k, v in list(r["error_examples"].items())[:10]:
         print(f"  {k} {v}")
     for f in r["failures"][:5]:
