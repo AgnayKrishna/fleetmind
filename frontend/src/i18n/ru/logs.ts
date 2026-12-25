@@ -33,6 +33,8 @@ export const logs: typeof EN = {
       'order.create': 'Создан заказ', 'order.assign': 'Назначен заказ', 'order.loaded': 'Заказ загружен', 'order.delivered': 'Заказ доставлен',
       'order.sample_add': 'Добавлены заказы-примеры', 'order.sample_remove': 'Убраны заказы-примеры',
       'export.invoice': 'Открыт или скачан счёт', 'export.savings': 'Скачан отчёт об экономии', 'export.audit': 'Скачан этот журнал',
+      'import.add': 'Добавлено вручную', 'import.remove': 'Убрано из списка', 'import.undo_replace': 'Возвращены машины-примеры',
+      'settings.setup_skip': 'Изменён шаг настройки', 'settings.setup_finish': 'Завершена настройка компании',
       'import.depots': 'Импортированы базы', 'import.vehicles': 'Импортированы машины', 'import.drivers': 'Импортированы водители',
       'import.fuel': 'Импортированы данные топливных карт', 'import.mileage': 'Импортированы показания одометра', 'import.undo': 'Отменён импорт',
       'tracker.connect': 'Подключён аккаунт GPS', 'tracker.match': 'Машины сопоставлены с трекерами', 'tracker.disconnect': 'Отключён аккаунт GPS',

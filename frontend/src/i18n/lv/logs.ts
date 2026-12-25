@@ -33,6 +33,8 @@ export const logs: typeof EN = {
       'order.create': 'Izveidots pasūtījums', 'order.assign': 'Piešķirts pasūtījums', 'order.loaded': 'Pasūtījums iekrauts', 'order.delivered': 'Pasūtījums piegādāts',
       'order.sample_add': 'Pievienoti parauga pasūtījumi', 'order.sample_remove': 'Noņemti parauga pasūtījumi',
       'export.invoice': 'Atvērts vai lejupielādēts rēķins', 'export.savings': 'Lejupielādēts ietaupījumu pārskats', 'export.audit': 'Lejupielādēts šis žurnāls',
+      'import.add': 'Pievienots ar roku', 'import.remove': 'Noņemts no saraksta', 'import.undo_replace': 'Atgriezts parauga autoparks',
+      'settings.setup_skip': 'Mainīts iestatīšanas solis', 'settings.setup_finish': 'Pabeigta uzņēmuma iestatīšana',
       'import.depots': 'Importētas bāzes', 'import.vehicles': 'Importēti transportlīdzekļi', 'import.drivers': 'Importēti vadītāji',
       'import.fuel': 'Importēti degvielas karšu dati', 'import.mileage': 'Importēti odometra rādījumi', 'import.undo': 'Atsaukts imports',
       'tracker.connect': 'Pieslēgts GPS konts', 'tracker.match': 'Transportlīdzekļi savienoti ar GPS', 'tracker.disconnect': 'Atvienots GPS konts',

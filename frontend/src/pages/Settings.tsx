@@ -12,6 +12,7 @@ import { Btn, Panel } from '@/components/fm'
 import { AiToday } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
 import { DataPrivacy } from '@/components/DataPrivacy'
+import { SetupCard } from '@/components/SetupNotice'
 import { SystemLine } from '@/components/StatusPage'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
@@ -90,6 +91,8 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
         <h1 className="text-[22px] font-extrabold">{m.title}</h1>
         <span className="text-[13px] text-muted-ink">{m.onlyYou}</span>
       </div>
+
+      <SetupCard state={state} />
 
       <Section title={m.details} help={m.detailsHelp}>
         <div className="grid gap-3 sm:grid-cols-2">
