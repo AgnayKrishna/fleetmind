@@ -1,13 +1,16 @@
 """One Tenant per company: its world (live fleet or simulation), agent team, Telegram bot and its own view of the
 database. An endpoint only ever gets the Tenant of the signed-in user (app.require_role), so an order or vehicle id
 from another company simply isn't there."""
+import json
 import logging
 import os
 import re
 import threading
+import time
 
 from . import ai, audit, auth, fuel_service, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
+from .data import LOCATIONS
 from .db import DEFAULT_COMPANY
 from .sim import World
 
@@ -15,6 +18,9 @@ log = logging.getLogger(__name__)
 MODES = ("simulation", "live")
 SETUP_KEYS = {k: f"setup_{k}" for k in setup_import.KINDS}
 REPLACE_KEY = "setup_replace_sample"
+UNDO_PART, UNDO_DAYS = "replaced_fleet", 7     # world_parts: what "Replace the sample fleet" took away; how long it can go back
+GUIDE_KEY = "setup_guide"                      # the first-run setup: skipped steps, and when it was finished
+SAMPLE_DEPOT = "RIGA_DEPOT"                    # FleetMind's made-up depot
 
 
 class Tenant:
@@ -25,6 +31,8 @@ class Tenant:
         scan, anomaly = getattr(self.world, "saved_scan", (None, None))
         self.team.next_scan, self.team.anomaly_at = scan or self.team.next_scan, anomaly or self.team.anomaly_at
         self.bot = None
+        self.setup_lock = threading.Lock()      # one change of the company setup at a time; taken before world.lock
+        self._set_up = False                    # the first-run setup is over
         self.tracking = tracking.Tracking(self.id, self.world, store) if info["mode"] == "live" else None    # never in a simulation
         self.world.ask_first_kinds = set(self.settings()["ask_first"]) & set(self.world.ACTION_KINDS)
         self.world.memory = list(reversed(store.list_memory(200)))     # oldest first, like the log
@@ -60,7 +68,7 @@ class Tenant:
             except Exception as e:  # noqa: BLE001 - whatever is wrong with the saved day, the app must start
                 problem = f"{type(e).__name__}: {e}"
                 log.exception("company %s: the saved day can't be read; it is kept, and the orders table is used", self.id)
-                store.set_aside(run["parts"])
+                store.set_aside([p for p in run["parts"] if p != UNDO_PART])
         w = World(seed=seed, job_seq=job_seq, appr_seq=appr_seq, mode=mode,
                   start=run["sim"] if problem and mode == "simulation" else None)
         self.apply_saved_setup(w)
@@ -131,6 +139,91 @@ class Tenant:
     # ---------- company setup from a file ----------
     def saved_setup(self):
         return self.store.get_settings({v: [] for v in SETUP_KEYS.values()} | {REPLACE_KEY: False})
+
+    def guide(self):
+        return {"skipped": [], "finished_at": None} | self.store.get_settings({GUIDE_KEY: {}})[GUIDE_KEY]
+
+    def setup_state(self):
+        """The first-run setup of a new live company; None for a simulation. finished: the admin said so, or they work
+        with it already (a first order). ready: it has vehicles, so there is a day to run."""
+        if not self.tracking or self.id == DEFAULT_COMPANY:
+            return None
+        if not self._set_up:
+            self._set_up = bool(self.guide()["finished_at"]) or self.real_order_since(0)
+        return {"finished": self._set_up, "ready": bool(self.world.vehicles)}
+
+    def real_order_since(self, seq):
+        """Did a person make an order after number seq? The demo tour's sample orders don't count."""
+        typed = self.world.SIMULATED
+        with self.world.lock:
+            for j in self.world.jobs.values():
+                if int(j["id"][1:]) > seq and not j.get("sample") and (j.get("created_by") or not typed):
+                    return True
+        return self.store.real_order_since(seq, typed)
+
+    def places(self):
+        """{key: (name, lat, lon)} to pick for an order. A live company doesn't get FleetMind's made-up depot, unless it
+        uses it."""
+        with self.world.lock:
+            out = dict(self.world.locations)
+            if not self.world.SIMULATED and out.get(SAMPLE_DEPOT) == LOCATIONS[SAMPLE_DEPOT] \
+                    and not any(v["home"] == SAMPLE_DEPOT for v in self.world.vehicles.values()):
+                del out[SAMPLE_DEPOT]
+        return out
+
+    # ---------- undo for "Replace the sample fleet" ----------
+    def fleet_record(self, rows, before, by):
+        """What is needed to go back, taken before the vehicles of a file (rows) replace the sample fleet; None if they
+        replace nothing. before: the saved vehicles until now. Call under world.lock."""
+        w, ids = self.world, {r["id"] for r in rows}
+        samples = w.sample_vehicle_ids()
+        gone = set(samples) - ids - {r["id"] for r in before}
+        if not gone:
+            return None
+        back = [vid for vid in samples if vid in gone | ids]
+        return snapshot._json({
+            "at": time.time(), "sim": w.sim, "seq": w.seq["job"], "by": by, "file": sorted(ids), "removed": len(gone),
+            "vehicles": [{k: x for k, x in w.vehicles[vid].items() if k not in ("route", "cum")} for vid in back],
+            "rows": [r for r in before if r["id"] in ids],
+            "plans": [p for p in w.service_plans.values() if p["vehicle_id"] in back],
+            "jobs": {w.vehicles[vid]["job_id"]: vid for vid in back if w.vehicles[vid]["job_id"]}})
+
+    def replaced_fleet(self):
+        """(the fleet_record with "until", None) while it can still be undone, else (None, why not)."""
+        text = self.store.part(UNDO_PART)
+        if not text:
+            return None, "there is nothing to undo"
+        u = json.loads(text)
+        u["until"] = u["at"] + UNDO_DAYS * 86400
+        if time.time() >= u["until"]:
+            return None, f"too late: the sample fleet was replaced more than {UNDO_DAYS} days ago"
+        if self.real_order_since(u["seq"]):
+            return None, "too late: an order has been made since the sample fleet was replaced"
+        return u, None
+
+    def undo_replace(self, user):
+        """The sample fleet comes back and the vehicles of the file go; those added later stay. (how many sample vehicles
+        came back, None) or (None, why not)."""
+        w, key = self.world, SETUP_KEYS["vehicles"]
+        with self.setup_lock:
+            with w.lock:                         # no order can come in between
+                u, why = self.replaced_fleet()
+                if not u:
+                    return None, why
+                before, back = {r["id"] for r in u["rows"]}, {v["id"] for v in u["vehicles"]}
+                w.remove_vehicles([vid for vid in u["file"] if vid in back or vid not in before],
+                                  said=f"{user['name']} brought the sample fleet back: {u['removed']} sample vehicles.")
+                w.bring_back(u["vehicles"], u["sim"])
+                w.service_plans |= {p["id"]: p for p in u["plans"]}
+                for jid, vid in u["jobs"].items():             # the order may go to its old vehicle again
+                    if vid in w.jobs.get(jid, {}).get("exclude", ()):
+                        w.jobs[jid]["exclude"].remove(vid)
+                setup_import.apply(w, "vehicles", [{k: x for k, x in r.items() if k != "odometer_km"}
+                                                   for r in u["rows"] if r["id"] not in back and r["id"] in w.vehicles])
+                w.audit(user, "import.undo_replace", "sample fleet", f"{u['removed']} sample vehicles back")
+            rows = [r for r in self.saved_setup()[key] if r["id"] not in u["file"]] + u["rows"]
+            self.store.sync(w, settings={key: rows, REPLACE_KEY: False}, by=user["name"], keep={UNDO_PART: None})
+        return u["removed"], None
 
     def remove_sample_fleet(self, keep, by=None, world=None):
         """Take the sample vehicles off the fleet, except any whose id the company imported as its own."""

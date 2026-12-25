@@ -385,9 +385,9 @@ class World:
         with self.lock:
             return sorted(vid for vid, v in self.vehicles.items() if v.get("sample"))
 
-    def remove_vehicles(self, ids, by=None):
-        """Take vehicles off the fleet (Import from file: replace the sample fleet). An order not loaded yet goes
-        back to the queue; a load on board is handed over at the vehicle's position, like after a breakdown.
+    def remove_vehicles(self, ids, by=None, said=None):
+        """Take vehicles off the fleet (Import from file: replace the sample fleet; said: the log line for another
+        reason). An order not loaded yet goes back to the queue; a load on board is handed over at the vehicle's position, like after a breakdown.
         Pending approvals about the vehicles are dropped. Returns the ids removed."""
         with self.lock:
             ids = [vid for vid in ids if vid in self.vehicles]
@@ -411,9 +411,29 @@ class World:
             for aid, a in list(self.approvals.items()):
                 if a["state"] == "pending" and mention.search(f"{a.get('title', '')} {a.get('summary', '')}"):
                     del self.approvals[aid]
-        self.add_log("Fleet manager", f"{by or 'The company admin'} replaced the sample fleet: {len(ids)} sample "
+        self.add_log("Fleet manager", said or f"{by or 'The company admin'} replaced the sample fleet: {len(ids)} sample "
                      f"vehicle{'s' if len(ids) != 1 else ''} removed.", "approval")
         return ids
+
+    def bring_back(self, saved, since):
+        """Vehicles that were taken off the fleet at the minute since, as they were saved then: back where they were,
+        without an order. A breakdown or a service goes on; their drivers rested in the meantime."""
+        off = self.sim - since
+        with self.lock:
+            for s in saved:
+                v = self._vehicle(s["id"], s["type"], s["home"], s["driver"], random.Random(0)) | s | {
+                    "status": s["status"] if s["status"] in ("broken", "service") else "idle", "job_id": None, "route": [],
+                    "cum": [], "route_km": 0.0, "pos_km": 0.0, "after_route": None, "resume": None, "avoid_zones": set(),
+                    "route_token": s["route_token"] + 1, "service_pending": False, "service_proposed": False, "h_alert": None}
+                v.pop("fuel_stop", None)
+                v.pop("night_rest", None)
+                h = hours.load(v)
+                if off >= hours.WEEKLY_REST:
+                    hours.weekly_rest(h, self.sim, off)
+                else:
+                    hours.daily_rest(h, self.sim, off)       # changes nothing if it was too short
+                hours.save(v, h)
+                self.vehicles[v["id"]] = v
 
     def next_time(self, hour, minute):
         """The next HH:MM on the company's clock (today, or tomorrow if it has passed)."""

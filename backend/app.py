@@ -21,8 +21,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, ai_log, audit, auth, backup, errorlog, fuel_service, invoices, llm, parse_order, photos, quotes, report,
-               sealed, services, setup_import, status, telegram_bot, tracking, whatif)
+from . import (ai, ai_log, audit, auth, backup, company_setup, errorlog, fuel_service, invoices, llm, parse_order, photos, quotes,
+               report, sealed, services, setup_import, status, telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
@@ -566,6 +566,7 @@ def state(request: Request, since: int = 0):
                "approval_limit_eur": limit if role == "employee" else None,
                "can_write": role in auth.DISPATCH, "admin_name": t.admin_name()}
     s["company"] = {"id": t.id, "name": cfg["company_name"], "mode": t.world.mode}
+    s["setup"] = t.setup_state()
     for a in s["approvals"]:
         a["can_decide"], a["blocked_reason"] = can_decide(t, user, a, limit)
     for v in s["vehicles"]:
@@ -676,6 +677,8 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
 def demo_sample(request: Request):
     """Demo tour: add the sample orders (tagged sample, one loses money). Company admin only."""
     t = request.state.tenant
+    if not t.world.SIMULATED:
+        return JSONResponse({"ok": False, "error": "a live company gets no sample orders"}, status_code=409)
     ids, added = t.world.add_sample_orders(by=request.state.user["name"], user=request.state.user)
     return {"ok": True, "orders": ids, "added": added}
 
@@ -689,10 +692,7 @@ def demo_sample_remove(request: Request):
     return {"ok": True, "removed": ids}
 
 
-# ---------- company setup from a file (vehicles, drivers, depots) ----------
-SETUP_ID = {"depots": "key", "vehicles": "id", "drivers": "name"}
-
-
+# ---------- company setup from a file (vehicles, drivers, depots); by hand and the first-run setup: company_setup.py ----------
 class SetupFileIn(BaseModel):
     kind: str                  # depots | vehicles | drivers
     filename: Text = ""
@@ -718,7 +718,8 @@ def setup_info(request: Request):
     return {"ok": True, "kinds": {k: {"columns": list(setup_import.COLUMNS[k]), "required": list(setup_import.REQUIRED[k]),
                                       "saved": len(saved[SETUP_KEYS[k]])} for k in setup_import.KINDS},
             "vehicle_types": list(setup_import.VEHICLE_TYPES), "max_rows": setup_import.MAX_ROWS,
-            "sample_vehicles": len(t.world.sample_vehicle_ids()), "sample_replaced": bool(saved[REPLACE_KEY])}
+            "sample_vehicles": len(t.world.sample_vehicle_ids()), "sample_replaced": bool(saved[REPLACE_KEY]),
+            "guide": company_setup.progress(t), "undo": company_setup.undo_view(t)}
 
 
 def _replaces(t, f, result):
@@ -756,21 +757,8 @@ def setup_save(f: SetupFileIn, request: Request):
     if not result["rows"]:
         return JSONResponse({"ok": False, "error": "no rows to save"}, status_code=422)
     rows = [{k: v for k, v in r.items() if k != "_row"} for r in result["rows"]]
-    key, idf = SETUP_KEYS[f.kind], SETUP_ID[f.kind]
-    merged = {r[idf]: r for r in t.saved_setup()[key]} | {r[idf]: r for r in rows}     # same id = updated
-    who = request.state.user["name"]
-    removed, saved = [], {key: list(merged.values())}
-    with t.world.lock:                       # a save in between would have the vehicles without the entry
-        changed = setup_import.apply(t.world, f.kind, rows)
-        t.world.audit(request.state.user, f"import.{f.kind}", f.filename[:120], f"{len(changed['added'])} new, "
-                      f"{len(changed['updated'])} updated" + (", replaces the sample fleet" if f.replace_sample else ""))
-    t.world.add_log("Fleet manager", f"{who} imported {len(rows)} {f.kind} from {f.filename[:60] or 'a file'}: "
-                  f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
-    if f.kind == "vehicles" and f.replace_sample:
-        removed = t.remove_sample_fleet({r["id"] for r in merged.values()}, by=who)
-        saved[REPLACE_KEY] = True
-    t.store.sync(t.world, settings=saved, by=who)          # the file's rows and the fleet they made, together
-    return {"ok": True, "kind": f.kind, "saved": len(rows), "removed": removed, **changed}
+    done = company_setup.save_file(t, request.state.user, f.kind, rows, f.filename, f.kind == "vehicles" and f.replace_sample)
+    return {"ok": True, "kind": f.kind, "saved": len(rows), **done}
 
 
 # ---------- autonomy metrics (AI activity) ----------
@@ -1574,8 +1562,7 @@ def parse_order_text(request: Request, p: ParseIn):
     t = request.state.tenant
     if len(p.text) > 5000:
         return JSONResponse({"ok": False, "error": "paste at most 5000 characters"}, status_code=422)
-    with t.world.lock:
-        places = dict(t.world.locations)
+    places = t.places()
     return {"ok": True, "draft": parse_order.suggest(p.text, parse_order.parse(p.text, places), places, t.id)}
 
 
@@ -1607,7 +1594,7 @@ def orders_board(request: Request):
     if user["role"] == "superadmin" or user["role"] in auth.NO_MONEY:   # no trip costs in the support / guest view
         for s in suggestions.values():
             s.pop("energy_cost_eur", None)
-    places = [{"key": k, "name": v[0]} for k, v in t.world.locations.items()]
+    places = [{"key": k, "name": v[0]} for k, v in t.places().items()]
     out = {"ok": True, "places": places, "suggestions": suggestions, "delivered": list(reversed(delivered))}
     if economics is not None:
         out["economics"] = economics
@@ -1795,6 +1782,7 @@ def control(request: Request, c: ControlIn):
 # Fuel cards, mileage, service plans and "Back in use" (before the dashboard: that one takes every other address).
 app.include_router(fuel_service.router)
 app.include_router(ai_log.router)
+app.include_router(company_setup.router)
 app.include_router(audit.router)
 status.install(app, tenants)          # /api/health and the status page
 
