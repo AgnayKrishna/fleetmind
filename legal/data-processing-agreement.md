@@ -35,8 +35,8 @@ protection law, it says so at once.
 **(d) Sub-processors.** See section 4.
 
 **(e) People's rights.** FleetMind helps the carrier answer requests for access, correction, deletion, restriction, portability and
-objection. It passes on requests it receives within [5] working days and does not answer them itself. Export and deletion for one
-driver are [planned]. Until then FleetMind does this by hand, on request, within [PERIOD].
+objection. It passes on requests it receives within [5] working days and does not answer them itself. The carrier's
+admin can export and delete one driver's data in FleetMind.
 
 **(f) Help with Articles 32 to 36.** FleetMind helps with security, breaches, impact assessments and prior consultation of the
 authority, with the information it has.
@@ -89,7 +89,7 @@ Signed: [CARRIER, NAME, DATE] and [FLEETMIND, NAME, DATE]
 | **Data** | Accounts and sessions; driver's name, phone, licence class, vehicle; vehicle position; tracker history with speed, direction, ignition, fuel, odometer [planned]; driving time and rests; driver's reports and notes; receiver's name and "signed" mark; photos; messages; Telegram chat number; who decided what, and why |
 | **Special categories** | None intended. Free text and photos can contain them by accident. Users are told not to enter them |
 | **Frequency** | Continuous while the service is used |
-| **Retention** | Location history: [90] days, set by the carrier [planned]. Sessions: 12 hours. Everything else: **no automatic deletion today**. Periods to agree before use: orders and proof of delivery [PERIOD], photos [PERIOD], decision log [PERIOD], accounts [PERIOD] after the person leaves |
+| **Retention** | Location history: [90] days, set by the carrier. Sessions: 12 hours. Photos, receiver names, decision log and activity log: [365] days. Orders, invoices and accounts: **no automatic deletion**; to agree before use: orders [PERIOD], accounts [PERIOD] after the person leaves. Backups: about 8 weeks longer |
 | **Place** | [HOST, COUNTRY]. Database and file store in the EU [planned] |
 
 FleetMind's driving-time figures are a planning aid. The carrier keeps its tachograph data itself, for the periods the law sets.
@@ -115,7 +115,6 @@ FleetMind's driving-time figures are a planning aid. The carrier keeps its tacho
 
 - Database and private file store in the EU, short-lived links to files
 - Daily backups and a tested restore
-- Automatic deletion, export and deletion per company and per driver
 - Audit log, including support access
 - Switching accounts off, temporary passwords that must be changed
 - Independent security review; error logs without personal data; health check of the database

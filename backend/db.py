@@ -423,7 +423,7 @@ class AiDay(Base):
 
 
 class AuditEntry(Base):
-    """Who did what (backend/audit.py). Only ever added."""
+    """Who did what (backend/audit.py). Only added, except by retention.py and privacy.py."""
     __tablename__ = "audit_log"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     at: Mapped[float] = mapped_column(Float)              # seconds since 1970
