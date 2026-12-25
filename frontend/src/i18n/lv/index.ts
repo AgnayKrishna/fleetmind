@@ -13,7 +13,8 @@ import { platform } from './platform.ts'
 import { reports } from './reports.ts'
 import { settings } from './settings.ts'
 import { shell } from './shell.ts'
+import { system } from './system.ts'
 import { tour } from './tour.ts'
 
 export { server } from './server.ts'
-export const texts: Texts = { activity, common, fleet, fuel, gtm, logs, map, orders, password, platform, reports, settings, shell, tour }
+export const texts: Texts = { activity, common, fleet, fuel, gtm, logs, map, orders, password, platform, reports, settings, shell, system, tour }
