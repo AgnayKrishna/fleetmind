@@ -46,14 +46,16 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - Commits small steps, so nothing is lost if the run stops. Ends with: what is done, what is not, what the lead must connect.
 
 **Use the whole window**
-- Runs happen only from 24 December 00:00 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
+- Runs happen only from 25 December 03:30 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
 - Keep all 3 subagents busy. When one finishes, give it the next task straight away, also while you review or merge.
 - Merge and commit each task as soon as the build and tests pass. Do not collect several tasks for one merge.
 - Spend tokens on the tasks. Report entries: a few lines per task. Do not read or review finished work again.
 
 **Order** (set by the owner on 24 December). Take the first task that can run next to the ones already running.
-1. Half-done work: the worktree `fuel-service` (fuel and mileage import with service reminders). `connect-routes` and `ops`
-   hold nothing that is not in `nightly`: remove them. For modules already merged, connect what is missing, then tick.
+1. Half-done work, all of it with uncommitted files: the worktrees `i18n` (LV / RU / EN), `status` (error logging, health
+   check, status page) and `retention` (retention, export, delete). Give each to a subagent to check, finish and commit, then
+   merge it. For modules already merged, connect what is missing, then tick.
+   Small fix on the way: `test_assignment_records_the_empty_drive` fails now and then, when earlier tests leave no idle vehicle.
 2. Telegram bot, then its safety.
 3. Security review, by a new subagent that wrote none of the code. It can review while others build; fixes go in a branch of
    its own. At the very end, a short second look at only what was merged after it.
