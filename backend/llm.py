@@ -27,6 +27,7 @@ Docs read 2026-12-22, checked again 2026-12-23:
 import glob
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -205,8 +206,30 @@ def record(role, tin=0, tout=0, cost=0.0, error=None):
 CLI_FLAGS = ["--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]
 
 
+_mine = threading.local()       # .usage: what this thread's last ask() used
+
+
+def cli_usage():
+    """(input tokens, output tokens, USD at list price) of this thread's last ask(), once. USD None: not known."""
+    usage, _mine.usage = getattr(_mine, "usage", None), None
+    return usage or (0, 0, None)
+
+
+def _note_usage(data):
+    """Claude Code's own figures. Whatever is missing or odd counts as not known."""
+    try:
+        u, cost = data.get("usage") or {}, data.get("total_cost_usd")
+        tin = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+        cost = float(cost) if isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0 else None
+        _mine.usage = (tin, int(u.get("output_tokens") or 0), cost)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        _mine.usage = None
+
+
 def ask(prompt: str, role: str = "specialist") -> str | None:
-    """Send one prompt to Claude Code (your subscription). Returns text, or None on failure and in every other mode."""
+    """Send one prompt to Claude Code (your subscription). Returns text, or None on failure and in every other mode.
+    Called only by ai.py, which logs the call and checks the company's cap."""
+    _mine.usage = None
     if not enabled():
         return None
     env = dict(os.environ)
@@ -221,12 +244,15 @@ def ask(prompt: str, role: str = "specialist") -> str | None:
         out = res.stdout.strip()
         if res.returncode != 0:
             try:
-                msg = json.loads(out).get("result")
+                data = json.loads(out)
+                msg = data.get("result")
+                _note_usage(data)
             except Exception:  # noqa: BLE001
                 msg = None
             raise RuntimeError((msg or res.stderr or out or "non-zero exit").strip()[:300])
         try:
             data = json.loads(out)
+            _note_usage(data)
             if data.get("is_error"):
                 raise RuntimeError(str(data.get("result"))[:300])
             note("claude")

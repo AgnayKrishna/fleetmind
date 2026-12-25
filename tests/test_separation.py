@@ -90,9 +90,9 @@ def client(username, password=PASSWORD):
     return c
 
 
-def everything_of(t):
+def everything_of(t, but=None):
     """All of a company, in memory and in the database, as one string. Saved first, so the 2 s sync can't make a
-    difference; its sign of life (saved_at) isn't data."""
+    difference; its sign of life (saved_at) isn't data. but: a table to leave out."""
     w = t.world
     t.store.sync(w)
     with w.lock:
@@ -103,7 +103,7 @@ def everything_of(t):
         out = json.dumps(live, default=str, sort_keys=True)
     with Session(t.store.engine) as s:
         for table in db.Base.metadata.sorted_tables:
-            if "company" in table.columns:
+            if "company" in table.columns and table.name != but:
                 cols = [c for c in table.c if c.name != "saved_at"]
                 rows = [str(tuple(r)) for r in s.execute(select(*cols).where(table.c.company == t.id))]
                 out += table.name + "\n".join(sorted(rows))
@@ -131,6 +131,9 @@ def calls(b, ids):
         ("POST /api/service/{vid}/{pid}/remove", {}, {"vid": "LV-T01", "pid": ids["plan"]}),
         ("POST /api/vehicles/{vid}/back-in-use", {}, {"vid": f"{MARK}-1"}),
         ("GET /api/status", None), ("GET /api/status/mine", None),
+        ("GET /api/ai/usage", None), ("GET /api/ai/today", None),
+        ("GET /api/audit", None), ("GET /api/audit?person=b-employee", None), ("GET /api/audit?company=" + b.id, None),
+        ("GET /api/audit.csv", None), ("GET /api/audit.csv?company=" + b.id, None),
         ("GET /api/health", None), ("GET /api/auth/demo-accounts", None), ("GET /api/auth/me", None),
         ("GET /api/state", None), ("GET /api/actions", None), ("GET /api/orders/board", None), ("GET /api/memory", None),
         ("GET /api/autonomy", None), ("GET /api/settings", None), ("GET /api/users", None), ("GET /api/setup", None),
@@ -195,6 +198,7 @@ def test_every_route_is_covered(two):
 def test_no_route_reads_or_changes_the_other_company(two, role):
     a, b, _, ids_b = two
     before, me = everything_of(b), "guest" if role == "guest" else f"a-{role}"
+    calm, entries = everything_of(b, but="audit_log"), b.store.audit(b.id, limit=10 ** 6)
     assert MARK in before
     c = None
     for call in calls(b, ids_b):
@@ -211,6 +215,12 @@ def test_no_route_reads_or_changes_the_other_company(two, role):
             for own in {x for x in re.findall(r"BSECRET[\w-]*", sent)} | {f"{MARK} yard"}:
                 body = body.replace(own, "")
         assert MARK not in body, f"{role} {method} {path}: {r.text[:300]}"
+        if path == "/api/auth/login":         # B must see that somebody tried its account, and nothing else may change
+            new, *old = b.store.audit(b.id, limit=10 ** 6)
+            assert (new["action"], new["username"], new["details"]) == ("login.failed", "b-logistics_admin", "wrong password")
+            assert old == entries and everything_of(b, but="audit_log") == calm
+            before, entries = everything_of(b), [new] + old
+            continue
         assert everything_of(b) == before, f"{role} {method} {path} changed company B"
 
 

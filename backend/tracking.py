@@ -267,8 +267,9 @@ class Tracking:
         return POLL_S
 
     # ---------------- what the company admin does ----------------
-    def connect(self, key, by):
-        """Check a Mapon key with Mapon, then keep it (encrypted). Returns the vehicles of the account."""
+    def connect(self, key, by, note=None):
+        """Check a Mapon key with Mapon, then keep it (encrypted). Returns the vehicles of the account.
+        note (here and below): for the audit log, saved together with the change."""
         if problem := sealed.problem():
             raise Refused(problem)
         adapter = MaponAdapter(key, self.transport)
@@ -281,7 +282,7 @@ class Tracking:
             row = self.store.tracker("mapon")
             old = row["units"] if row else {}
             new = {u: vid for u, vid in old.items() if u in ids}
-            self.store.save_tracker("mapon", sealed.seal(self.company, "mapon", key.strip()), new, by)
+            self.store.save_tracker("mapon", sealed.seal(self.company, "mapon", key.strip()), new, by, note)
             self._source_changed(old, new)
             self.last_ok, self.error, self.fails = self.clock().timestamp(), None, 0
         self.world.add_log("Fleet manager", f"{by} connected a Mapon account with {len(found)} vehicles.", "approval")
@@ -299,7 +300,7 @@ class Tracking:
         finally:
             adapter.close()
 
-    def set_units(self, units, by):
+    def set_units(self, units, by, note=None):
         """{Mapon's vehicle id: our vehicle}, all of them."""
         with self.lock:
             row = self.store.tracker("mapon")
@@ -312,17 +313,17 @@ class Tracking:
                 raise Refused(f"{twice[0]} is chosen twice")
             if both := sorted(set(used) & set(self.store.devices().values())):
                 raise Refused(f"{both[0]} already has a Teltonika device: a vehicle has one tracker")
-            self.store.save_tracker("mapon", units=units)
+            self.store.save_tracker("mapon", units=units, note=note)
             self._source_changed(row["units"], units)
         self.world.add_log("Fleet manager", f"{by} matched {len(units)} vehicles with Mapon.", "approval")
         self.wake.set()
 
-    def disconnect(self, by):
+    def disconnect(self, by, note=None):
         with self.lock:
             row = self.store.tracker("mapon")
             if row is None:
                 raise Refused("no Mapon account is connected")
-            self.store.delete_tracker("mapon")
+            self.store.delete_tracker("mapon", note)
             self._source_changed(row["units"], {})
             self.last_ok, self.error, self.fails = None, None, 0
         self.world.add_log("Fleet manager", f"{by} disconnected Mapon. Its key is deleted.", "approval")
@@ -339,7 +340,7 @@ class Tracking:
             d.pop(vid, None)
         self.world.gps_cut(vid, again)
 
-    def add_device(self, imei, vid, by):
+    def add_device(self, imei, vid, by, note=None):
         with self.lock:
             if vid not in self.world.vehicles:
                 raise Refused("pick a vehicle of your fleet")
@@ -350,15 +351,15 @@ class Tracking:
                 raise Refused(f"{vid} already has a device: remove that one first")
             if vid in ((self.store.tracker("mapon") or {}).get("units") or {}).values():
                 raise Refused(f"{vid} gets its position from Mapon: a vehicle has one tracker")
-            if not self.store.add_device(imei, vid, by):       # in another company: don't say which
+            if not self.store.add_device(imei, vid, by, note):       # in another company: don't say which
                 raise Refused("this device can't be added: its number is already in use. If it is yours, contact FleetMind support")
             self._forget(vid, again=True)
         self.world.add_log("Fleet manager", f"{by} added a Teltonika device to {vid}.", "approval")
 
-    def remove_device(self, imei, by):
+    def remove_device(self, imei, by, note=None):
         with self.lock:
             vid = self.store.devices().get(imei)
-            if vid is None or not self.store.remove_device(imei):
+            if vid is None or not self.store.remove_device(imei, note and note | {"target": vid}):
                 return False
             self._forget(vid, again=False)
         self.world.add_log("Fleet manager", f"{by} removed the Teltonika device from {vid}.", "approval")

@@ -1093,3 +1093,7 @@ Newest at the bottom.
   PostgreSQL and a fake bucket, not with a hosted database or a real bucket. It is off until `BACKUP_ENABLED=1`.
   **For the owner:** photos are not in it (turn on bucket versioning), the files are not encrypted by FleetMind, and
   `TRACKER_KEY_SECRET` must be kept somewhere else. Do the drill once before real use.
+- Every call to Claude is logged with company, model, tokens, cost and reason. FleetMind staff see the costs on Companies.
+- Audit log of who did what, in Settings for the company admin and on Companies for staff, with filters and CSV. A change
+  and its entry are saved together. A company sees that FleetMind support looked at it, but not which person. Not logged:
+  "Export CSV" on the Fleet page (the browser makes that file). The two new screens were not yet looked at in a browser.
