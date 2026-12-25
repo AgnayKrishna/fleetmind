@@ -624,7 +624,7 @@ def state(request: Request, since: int = 0):
     else:      # sales outreach is for the superadmin only
         s["gtm_kpi"] = None
         s["log"] = [e for e in s["log"] if e["agent"] != "GTM Agent"]
-    return s
+    return JSONResponse(s)      # already plain data: FastAPI's own conversion takes 30 ms for 100 vehicles, on the event loop
 
 
 @app.get("/api/actions")
