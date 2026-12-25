@@ -8,8 +8,8 @@ const FRONTEND = process.argv[2], SRC = join(FRONTEND, 'src')
 const { parseSync } = await import(pathToFileURL(join(FRONTEND, 'node_modules/vite/dist/node/index.js')).href)
 
 // ---------- 1. English left in the screens ----------
-// Names and file or number formats: the same in every language.
-const SAME = /\b(FleetMind|Telegram|Claude|Mapon|Teltonika|Gmail|TomTom|HERE|OSRM|OpenStreetMap|OpenFreeMap|MapLibre|MapTiler|CSV|PDF|Excel|AdBlue|Navirec|LV|RU|EN|EU|CO2|API|UTC|IMEI|GPS|HTML|Ctrl|km|kg|kB|kWh|kW|EUR|L|Noto Sans Bold|start(?<=\/start))\b|var\([^)]*\)/g
+// Names, file or number formats and the licence category CE: the same in every language.
+const SAME = /\b(FleetMind|Telegram|Claude|Mapon|Teltonika|Gmail|TomTom|HERE|OSRM|OpenStreetMap|OpenFreeMap|MapLibre|MapTiler|CSV|PDF|Excel|AdBlue|Navirec|LV|RU|EN|EU|CO2|API|UTC|IMEI|GPS|HTML|Ctrl|km|kg|kB|kWh|kW|EUR|L|CE|Noto Sans Bold|start(?<=\/start))\b|var\([^)]*\)/g
 // The made-up customers on the platform overview: company names, marked there as sample data.
 const SAMPLES = ['Kurzeme Logistika', 'Daugava Trans', 'Vidzeme Piegade', 'Riga Fresh Vans', 'Ogre Buvmateriali']
 const SHOWN = new Set(['aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'title', 'placeholder', 'alt', 'label', 'help',

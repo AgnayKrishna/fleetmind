@@ -25,7 +25,7 @@ const TOKENS = {
     halo: '#141517', amber: '#FFB547', act: '#FF5C5C', ink: '#F1EFEA' },
 }
 
-function baseStyle(theme: Theme): StyleSpecification {
+export function baseStyle(theme: Theme): StyleSpecification {
   const t = TOKENS[theme]
   const roads = (classes: string[]) => ['match', ['get', 'class'], classes, true, false] as unknown as FilterSpecification
   return {

@@ -316,6 +316,7 @@ export interface FleetState {
   user: User
   me: { role: Role; trucks: string[] | null; approval_limit_eur: number | null; can_write: boolean; admin_name: string }
   company: { name: string; mode?: 'simulation' | 'live' }
+  setup?: { finished: boolean; ready: boolean } | null      // the first-run setup; null for a simulation. ready: it has vehicles
   actions: AiAction[]
   ask_first?: string[]                       // AI action kinds that need approval ("Ask me first")
   action_kinds?: Record<string, string>      // kind -> label

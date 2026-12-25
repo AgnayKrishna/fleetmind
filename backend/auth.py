@@ -85,6 +85,9 @@ PERMISSIONS = [
     ("GET", r"/api/setup", ADMIN),                        # company setup from a file: what the file needs
     ("POST", r"/api/setup/preview", ADMIN),               # reads and checks a file, saves nothing
     ("POST", r"/api/setup/import", ADMIN),                # saves a file with no errors
+    ("POST", r"/api/setup/(?:add|remove)", ADMIN),        # one depot, vehicle or driver, typed in
+    ("POST", r"/api/setup/(?:skip|finish)", ADMIN),       # the first-run setup of a new company
+    ("POST", r"/api/setup/undo-replace", ADMIN),          # back to the sample fleet
     ("POST", r"/api/users", ADMIN),                       # create one, with a temporary password
     ("POST", r"/api/users/[^/]+", ADMIN),                 # name, role, a driver's vehicle
     ("POST", r"/api/users/[^/]+/(?:disable|enable|reset-password)", ADMIN),

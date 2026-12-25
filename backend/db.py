@@ -866,6 +866,22 @@ class Store:
                 s.add(WorldPart(company=self.company, part=f"unread{self.epoch}:{p.part}", data=p.data))
                 s.delete(p)
 
+    def part(self, name):
+        """The text of one world part, or None."""
+        with Session(self.engine) as s:
+            p = s.get(WorldPart, (self.company, name))
+            return p and p.data
+
+    def real_order_since(self, seq, typed=False):
+        """Is there an order after number seq that is not one of the demo tour? typed: only one a person made (a
+        simulation makes its own)."""
+        q = select(Order.id).where(Order.company == self.company, Order.seq > seq,
+                                   Order.data["sample"].as_boolean().is_not(True))
+        if typed:
+            q = q.where(Order.data["created_by"].as_string().is_not(None))
+        with Session(self.engine) as s:
+            return s.scalar(q.limit(1)) is not None
+
     def load_orders(self, ids):
         """{id: the full order}, in the order they were made."""
         with Session(self.engine) as s:
@@ -910,17 +926,18 @@ class Store:
                         "changes", self.company)
 
     # ---------- world sync ----------
-    def sync(self, world, forget=(), settings=None, by=None):
-        """Copy what is new or changed in the live world. forget: orders to delete and settings: {key: value} to save in
-        the same transaction, so the saved day and they never disagree. Returns how many rows; 0 if replaced."""
+    def sync(self, world, forget=(), settings=None, by=None, keep=None):
+        """Copy what is new or changed in the live world. In the same transaction, so the saved day and they never
+        disagree: forget: orders to delete; settings: {key: value}; keep: {name: text, or None to delete it} in world_parts.
+        Returns how many rows; 0 if replaced."""
         with self.slock:
             try:
-                return 0 if self.replaced else self._sync(world, list(forget), settings or {}, by)
+                return 0 if self.replaced else self._sync(world, list(forget), settings or {}, by, keep or {})
             except Replaced:
                 self._check(False)
                 return 0
 
-    def _sync(self, world, forget, settings, by):
+    def _sync(self, world, forget, settings, by, keep):
         with world.lock:
             orders = []
             for jid, j in world.jobs.items():
@@ -952,7 +969,7 @@ class Store:
         old_plans = [pid for pid in self._seen_plans if pid not in plans]
         moved = parts or new_routes or old_routes or (world.SIMULATED and sim != self._sim) \
             or time.monotonic() - self._beat > BEAT_S
-        if not (orders or apprs or logs or auton or reps or notes or dropped or forget or settings or new_plans or old_plans
+        if not (orders or apprs or logs or auton or reps or notes or dropped or forget or settings or keep or new_plans or old_plans
                 or (self.epoch and moved)):
             self.still_mine()
             return 0
@@ -975,6 +992,11 @@ class Store:
                           .values(state="expired", updated_at=now))
             for k, v in settings.items():
                 s.merge(Setting(company=self.company, key=k, value={"v": v}, updated_by=by, updated_at=now))
+            for k, text in keep.items():
+                if text is None:
+                    s.execute(delete(WorldPart).where(WorldPart.company == self.company, WorldPart.part == k))
+                else:
+                    s.merge(WorldPart(company=self.company, part=k, data=text))
             for pid, p in new_plans.items():
                 s.merge(ServicePlan(company=self.company, id=pid, vehicle=p["vehicle_id"], **{k: p[k] for k in PLAN_FIELDS}))
             if old_plans:

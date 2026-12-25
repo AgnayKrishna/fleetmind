@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from . import audit, auth, db, photos, retention, storage, telegram_bot
 from .db import AuditEntry, Base, Login, Setting, TruckAssignment, User
+from .tenants import UNDO_PART
 from .untrusted import csv_cell
 
 router = APIRouter()
@@ -321,6 +322,9 @@ def driver_zip(t, u, user):
     langs, links = _setting(st, telegram_bot.LANGS_KEY, {}), _setting(st, "telegram_links", {})
     contact = [{k: r.get(k) for k in ("name", "vehicle_id", "phone", "licence")} for r in _setting(st, DRIVERS, [])
                if _is_theirs(r, names, vid)]
+    kept = json.loads(st.part(UNDO_PART) or "{}").get("vehicles", [])       # what the undo of "Replace the sample fleet" has of them
+    contact += [{"name": v["driver"], "vehicle_id": v["id"], **(v.get("driver_info") or {}), "kept_for": "undo of the replaced sample fleet"}
+                for v in kept if who.is_name(v.get("driver"))]
     with Session(st.engine) as s:
         created = s.get(User, u["username"]).created_at
         logins = [{"signed_in": _utc(x.created_at), "last_seen": _utc(x.seen_at), "ends": _utc(x.expires_at)}
@@ -515,9 +519,15 @@ def _erase_part(part, text, eraser, vid):
     name = part.rpartition(":")[2] if part.startswith("unread") else part
     if name == "messages" and isinstance(data, list):
         data = [m for m in data if m.get("vehicle") != vid]
+
+    def nobody(vehicles):
+        return [{k: x for k, x in v.items() if k != "driver_info"} | {"driver": NOBODY_DRIVES} if eraser.is_name(v.get("driver")) else v
+                for v in vehicles]
     if name == "vehicles" and isinstance(data, list):
-        data = [{k: x for k, x in v.items() if k != "driver_info"} | {"driver": NOBODY_DRIVES} if eraser.is_name(v.get("driver")) else v
-                for v in data]
+        data = nobody(data)
+    if name == UNDO_PART and isinstance(data, dict):              # what "Replace the sample fleet" can still bring back
+        data |= {"vehicles": nobody(data["vehicles"]), "rows": [
+            {k: x for k, x in r.items() if k != "driver"} if eraser.is_name(r.get("driver")) else r for r in data["rows"]]}
     data = eraser.walk(data)
     if name == "log" and isinstance(data, list):
         data = [e | {"text": _quotes(e.get("text", ""), re.escape(DELETED), vid)} for e in data]

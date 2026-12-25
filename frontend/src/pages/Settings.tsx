@@ -12,6 +12,7 @@ import { Btn, Panel } from '@/components/fm'
 import { AiToday } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
 import { DataPrivacy } from '@/components/DataPrivacy'
+import { SetupCard } from '@/components/SetupNotice'
 import { SystemLine } from '@/components/StatusPage'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
@@ -85,11 +86,13 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
   const ratesChanged = rateKeys.filter(k => draft[k] !== '' && Number(draft[k]) !== Number(s[k]))
 
   return (
-    <div className="grid min-h-0 flex-1 auto-rows-min gap-5 overflow-y-auto pb-2 lg:grid-cols-2">
+    <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-1 gap-5 overflow-y-auto pb-2 lg:grid-cols-2">
       <div className="flex flex-wrap items-baseline gap-3 lg:col-span-2">
         <h1 className="text-[22px] font-extrabold">{m.title}</h1>
         <span className="text-[13px] text-muted-ink">{m.onlyYou}</span>
       </div>
+
+      <SetupCard state={state} />
 
       <Section title={m.details} help={m.detailsHelp}>
         <div className="grid gap-3 sm:grid-cols-2">

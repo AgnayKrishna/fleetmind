@@ -11,9 +11,9 @@ import type { LiteReason } from '@/hooks/useLite'
 import { Logo, Panel } from './fm'
 import { VehicleGlyph } from './VehicleSymbols'
 
-export type Page = 'overview' | 'companies' | 'shift' | 'map' | 'fleet' | 'orders' | 'fuel' | 'activity' | 'reports' | 'settings' | 'gtm'
+export type Page = 'overview' | 'companies' | 'shift' | 'map' | 'fleet' | 'orders' | 'fuel' | 'activity' | 'reports' | 'settings' | 'gtm' | 'setup'
 
-const NAV: { id: Page; show?: (u: User) => boolean }[] = [
+const NAV: { id: Exclude<Page, 'setup'>; show?: (u: User) => boolean }[] = [
   { id: 'overview', show: u => u.role === 'superadmin' },
   { id: 'companies', show: u => u.role === 'superadmin' },
   { id: 'shift', show: u => u.role === 'employee' },
