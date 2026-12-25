@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { Badge, Btn } from './fm'
+import { UndoReplace } from './UndoReplace'
 
 type Kind = 'depots' | 'vehicles' | 'drivers'
 interface Issue { row: number; column: string | null; message: string }
@@ -33,8 +34,10 @@ export function toBase64(buf: ArrayBuffer) {
   return btoa(s)
 }
 
-export function SetupImportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [kind, setKind] = useState<Kind>('vehicles')
+/** start: what it opens with. */
+export function SetupImportDialog({ open, onClose, start = 'vehicles' }: { open: boolean; onClose: () => void; start?: Kind }) {
+  const [kind, setKind] = useState<Kind>(start)
+  useEffect(() => { if (open) setKind(start) }, [open, start])
   const [file, setFile] = useState<{ name: string; b64: string } | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -93,6 +96,7 @@ export function SetupImportDialog({ open, onClose }: { open: boolean; onClose: (
         <DialogDescription className="text-[13px] text-muted-ink">
           {t.fleet.setupHelp}
         </DialogDescription>
+        <UndoReplace onDone={() => { reset(); onClose() }} />
         <div role="tablist" aria-label={t.fleet.whatToImport} className="flex flex-wrap gap-2">
           {KINDS.map(x => (
             <button key={x.id} role="tab" aria-selected={kind === x.id} onClick={() => reset(x.id)}

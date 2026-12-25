@@ -32,6 +32,8 @@ export const logs = {
       'order.create': 'Created an order', 'order.assign': 'Assigned an order', 'order.loaded': 'Loaded an order', 'order.delivered': 'Delivered an order',
       'order.sample_add': 'Added sample orders', 'order.sample_remove': 'Removed sample orders',
       'export.invoice': 'Opened or downloaded an invoice', 'export.savings': 'Downloaded the savings report', 'export.audit': 'Downloaded this log',
+      'import.add': 'Added by hand', 'import.remove': 'Removed from the list', 'import.undo_replace': 'Brought the sample fleet back',
+      'settings.setup_skip': 'Changed a setup step', 'settings.setup_finish': 'Finished the company setup',
       'import.depots': 'Imported depots', 'import.vehicles': 'Imported vehicles', 'import.drivers': 'Imported drivers',
       'import.fuel': 'Imported fuel cards', 'import.mileage': 'Imported mileage', 'import.undo': 'Undid an import',
       'tracker.connect': 'Connected a tracker account', 'tracker.match': 'Matched vehicles with trackers', 'tracker.disconnect': 'Disconnected a tracker account',

@@ -1109,3 +1109,14 @@ Newest at the bottom.
   picked here, not by you: check it with the lawyer (one table in `backend/retention.py`). Deleting a driver keeps the
   delivery photos. Deleted data stays in backups for about 8 weeks. A nickname or misspelled name in free text isn't found.
 - The empty-drive test that failed now and then makes its own vehicle now.
+- LV / RU / EN on every screen, also for the server's messages. The switch saves the language on the account, shared with
+  Telegram. A test finds English left in a screen. **For the owner:** a native speaker must read the LV and RU texts
+  (`frontend/src/i18n/lv` and `ru`). The activity log's CSV stays in English.
+
+## 2026-12-25, finish plan: seventh run
+
+**Done and in `nightly`**
+- First-run setup for a new live company: details, depots, vehicles, drivers, users, tracker. It can be left and continued.
+  Only depots and vehicles can't be skipped. Without `TRACKER_KEY_SECRET` on the server, Mapon can't be connected there.
+- Undo for "Replace the sample fleet": for 7 days, until the first real order. Refused while a driver account is on a
+  vehicle that would leave.

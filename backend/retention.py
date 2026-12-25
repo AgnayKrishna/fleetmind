@@ -8,6 +8,7 @@ The job runs in its own thread, once a day from 03:00 UTC, a small batch at a ti
 during a deploy: one at a time (the same kind of lock as a backup), and doing it twice changes nothing. A rule that fails
 is logged and doesn't stop the others. RETENTION_ENABLED=0 turns the job off.
 """
+import json
 import logging
 import os
 import threading
@@ -19,7 +20,8 @@ from sqlalchemy.orm import Session
 
 from . import backup, photos
 from .db import (AiCall, AiDay, Approval, AuditEntry, AutonomyEvent, Company, Decision, Login, Order, ReportEvent, Setting,
-                 User, _now)
+                 User, WorldPart, _now)
+from .tenants import UNDO_DAYS, UNDO_PART
 
 log = logging.getLogger(__name__)
 NO_LIMIT = None
@@ -179,8 +181,19 @@ def _telegram(store, now):
     return n
 
 
+def _sample_fleets(store, now):
+    """What "Replace the sample fleet" kept for its undo, once that is over (it can hold drivers' names)."""
+    n = 0
+    with Session(store.engine) as s:
+        saved = s.execute(select(WorldPart.company, WorldPart.data).where(WorldPart.part == UNDO_PART)).all()
+    for cid, text in saved:
+        if json.loads(text)["at"] <= now - UNDO_DAYS * 86400:
+            n += _do(store, delete(WorldPart).where(WorldPart.company == cid, WorldPart.part == UNDO_PART, WorldPart.data == text))
+    return n
+
+
 RULES = {"locations": _locations, "photos": _photos, "login_addresses": _addresses, "audit_log": _audit, "ai_calls": _ai_calls,
-         "decisions": _decisions, "sessions": _sessions, "telegram": _telegram}
+         "decisions": _decisions, "sessions": _sessions, "telegram": _telegram, "sample_fleets": _sample_fleets}
 
 
 # ---------------- every day ----------------
