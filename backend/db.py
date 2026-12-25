@@ -84,7 +84,7 @@ class Company(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     mode: Mapped[str] = mapped_column(String(16))         # simulation (sample fleet) | live (its own fleet)
-    status: Mapped[str] = mapped_column(String(16))       # active | disabled
+    status: Mapped[str] = mapped_column(String(16))       # active | disabled | deleting (Tenants.remove didn't finish)
     created_at: Mapped[str] = mapped_column(String(32))
 
 

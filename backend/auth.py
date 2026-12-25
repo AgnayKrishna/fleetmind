@@ -70,10 +70,10 @@ PERMISSIONS = [
     ("POST", r"/api/companies/[^/]+/view", SUPER),        # which company support is looking at (read only)
     ("POST", r"/api/companies/[^/]+/admin", SUPER),       # a new company's first admin, or a locked-out admin's password
     ("POST", r"/api/companies/[^/]+/(?:disable|enable|delete)", SUPER),   # delete: only a disabled one, with its typed name
-    ("GET", r"/api/privacy(?:/export)?", ADMIN),          # how long data is kept; everything of the company as a ZIP
-    ("GET", r"/api/privacy/drivers/[^/]+(?:/export)?", ADMIN),        # no export for support: it has prices in it
+    ("GET", r"/api/privacy(?:/export)?", ADMIN),          # how long data is kept; the company's data as a ZIP, with prices
+    ("GET", r"/api/privacy/drivers/[^/]+(?:/export)?", ADMIN),        # what deleting a driver does; their data as a ZIP
     ("POST", r"/api/privacy/drivers/[^/]+/delete", ADMIN),            # for good, with the typed name
-    ("GET", r"/api/ai/usage", SUPER),                   # what every company's AI use cost
+    ("GET", r"/api/ai/usage", SUPER),                     # what every company's AI use cost
     ("GET", r"/api/audit(?:\.csv)?", OPS),                # who did what: the admin's own company; staff: read only
     ("GET", r"/api/ai/today", ADMIN),                    # their own company's use today, next to its limit
     ("GET", r"/api/settings", OPS | {"guest"}),   # superadmin: read only, for support

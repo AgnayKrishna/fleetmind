@@ -7,7 +7,7 @@ Who may do what:
 Every export and deletion is in the audit log. Deleted data stays in the backups for about 8 weeks (backup.py).
 
 Deleting a driver (delete_driver) is for good and keeps the history without the person: the account, name, phone, licence,
-Telegram link, sessions, messages and location history go; orders and invoices stay. The name is replaced in every text
+Telegram link, sessions, messages and location history go; orders, their delivery photos and invoices stay. The name is replaced in every text
 of every company table, taken from the metadata, so a new table is included by itself. What it can't find: a nickname, a
 misspelled name or another grammatical form that somebody typed. And if another person has exactly the same name, old texts
 lose that name too.
@@ -556,7 +556,9 @@ def delete_driver(t, u, by):
     """Take a driver out for good. by: the company admin. Every step can be repeated: if one fails, the account is still
     there (disabled), and deleting it again finishes the work. Returns {"locations": rows deleted}."""
     st, w, username, vid = t.store, t.world, u["username"], u["vehicle_id"]
-    with w.lock:                                                 # nobody gives them a job in between
+    if t.id == db.DEFAULT_COMPANY and username in {x["username"] for x in auth.DEMO_USERS}:
+        raise Refused("this is a demo account: it can't be deleted")          # the next start would make it again
+    with w.lock:                                                # nobody gives them a job in between
         v = w.vehicles.get(vid)
         if v and v["job_id"]:
             raise Refused(f"{vid} is on order {v['job_id']}: wait until it is delivered, or link the driver to no running vehicle first")
@@ -598,7 +600,7 @@ def delete_driver(t, u, by):
         s.execute(delete(Login).where(Login.username == username))
         s.execute(delete(TruckAssignment).where(TruckAssignment.company == st.company, TruckAssignment.username == username))
         s.execute(delete(User).where(User.company == st.company, User.username == username))
-        st._note(s, audit.note(by, "user.delete", "a driver", f"vehicle: {vid or 'none'}; {n} positions deleted"))
+        st._note(s, audit.note(by, "user.delete", "a driver", f"{n} positions deleted"))
     st.logins_changed()
     w.add_log("Fleet manager", f"{by['name']} deleted a driver's account and personal data.", "approval")
     return {"locations": n}
