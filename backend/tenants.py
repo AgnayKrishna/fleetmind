@@ -211,6 +211,10 @@ class Tenant:
                 if not u:
                     return None, why
                 before, back = {r["id"] for r in u["rows"]}, {v["id"] for v in u["vehicles"]}
+                leave = {vid for vid in u["file"] if vid in w.vehicles} - before - back
+                for x in self.store.list_users():        # a driver must not be left with a vehicle that is gone
+                    if x["vehicle_id"] in leave:
+                        return None, f"{x['vehicle_id']} is the vehicle of the user {x['username']}: give them another one first"
                 w.remove_vehicles([vid for vid in u["file"] if vid in back or vid not in before],
                                   said=f"{user['name']} brought the sample fleet back: {u['removed']} sample vehicles.")
                 w.bring_back(u["vehicles"], u["sim"])

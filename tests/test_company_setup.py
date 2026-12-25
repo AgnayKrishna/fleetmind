@@ -1,8 +1,10 @@
 """The first-run setup of a new live company, depots, vehicles and drivers typed in by hand, and the way back from
 "Replace the sample fleet"."""
 import base64
+import io
 import json
 import time
+import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -172,6 +174,29 @@ def test_a_simulation_and_the_demo_company_have_no_setup(simulated):
     assert app_module.demo.setup_state() is None
 
 
+def test_from_the_super_admin_to_the_first_order():
+    """The whole way: FleetMind creates the company, its admin signs in, sets it up and plans an order."""
+    support = client("super", "fleetmind-super")
+    cid = support.post("/api/companies", json={"name": "Whole Way Carrier"}).json()["company"]["id"]
+    t = tenants.get(cid)
+    try:
+        first = support.post(f"/api/companies/{cid}/admin", json={"username": "whole-boss", "name": "Boss Whole"}).json()
+        temporary = first["temporary_password"]
+        c = client("whole-boss", temporary)
+        assert c.post("/api/auth/password", json={"current_password": temporary, "new_password": PASSWORD}).status_code == 200
+        c = client("whole-boss")
+        assert c.get("/api/state").json()["setup"] == {"finished": False, "ready": False}
+        support.post(f"/api/companies/{cid}/view")                       # support looks, and changes nothing
+        assert support.get("/api/state").json()["company"]["id"] == cid
+        assert add(support, "depots", name="X", lat=56, lon=24).status_code == 403
+        assert support.post("/api/setup/finish").status_code == support.post("/api/setup/undo-replace").status_code == 403
+        assert add(c, "vehicles", id="WH-1", type="truck_diesel", home_depot=yard(c)).status_code == 200
+        assert c.post("/api/setup/finish").json()["guide"]["finished"]
+        assert c.post("/api/orders", json=ORDER).json()["ok"] and list(t.world.vehicles) == ["WH-1"]
+    finally:
+        tenants._t.pop(cid).world.stopped = True
+
+
 # ---------------- typed in by hand ----------------
 def test_mistakes_come_back_with_their_field_and_save_nothing(live):
     t, tag = live
@@ -320,10 +345,31 @@ def test_a_deleted_driver_does_not_come_back_with_the_undo(simulated):
     v["driver"], v["driver_info"] = name, {"phone": "+371 20009999"}
     replace(c)
     assert name in t.store.part(UNDO_PART)
+    z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/privacy/drivers/{username}/export").content))
+    assert "+371 20009999" in z.read("account.json").decode()          # their own data has it too
     r = c.post(f"/api/privacy/drivers/{username}/delete", json={"confirm": name})
     assert r.status_code == 200, r.text
     assert name not in t.store.part(UNDO_PART) and "20009999" not in t.store.part(UNDO_PART)
     assert undo(c).json()["ok"] and t.world.vehicles[v["id"]]["driver"] == "Driver not set"
+
+
+def test_undo_waits_while_a_driver_has_a_vehicle_that_would_leave(simulated):
+    t, c = simulated
+    replace(c)
+    username = next(u["username"] for u in t.store.list_users() if u["role"] == "driver")
+    assert c.post(f"/api/users/{username}", json={"vehicle_id": "AB-1001"}).status_code == 200
+    r = undo(c)
+    assert r.status_code == 409 and username in r.json()["error"]
+    assert sorted(t.world.vehicles) == ["AB-1001", "AB-1002"] and t.store.part(UNDO_PART)      # nothing half done
+
+
+def test_the_undo_of_one_company_leaves_another_alone(simulated, live):
+    (_, c), (other, tag) = simulated, live
+    boss = client(f"{tag}-logistics_admin")
+    add(boss, "vehicles", id="AB-1001", type="van_diesel", home_depot=yard(boss))
+    replace(c)
+    assert boss.get("/api/setup").json()["undo"] is None and undo(boss).status_code == 409
+    assert undo(c).json()["ok"] and list(other.world.vehicles) == ["AB-1001"]
 
 
 def test_vehicles_added_later_stay_after_the_undo(simulated):

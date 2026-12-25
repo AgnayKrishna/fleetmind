@@ -109,7 +109,7 @@ export function SetupPage({ state, me, onChanged, onLeave }: { state: FleetState
                   <button onClick={() => go(id)} aria-current={id === at ? 'step' : undefined}
                     className={cn('flex min-h-11 items-center gap-2 rounded-full px-3.5 text-[13px] font-bold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber',
                       id === at ? 'bg-ink text-[var(--fm-solid)]' : 'bg-[var(--fm-solid)] text-ink shadow-[inset_0_0_0_1px_var(--fm-line)]')}>
-                    <span className={cn('grid size-5 place-items-center rounded-full text-[11px] font-extrabold', done ? 'bg-good-tint text-good-text' : 'bg-chip text-ink')} aria-hidden="true">
+                    <span className={cn('grid size-5 place-items-center rounded-full text-[11px] font-extrabold', done ? 'bg-good-tint text-good-text' : id === at ? 'bg-[var(--fm-solid)] text-ink' : 'bg-chip text-ink')} aria-hidden="true">
                       {done ? <Check className="size-3.5" /> : i + 1}</span>
                     <span className={cn(id !== at && 'max-sm:sr-only')}>{m.steps[id]}</span>
                     {done && <span className="sr-only">({m.isDone})</span>}{s?.skipped && <span className="sr-only">({m.isSkipped})</span>}

@@ -57,7 +57,7 @@ export function AddDialog({ kind, depots, vehicles, onClose, onAdded }: {
   onClose: () => void
   onAdded: () => void
 }) {
-  const [v, setV] = useState<Record<string, string>>(() => (
+  const [v, setV] = useState((): Record<string, string> => (
     kind === 'vehicles' ? { type: 'truck_diesel', home_depot: depots[0]?.key ?? '' }
       : kind === 'drivers' ? { vehicle_id: vehicles.find(x => !x.driver)?.id ?? '' } : {}))
   const m = t.setup

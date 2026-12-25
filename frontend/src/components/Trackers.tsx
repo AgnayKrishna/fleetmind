@@ -77,7 +77,7 @@ export function Trackers({ state }: { state: FleetState }) {
   return (
     <>
       {err && <p role="alert" className="rounded-[12px] bg-act-tint p-3 text-[13px] text-act-text">{err}</p>}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <div className={box}>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[16px] font-extrabold">Mapon</h3>

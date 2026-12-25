@@ -322,6 +322,9 @@ def driver_zip(t, u, user):
     langs, links = _setting(st, telegram_bot.LANGS_KEY, {}), _setting(st, "telegram_links", {})
     contact = [{k: r.get(k) for k in ("name", "vehicle_id", "phone", "licence")} for r in _setting(st, DRIVERS, [])
                if _is_theirs(r, names, vid)]
+    kept = json.loads(st.part(UNDO_PART) or "{}").get("vehicles", [])       # what the undo of "Replace the sample fleet" has of them
+    contact += [{"name": v["driver"], "vehicle_id": v["id"], **(v.get("driver_info") or {}), "kept_for": "undo of the replaced sample fleet"}
+                for v in kept if who.is_name(v.get("driver"))]
     with Session(st.engine) as s:
         created = s.get(User, u["username"]).created_at
         logins = [{"signed_in": _utc(x.created_at), "last_seen": _utc(x.seen_at), "ends": _utc(x.expires_at)}
