@@ -50,7 +50,7 @@ that FleetMind prepares one filled-in template for all carriers. Do it for a pil
 
 **4. Measures**
 - [ ] Security that really exists (Annex 2; do not count planned measures)
-- [ ] Automatic deletion, export and deletion per driver. **Not built yet**
+- [ ] Automatic deletion, export and deletion per driver. Built; check the periods (DEPLOY.md, "Data retention")
 - [ ] A person can overrule the program, drivers know whom to call, and overrides are looked at
 - [ ] Written internal rules: who may look, for what, and what happens on misuse (DVI asks for these)
 - [ ] AI and Telegram stay off until each is assessed
@@ -66,5 +66,5 @@ that FleetMind prepares one filled-in template for all carriers. Do it for a pil
 
 ## The state today
 
-With the code of 22 December 2026, points 2 (private use), 3 (dispatcher access) and 4 (deletion) cannot be answered well.
+With the code of 25 December 2026, points 2 (private use) and 3 (dispatcher access) cannot be answered well.
 Fix these first, or the assessment will probably end with a high remaining risk.

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import app as app_module
-from backend import auth, services, sim
+from backend import auth, retention, services, sim
 from backend.app import app, tenants
 from backend.db import Store
 from backend.tenants import UNDO_PART, Tenant, Tenants
@@ -300,6 +300,28 @@ def test_undo_ends_after_seven_days(simulated):
     for days, status in ((7.01, 409), (6.99, 200)):
         t.store.sync(t.world, keep={UNDO_PART: json.dumps(record | {"at": time.time() - days * 86400})})
         assert undo(c).status_code == status
+
+
+def test_what_is_kept_for_the_undo_goes_after_seven_days(simulated):
+    t, c = simulated
+    replace(c)
+    for days, stays in ((6.99, True), (7.01, False)):     # only this rule: the others would sign out the other tests
+        retention.RULES["sample_fleets"](app_module.store, time.time() + days * 86400)
+        assert bool(t.store.part(UNDO_PART)) is stays
+
+
+def test_a_deleted_driver_does_not_come_back_with_the_undo(simulated):
+    t, c = simulated
+    name, username = "Zigrida Undoe", t.store.list_users()[0]["username"].rpartition("-")[0] + "-driver"
+    t.store.change_user(username, name=name)
+    v = next(v for v in t.world.vehicles.values() if v["sample"])
+    v["driver"], v["driver_info"] = name, {"phone": "+371 20009999"}
+    replace(c)
+    assert name in t.store.part(UNDO_PART)
+    r = c.post(f"/api/privacy/drivers/{username}/delete", json={"confirm": name})
+    assert r.status_code == 200, r.text
+    assert name not in t.store.part(UNDO_PART) and "20009999" not in t.store.part(UNDO_PART)
+    assert undo(c).json()["ok"] and t.world.vehicles[v["id"]]["driver"] == "Driver not set"
 
 
 def test_vehicles_added_later_stay_after_the_undo(simulated):

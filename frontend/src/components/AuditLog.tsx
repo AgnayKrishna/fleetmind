@@ -1,6 +1,6 @@
 // The audit log: who did what, newest first, with filters and a CSV download. GET /api/audit, /api/audit.csv.
 // The company admin sees their own company (Settings). FleetMind staff pick a company, or see what staff did (Companies
-// page); the server hides amounts from them. Entries can't be changed or deleted.
+// page); the server hides amounts from them. No route changes an entry; backend/retention.py deletes old ones.
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { API, api, authHeaders } from '@/lib/api'
@@ -8,8 +8,8 @@ import { Badge, Btn, Panel } from '@/components/fm'
 
 const TEXT = {
   title: 'Activity log',
-  help: 'Who did what in your company. Entries can\'t be changed or deleted.',
-  helpStaff: 'Who did what. Prices and amounts are hidden, and entries can\'t be changed or deleted.',
+  help: 'Who did what in your company. Nobody can edit an entry. Entries are deleted after one year.',
+  helpStaff: 'Who did what. Prices and amounts are hidden. Nobody can edit an entry. Entries are deleted after one year.',
   company: 'Company', staffOnly: 'FleetMind staff',
   person: 'Person', everyone: 'Everyone', support: 'FleetMind support', ai: 'AI team', unknown: 'Unknown username',
   kind: 'Kind', allKinds: 'Everything', from: 'From', to: 'To',
@@ -26,7 +26,9 @@ const TEXT = {
     'login.ok': 'Signed in', 'login.failed': 'Failed sign-in', 'login.out': 'Signed out', 'login.out_everywhere': 'Signed out on all devices',
     'user.create': 'Added a user', 'user.change': 'Changed a user', 'user.disable': 'Disabled a user', 'user.enable': 'Enabled a user',
     'user.temporary_password': 'Set a temporary password', 'user.own_password': 'Changed their own password', 'user.trucks': 'Changed assigned trucks',
-    'company.create': 'Created the company', 'company.view': 'Opened the company', 'settings.change': 'Changed a setting',
+    'user.delete': 'Deleted a driver for good', 'export.company': 'Downloaded all company data', 'export.driver': 'Downloaded a driver\'s data',
+    'company.disable': 'Disabled the company', 'company.enable': 'Enabled the company', 'company.delete': 'Deleted a company for good',
+    'company.create': 'Created the company', 'company.view': 'Opened the company','settings.change': 'Changed a setting',
     'money.rates': 'Changed a rate', 'money.price': 'Set an order price', 'money.invoice': 'Made an invoice',
     'approval.approved': 'Approved', 'approval.rejected': 'Rejected', 'approval.undo': 'Undid an AI action', 'approval.redo': 'Redid an AI action',
     'ai.assign': 'Assigned an order', 'ai.reroute': 'Rerouted vehicles', 'ai.service_trip': 'Sent a vehicle for service',
