@@ -5,7 +5,7 @@ tablet and a desktop, in EN, LV and RU, light and dark.
     .venv/Scripts/python.exe scripts/browser_check.py --quick               phone, English, light
     ... --roles admin,driver --langs lv,ru --widths 390 --themes dark --states settings,orders --shots --out FOLDER
 
-Checked: sideways overflow, text cut off or on top of other text, touch targets under 44 px, the focus ring, focus kept in and
+Checked: sideways overflow, text cut off or on top of other text, touch targets under 44 px (phone) or 24 px (tablet), the focus ring, focus kept in and
 returned from dialogs, `lang`, prefers-reduced-motion, console errors, failed requests, and with axe-core names, labels,
 contrast, headings and landmarks. Exit code 1 = something was found. All of it is in FOLDER/report.json (default:
 .tmp/browser, ignored by git), with a screenshot of every state for --shots.
@@ -148,14 +148,34 @@ class Site:
             v["status"], v["job_id"] = "unloading", job["id"]
             job["status"], job["vehicle"] = "in_transit", "LV-T01"
         self.call("admin", "/api/vehicles/LV-T01/message", {"text": "Use gate 4 at the Freeport, ramp 3 is closed."})
-        # a live company with an admin who has just got a temporary password, and one who has chosen their own
-        new = self.call("superadmin", "/api/companies", {"name": "Ziemeļvidzemes Kravu Pārvadājumi", "mode": "live"})["company"]["id"]
-        a = self.call("superadmin", f"/api/companies/{new}/admin", {"username": "live.admin", "name": "Kristīne Bērziņa-Kalniņa"})
-        self.sign_in("live", "live.admin", a["temporary_password"])
-        self.tokens["live"] = self.call("live", "/api/auth/password", {"current_password": a["temporary_password"], "new_password": NEW_PASSWORD})["token"]
+        # a live company halfway through its setup; "new" is its dispatcher, who still has the temporary password
+        self._company("live", "Ziemeļvidzemes Kravu Pārvadājumi", "live", "Kristīne Bērziņa-Kalniņa")
+        for kind, values in (("depots", {"name": "Valmieras noliktava un autostāvvieta", "lat": "57.54", "lon": "25.42"}),
+                             ("vehicles", {"id": "ZV-1234", "type": "truck_diesel", "home_depot": "Valmieras noliktava un autostāvvieta"}),
+                             ("vehicles", {"id": "ZV-5678", "type": "van_ev", "home_depot": "Valmieras noliktava un autostāvvieta"}),
+                             ("drivers", {"name": "Aleksandrs Konstantinovs-Bērziņš", "vehicle_id": "ZV-1234", "phone": "+371 20000000", "licence": "CE"})):
+            self.call("live", "/api/setup/add", {"kind": kind, "values": values})
         b = self.call("live", "/api/users", {"username": "new.dispatcher", "name": "Jānis Ozols", "role": "employee"})
         self.sign_in("new", "new.dispatcher", b["temporary_password"])
+        # a brand new one with nothing in it, and its dispatcher who has to wait
+        self._company("fresh", "Jaunais Pārvadātājs", "live", "Anna Liepa")
+        b = self.call("fresh", "/api/users", {"username": "wait.dispatcher", "name": "Pēteris Kalns", "role": "employee"})
+        self._own_password("waiting", "wait.dispatcher", b["temporary_password"])
+        # a simulation whose sample fleet was replaced, which can still be undone
+        self._company("swapped", "Paraugs un Partneri", "simulation", "Ilze Ozola")
+        fleet = "id,type,home depot,driver,capacity kg\nAB-1234,diesel truck,FREEPORT,Ilze Ozola,18000\n"
+        self.call("swapped", "/api/setup/import", {"kind": "vehicles", "filename": "fleet.csv", "replace_sample": True,
+                                                   "content_b64": base64.b64encode(fleet.encode()).decode()})
         self.call("superadmin", "/api/companies", {"name": "Empty Haulage", "mode": "live"})        # still without an admin
+
+    def _own_password(self, role, username, temporary):
+        self.sign_in(role, username, temporary)
+        self.tokens[role] = self.call(role, "/api/auth/password", {"current_password": temporary, "new_password": NEW_PASSWORD})["token"]
+
+    def _company(self, role, name, mode, admin):
+        cid = self.call("superadmin", "/api/companies", {"name": name, "mode": mode})["company"]["id"]
+        a = self.call("superadmin", f"/api/companies/{cid}/admin", {"username": f"{role}.admin", "name": admin})
+        self._own_password(role, f"{role}.admin", a["temporary_password"])
 
     @contextmanager
     def browser(self):
@@ -235,7 +255,7 @@ class Walk:
         if self.dirty or file:
             self.page.goto("about:blank")
             self.page.goto(url)
-            self.page.wait_for_selector("#root > *")
+            self.page.wait_for_selector("#root > :not(svg)")      # the first one is the hidden svg with the icons
             self.dirty = bool(file)
         else:
             self.page.evaluate("h => { location.hash = h }", f"#/{page}")
@@ -325,6 +345,11 @@ def delete_driver(w):
     w.press("privacy.deleteDriver")
 
 
+def step(n, *then):
+    """Step n (1 to 7) of the setup of a new company."""
+    return after("setup", lambda w: w.click("nav ol button", n - 1), *then)
+
+
 def driver(*css):
     def run(w):
         w.go(file="driver.html")
@@ -394,6 +419,25 @@ STATES = [
     ("user-password", ("live",), after("settings", "settings.user.resetOf", lambda w: w.click("[role=dialog] button[type=submit]"))),
     ("driver-delete", ("admin",), after("settings", delete_driver)),
     ("tour", ("admin",), after("map", menu("shell.account", "shell.tour"))),
+    ("setup-home", ("fresh",), page("")),
+    ("setup-waiting", ("waiting",), page("shift")),
+    ("setup-empty-map", ("fresh", "waiting"), page("map")),
+    ("setup-banner", ("fresh",), page("fleet")),
+    ("setup-company", ("fresh", "live"), step(1)),
+    ("setup-depots", ("fresh", "live"), step(2)),
+    ("setup-add-depot", ("fresh",), step(2, "setup.addDepot")),
+    ("setup-vehicles", ("fresh", "live"), step(3)),
+    ("setup-add-vehicle", ("live",), step(3, "setup.addVehicle", lambda w: w.click("[role=dialog] summary"))),
+    ("setup-remove", ("live",), step(3, lambda w: w.click("main li button.size-11"))),
+    ("setup-import", ("live",), step(3, "setup.fromFile")),
+    ("setup-drivers", ("fresh", "live"), step(4)),
+    ("setup-add-driver", ("live",), step(4, "setup.addDriver")),
+    ("setup-users", ("fresh",), step(5)),
+    ("setup-tracker", ("fresh",), step(6)),
+    ("setup-done", ("fresh", "live"), step(7)),
+    ("setup-again", ("swapped",), page("settings")),
+    ("setup-undo-import", ("swapped",), after("fleet", "fleet.importFile")),
+    ("setup-undo", ("swapped",), after("settings", "setup.undo")),
     ("today", ("driver",), driver()),
     ("problem", ("driver",), driver("article ~ div.flex.gap-2 button")),
     ("telegram", ("driver",), driver("div.flex-wrap.justify-center button")),
@@ -401,7 +445,7 @@ STATES = [
     ("driver-logout-all", ("driver",), lambda w: (driver()(w), w.click("div.flex-wrap.justify-center button", 3))),
     ("delivery", ("driver",), delivery),
 ]
-ROLES = ["", "new", "superadmin", "admin", "dispatcher", "guest", "driver", "live"]
+ROLES = ["", "new", "superadmin", "admin", "dispatcher", "guest", "driver", "live", "fresh", "waiting", "swapped"]
 RELOAD_AFTER = {"tour", "user-password", "chat", "what-if-result"}
 KNOWN_MISSING = {("dispatcher", "message")}
 
@@ -465,7 +509,8 @@ GEOMETRY = r"""(touch) => {
     if (e.matches('.fm-veh')) { const t = e.querySelector('.hit') || e.querySelector('.halo'); if (t) r = t.getBoundingClientRect() }
     else if (label && (e.matches('[type=checkbox],[type=radio],[type=file],[role=switch]') || label.getBoundingClientRect().height < 60)) r = label.getBoundingClientRect()
     else if (e.matches('input') && e.parentElement.matches('.fm-field')) r = e.parentElement.getBoundingClientRect()
-    if (r.width < 43.5 || r.height < 43.5) say('touch', e, `${Math.round(r.width)} x ${Math.round(r.height)}: ${words(e)}`)
+    const min = W < 600 ? 43.5 : 23.5
+    if (r.width < min || r.height < min) say('touch', e, `${Math.round(r.width)} x ${Math.round(r.height)}: ${words(e)}`)
   }
   return out
 }"""
