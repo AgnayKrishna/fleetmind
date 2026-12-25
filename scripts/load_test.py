@@ -488,7 +488,8 @@ async def measure(a, base, secret, folder, url, proc):
     import httpx
     import psutil
     numbers = Numbers()
-    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
+    # uvicorn closes a connection that was quiet for 5 s: never reuse one in that very moment (a browser would just ask again)
+    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None, keepalive_expiry=2)
     async with httpx.AsyncClient(base_url=base, timeout=30, limits=limits, trust_env=False) as http:
         for _ in range(240):
             if proc.poll() is not None:
