@@ -1,5 +1,5 @@
 @echo off
-REM FleetMind: works through FINISH_PLAN.md only from 24 December 00:00 to 12:00 Riga time. See scripts\finish_loop.py.
+REM FleetMind: works through FINISH_PLAN.md only from 25 December 03:30 to 12:00 Riga time. See scripts\finish_loop.py.
 REM To stop it: create a file named STOP_FINISH in this folder. "finish.bat test" does one short test run.
 title FleetMind finish plan
 set "PATH=%USERPROFILE%\.local\bin;%APPDATA%\npm;%ProgramFiles%\nodejs;%PATH%"

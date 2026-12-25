@@ -10,7 +10,7 @@ After a usage limit or an error it tries again every 15 minutes; after a run tha
   - every task in Blocks 0-5 of FINISH_PLAN.md is ticked or marked blocked ([!], or "Blocked: ..." under it)
   - a file named STOP_FINISH exists in the project folder (a run in progress is ended too)
   - 5 runs in a row ended without a commit and without a usage-limit message
-  - it is 24 December 2026, 12:00 in Riga (a run in progress is ended too, with its subagents and everything it started)
+  - it is END, 25 December 2026, 12:00 in Riga (a run in progress is ended too, with its subagents and everything it started)
 Work a stopped run left uncommitted stays on disk; the next run is told to check and finish it.
 Logs: nightly_logs/finish_<time>.txt per run, nightly_logs/finish_loop.txt for the loop itself.
 """
@@ -28,8 +28,9 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "nightly_logs"
 PLAN = ROOT / "FINISH_PLAN.md"
 STOP_FILE = ROOT / "STOP_FINISH"
-START = datetime(2026, 12, 23, 22, 0, tzinfo=timezone.utc)      # 24 December 00:00 in Riga (UTC+2 in winter)
-END = datetime(2026, 12, 24, 10, 0, tzinfo=timezone.utc)        # 24 December 12:00 in Riga
+START = datetime(2026, 12, 25, 1, 30, tzinfo=timezone.utc)      # 25 December 03:30 in Riga (UTC+2 in winter)
+END = datetime(2026, 12, 25, 10, 0, tzinfo=timezone.utc)        # 25 December 12:00 in Riga
+WINDOW = "25 December 03:30 to 12:00 Riga time (07:00 to 15:30 India time)"
 WAIT_S = 15 * 60
 SHORT_WAIT_S = 30                        # after a run that committed and did not hit the limit
 MAX_EMPTY_RUNS = 5
@@ -105,9 +106,9 @@ def hit_limit(output):
 def outside_window(now=None):
     now = now or datetime.now(timezone.utc)
     if now < START:
-        return "the window has not opened: it starts on 24 December 00:00 Riga time"
+        return f"the window has not opened: it is {WINDOW}"
     if now >= END:
-        return "the window is closed: it ended on 24 December 12:00 Riga time"
+        return f"the window is closed: it was {WINDOW}"
     return None
 
 
