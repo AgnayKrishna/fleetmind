@@ -218,7 +218,7 @@ def skip(body: SkipIn, request: Request):
         skipped = [s for s in STEPS if (s in guide["skipped"] and s != body.step) or (s == body.step and body.skip)]
         if skipped != guide["skipped"]:
             t.store.set_setting(GUIDE_KEY, guide | {"skipped": skipped}, by=user["name"], note=lambda old: audit.note(
-                user, "settings.setup_skip", body.step, "skipped" if body.skip else "taken up again"))
+                user, "settings.setup_skip", details=f"{'skipped' if body.skip else 'taken up again'}: {body.step}"))
     return {"ok": True, "guide": progress(t)}
 
 
@@ -235,7 +235,7 @@ def finish(request: Request):
         guide = t.guide()
         if not guide["finished_at"]:
             t.store.set_setting(GUIDE_KEY, guide | {"finished_at": datetime.now(UTC).isoformat(timespec="seconds")}, by=user["name"],
-                                note=lambda old: audit.note(user, "settings.setup_finish", details=f"{len(p['vehicles'])} vehicles"))
+                                note=lambda old: audit.note(user, "settings.setup_finish", details=f"vehicles: {len(p['vehicles'])}"))
             t.world.add_log("Fleet manager", f"{user['name']} finished the company setup.", "approval")
     return {"ok": True, "guide": progress(t)}
 

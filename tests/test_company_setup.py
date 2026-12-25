@@ -53,7 +53,7 @@ def live(request):
     tag = f"s{abs(hash(request.node.name)) % 10 ** 7}"
     t = company("live", tag)
     yield t, tag
-    tenants._t.pop(t.id)
+    tenants._t.pop(t.id).world.stopped = True
 
 
 @pytest.fixture
@@ -65,11 +65,13 @@ def simulated(request):
         t.world.tick(2)
     t.world.paused = True
     yield t, client(f"{tag}-logistics_admin")
-    tenants._t.pop(t.id)
+    tenants._t.pop(t.id).world.stopped = True
 
 
 def restart(t):
-    """A new process takes over this one company (the others in the test database stay with theirs)."""
+    """A new process takes over this one company (the others in the test database stay with theirs). The old one stops
+    first: its save thread would end the whole test run once it sees that nobody saves the company (Store._watch_owner)."""
+    t.stop()
     return Tenant(t.info, app_module.store.for_company(t.id))
 
 

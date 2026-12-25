@@ -220,7 +220,7 @@ class Tenant:
                         w.jobs[jid]["exclude"].remove(vid)
                 setup_import.apply(w, "vehicles", [{k: x for k, x in r.items() if k != "odometer_km"}
                                                    for r in u["rows"] if r["id"] not in back and r["id"] in w.vehicles])
-                w.audit(user, "import.undo_replace", "sample fleet", f"{u['removed']} sample vehicles back")
+                w.audit(user, "import.undo_replace", "", f"sample vehicles back: {u['removed']}")
             rows = [r for r in self.saved_setup()[key] if r["id"] not in u["file"]] + u["rows"]
             self.store.sync(w, settings={key: rows, REPLACE_KEY: False}, by=user["name"], keep={UNDO_PART: None})
         return u["removed"], None
