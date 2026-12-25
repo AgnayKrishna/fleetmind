@@ -128,10 +128,10 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 
 ## Block 5: finish the product
 
-- [ ] First-run setup for a new company: details, depots, vehicles, drivers, users, tracker, done.
+- [x] First-run setup for a new company: details, depots, vehicles, drivers, users, tracker, done.
 - [x] LV / RU / EN on every screen.
 - [ ] Phone, tablet and accessibility check at 390 px and 768 px for every role.
-- [ ] Undo for "Replace the sample fleet".
+- [x] Undo for "Replace the sample fleet".
 - [ ] Full walkthrough in the headless browser as super admin, admin, dispatcher, driver and guest, for a brand new company from setup to PDF invoice. Fix what breaks.
 - [ ] README, DEPLOY.md and a one-page guide each for admin, dispatcher and driver.
 

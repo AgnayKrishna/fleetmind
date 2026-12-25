@@ -36,8 +36,10 @@ import { ShiftPage } from '@/pages/Shift'
 import { OverviewPage } from '@/pages/Overview'
 import { CompaniesPage } from '@/pages/Companies'
 import { SettingsPage } from '@/pages/Settings'
+import { SetupPage } from '@/pages/Setup'
+import { SetupBanner, SetupWaiting } from '@/components/SetupNotice'
 
-const PAGES: Page[] = ['overview', 'companies','shift', 'map', 'fleet', 'orders', 'fuel', 'activity', 'reports', 'settings', 'gtm']
+const PAGES: Page[] = ['overview', 'companies','shift', 'map', 'fleet', 'orders', 'fuel', 'activity', 'reports', 'settings', 'gtm', 'setup']
 /** null = your home screen: My shift for dispatchers, the map for everyone else. */
 const pageFromHash = (): Page | null => {
   const p = location.hash.replace(/^#\/?/, '') as Page
@@ -70,10 +72,14 @@ export default function App() {
   const feed = useFleet(!!user && user.role !== 'driver' && !user.must_change_password)
   const s = feed.state
   const [pageChoice, setPageState] = useState<Page | null>(pageFromHash)
-  const home: Page = user?.role === 'employee' ? 'shift' : user?.role === 'superadmin' ? 'overview' : 'map'
+  const unfinished = !!s?.setup && !s.setup.finished          // a new company: its admin starts with the setup
+  const admin = user?.role === 'logistics_admin'
+  const home: Page = user?.role === 'employee' ? 'shift' : user?.role === 'superadmin' ? 'overview' : admin && unfinished ? 'setup' : 'map'
   const notMine = (pageChoice === 'shift' && user?.role !== 'employee') || ((pageChoice === 'overview' || pageChoice === 'companies') && user?.role !== 'superadmin')
-    || (pageChoice === 'settings' && user?.role !== 'logistics_admin')
+    || (pageChoice === 'settings' && !admin) || (pageChoice === 'setup' && (!admin || (!!s && !s.setup)))
   const page: Page = !pageChoice || notMine ? home : pageChoice
+  // everybody else hears that it is still being set up, instead of an empty map or table
+  const waiting = unfinished && !s?.setup?.ready && !admin && !['overview', 'companies', 'gtm'].includes(page)
   const [selected, setSelected] = useState<string | null>(null)
   const [fuelFor, setFuelFor] = useState('')          // Fuel and service: one vehicle, or '' for all
   const [focus, setFocus] = useState<MapFocus | null>(null)
@@ -248,6 +254,7 @@ export default function App() {
   if (user.must_change_password) return <ForcedPasswordChange user={user} onDone={setUser} onSignOut={signOut} />
 
   const alerts = s ? serviceAlerts(s).filter(a => !dismissed.has(a.key)) : []
+  const showBanner = admin && unfinished && page !== 'setup' && !(page === 'map' && !s?.vehicles.length)
   const sheetPad = vehicle ? (lite ? 120 : 260) : 40
   const gap = lite ? 12 : 20
   const panelTop = lite ? topH + 12 : topH + 20 + 16
@@ -265,7 +272,7 @@ export default function App() {
         <div ref={top} className={cn('pointer-events-none absolute z-20',
           lite ? 'top-0 right-0 left-0' : 'top-5 right-5 left-5 max-[900px]:fixed max-[900px]:top-2 max-[900px]:right-2 max-[900px]:left-2')}>
           <TopBar state={s} user={user} page={page} onPage={setPage} onSelectVehicle={selectVehicle}
-            extra={page === 'orders' && canWrite
+            extra={page === 'orders' && canWrite && !waiting
               ? <Btn tone="primary" className="h-[42px] min-h-0 rounded-[12px]" onClick={() => setNewOrder(true)}><Plus className="size-4" />{t.shell.newOrder}</Btn>
               : undefined}
             lite={lite} liteAuto={liteMode.auto} liteReason={liteMode.reason} onLite={liteMode.toggle} onLiteReset={liteMode.reset}
@@ -276,15 +283,22 @@ export default function App() {
             onControl={(action, value) => write('/api/control', { action, value })}
             theme={theme} onTheme={toggle} onLang={chooseLang} onLogout={signOut} onChangePassword={user.role === 'guest' ? undefined : () => setAskPassword(true)}
             onLogoutAll={user.role === 'guest' ? undefined : () => setAskLogoutAll(true)} />
-          {(feed.offline || alerts.length > 0) && (
+          {(feed.offline || alerts.length > 0 || showBanner) && (
             <div className={cn('mx-auto mt-2 flex w-[min(640px,calc(100%-24px))] flex-col gap-2', lite && 'mt-3')}>
               {feed.offline && <OfflineBanner since={s ? hhmm(s.clock) : null} queued={queued} onRetry={feed.refresh} />}
               {!feed.offline && <ServiceAlerts alerts={alerts} onDismiss={k => setDismissed(d => new Set(d).add(k))} />}
+              {showBanner && <SetupBanner />}
             </div>
           )}
         </div>
 
-        {s && page === 'map' && (
+        {s && waiting && (
+          <main className="absolute inset-0 z-10 grid place-items-center bg-background px-3 pb-5" style={{ paddingTop: panelTop }}>
+            <SetupWaiting state={s} admin={false} />
+          </main>
+        )}
+
+        {s && page === 'map' && !waiting && (
           <>
             <NeedsYou state={s} canWrite={canWrite} compact={lite} onAction={onAttention} extra={whatIfCard ? [whatIfCard] : undefined}
               className={cn('absolute z-10 max-[900px]:static max-[900px]:m-3 max-[900px]:w-auto', lite ? 'left-3 w-[300px]' : 'left-5 w-[360px]')}
@@ -307,13 +321,14 @@ export default function App() {
           </>
         )}
 
-        {s && page !== 'map' && (
+        {s && page !== 'map' && !waiting && (
           <main className="absolute inset-0 z-10 flex flex-col bg-background px-5 pb-5" style={{ paddingTop: panelTop }}>
             {page === 'gtm' && can.gtm(role) && <GtmPage />}
             {page === 'reports' && can.history(role) && <ReportsPage state={s} onSettings={() => setPage('settings')} />}
             {page === 'overview' && role === 'superadmin' && <OverviewPage state={s} />}
             {page === 'companies' && role === 'superadmin' && <CompaniesPage />}
             {page === 'settings' && can.admin(role) && <SettingsPage state={s} me={user.username} />}
+            {page === 'setup' && admin && <SetupPage state={s} me={user.username} onChanged={feed.refresh} onLeave={() => setPage('map')} />}
             {page === 'shift' && (
               <ShiftPage state={s} log={feed.log} onSelectVehicle={selectVehicle} onReview={a => setApprovalId(a.id)}
                 onAttention={onAttention} onMessage={setMsgFor} />
@@ -336,9 +351,9 @@ export default function App() {
           </main>
         )}
 
-        {s && page === 'map' && s.vehicles.length === 0 && (
+        {s && page === 'map' && !waiting && s.vehicles.length === 0 && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
-            <EmptyFleet className="pointer-events-auto" />
+            {admin && unfinished ? <SetupWaiting state={s} admin className="pointer-events-auto" /> : <EmptyFleet className="pointer-events-auto" />}
           </div>
         )}
 

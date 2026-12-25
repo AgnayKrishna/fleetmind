@@ -14,6 +14,7 @@ Excel files are read with the standard library (an .xlsx is a zip of XML files),
 import base64
 import csv
 import io
+import math
 import re
 import zipfile
 import zlib
@@ -202,6 +203,8 @@ def _num(raw, kind=float):
     elif "," in s and "." in s:
         s = s.replace(",", "")                  # 12,000.5
     v = float(s)
+    if not math.isfinite(v):                    # "inf" and "nan" are numbers for Python
+        raise ValueError
     if kind is int:
         if v != int(v):
             raise ValueError
