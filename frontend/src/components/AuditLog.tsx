@@ -117,7 +117,7 @@ export function AuditLog({ companies }: { companies?: { id: string; name: string
       </div>
       {err && <p role="alert" className="text-[13px] font-semibold text-act-text">{err}</p>}
       {!d ? !err && <p className="text-[13px] text-muted-ink">{t.common.loading}</p> : !d.entries.length ? !err && <p className="text-[13px] text-muted-ink">{busy === 'list' ? t.common.loading : m.empty}</p> : (
-        <div className="scroll-thin max-h-[480px] overflow-auto" tabIndex={0} role="region" aria-label={m.title} aria-busy={busy === 'list'}>
+        <div className="scroll-thin max-h-[480px] overflow-auto" tabIndex={0} role="group" aria-label={m.title} aria-busy={busy === 'list'}>
           <table className="w-full min-w-[640px] text-[13px]">
             <thead><tr>{[m.time, m.who, m.what, m.target, m.details].map(h => (
               <th key={h} scope="col" className="px-2 py-2 text-left text-[12px] font-bold whitespace-nowrap text-muted-ink">{h}</th>))}</tr></thead>

@@ -16,7 +16,7 @@ function HoursLine({ h }: { h: DriverHours }) {
     + `${a.next(nextStopText(h))}${h.extensions_left ? ` ${a.longDays(h.extensions_left)}` : ''}`
     + ` ${a.weeklyRestBy(tr(h.weekly_rest.due_by_str))}${h.warning ? ` ${tr(h.warning.text)}` : ''}`
   return (
-    <span className={cn('basis-full truncate pl-8 text-[12px]', tone)} title={full}>
+    <span className={cn('basis-full pl-8 text-[12px] max-sm:order-2 sm:truncate', tone)} title={full}>
       {h.warning && h.level !== 'ok' ? tr(h.warning.text)
         : `${a.hoursShort(hmin(h.drive_left_today_min), hmin(h.drive_left_week_min))} · ${nextStopText(h)}`}
     </span>
@@ -45,14 +45,14 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
     .slice(-30).reverse()
 
   return (
-    <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto lg:grid-cols-[320px_minmax(0,1fr)_340px] lg:overflow-visible xl:grid-cols-[360px_minmax(0,1fr)_380px]">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto max-lg:auto-rows-min lg:grid-cols-[320px_minmax(0,1fr)_340px] lg:overflow-visible xl:grid-cols-[360px_minmax(0,1fr)_380px]">
       <Panel aria-label={t.activity.myTrucks} className="flex min-h-0 flex-col gap-2 rounded-[18px] bg-[var(--fm-solid)] p-[18px]">
         <div className="flex items-baseline justify-between">
           <h2 className="text-[18px] font-extrabold">{t.activity.myTrucks}</h2>
           <span className="text-[13px] text-muted-ink">{t.activity.trucksOf(trucks.length, state.vehicles.length)}</span>
         </div>
         <p className="mb-1.5 text-[13px] text-muted-ink">{t.activity.assignedToYou(admin)}</p>
-        <ul className="scroll-thin -mx-1 flex min-h-0 flex-col gap-0.5 overflow-y-auto px-1">
+        <ul className="scroll-thin -mx-1 flex min-h-0 flex-col gap-0.5 px-1 lg:overflow-y-auto">
           {trucks.length === 0 && <li className="py-3 text-[13px] text-muted-ink">{t.activity.noTrucks}</li>}
           {trucks.map(v => {
             const st = statusOf(v)
@@ -61,8 +61,8 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
                 <button onClick={() => onSelectVehicle(v.id)} title={t.fleet.showOnMap(v.id)}
                   className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-[10px] px-2.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-amber">
                   <span className="h-3 w-[22px] shrink-0 rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.15)]" style={{ background: VEHICLE_COLOR[v.type] }} />
-                  <span className="w-16 shrink-0 text-[14px] font-extrabold">{v.id}</span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-[var(--fm-park-text)]">
+                  <span className="w-16 shrink-0 text-[14px] font-extrabold max-sm:flex-1">{v.id}</span>
+                  <span className="min-w-0 flex-1 text-[13px] text-[var(--fm-park-text)] max-sm:order-1 max-sm:basis-full max-sm:pl-8 sm:truncate">
                     {[signalText(v), doing(v), v.trip?.destination].filter(Boolean).join(', ')}
                   </span>
                   <StatusChip status={st} />
@@ -86,7 +86,7 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
               : t.activity.noLimit}
           </p>
         </div>
-        <div className="scroll-thin -mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1 pb-1">
+        <div className="scroll-thin -mx-1 flex min-h-0 flex-col gap-3 px-1 pb-1 lg:overflow-y-auto">
           {approvals.length === 0 && others.length === 0 && (
             <p className="rounded-[14px] bg-chip p-4 text-[14px]"><b>{t.activity.clearTrucks}</b> <span className="text-muted-ink">{t.activity.clearText}</span></p>
           )}
@@ -131,7 +131,7 @@ export function ShiftPage({ state, log, onSelectVehicle, onReview, onAttention, 
           <span className="text-[13px] text-muted-ink">{t.activity.yourTrucks}</span>
         </div>
         <p className="text-[12px] text-muted-ink">{t.activity.messagesHelp}</p>
-        <ul className="scroll-thin flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        <ul className="scroll-thin flex min-h-0 flex-1 flex-col gap-2 lg:overflow-y-auto">
           {msgs.length === 0 && <li className="text-[13px] text-muted-ink">{t.activity.noMessages}</li>}
           {msgs.map(m => {
             const problem = m.text.includes('reported a problem')

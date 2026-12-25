@@ -71,7 +71,7 @@ export function AiCosts() {
           </div>
           <Table title={m.perCompany} head={[m.company, m.calls, m.failed, m.overLimit, m.tokens, m.cost]}
             rows={d.companies.map(c => ({ key: c.company, cells: [<b className="break-words">{nameOf(c)}</b>, c.calls, failed(c), c.over_limit, num(c.tokens), usd(c.cost_usd)] }))} />
-          <div className="grid gap-4 xl:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
             <Table title={m.perDay} head={[m.day, m.company, m.calls, m.failed, m.cost]}
               rows={d.days.map(c => ({ key: c.day + c.company, cells: [date(c.day), nameOf(c), c.calls, failed(c), usd(c.cost_usd)] }))} />
             <Table title={m.perReason} head={[m.company, m.reason, m.calls, m.failed, m.cost]}

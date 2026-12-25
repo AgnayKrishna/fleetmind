@@ -129,6 +129,8 @@ class Site:
         self.fuel_csv = fuel
         self.call("admin", "/api/fuel/import", {"kind": "fuel", "filename": "fuel-cards-december-2026.csv",
                                                 "content_b64": base64.b64encode(fuel.encode()).decode()})
+        self.call("admin", "/api/service/LV-T02", {"id": None, "name": "Technical inspection", "last_date": day(360), "warn_days": 14,
+                                                   "due_date": (date.today() + timedelta(days=5)).isoformat(), "last_km": None})
         ledger = ai_log.DbLedger(self.backend.demo.store)
         for company, outcome in (("default", "ok"), ("default", "timeout"), ("default", "ok")):
             rid = ledger.reserve(company, "chat", "claude-haiku", 0.01, 5.0)
@@ -214,7 +216,7 @@ class Walk:
 
     def __init__(self, site, browser, role, lang="en", width=390, theme="light", motion="no-preference"):
         self.site, self.role, self.lang, self.width, self.theme = site, role, lang, width, theme
-        self.problems, self.dirty = [], True
+        self.problems, self.dirty, self.stays_open = [], True, False
         self.ctx = browser.new_context(viewport={"width": width, "height": HEIGHT.get(width, 844)}, reduced_motion=motion,
                                        has_touch=width < 1024, locale="en-GB")
         self.ctx.route(lambda url: not url.startswith(site.url) and not url.startswith(("blob:", "data:")), self._outside)
@@ -226,7 +228,8 @@ class Walk:
         self.page = p = self.ctx.new_page()
         p.set_default_timeout(6000)
         p.on("console", lambda m: self._note("console", m.text) if m.type == "error" and "ERR_BLOCKED_BY_CLIENT" not in m.text else None)
-        p.on("pageerror", lambda e: self._note("console", str(e)))
+        # one or two letters: MapLibre's own (shortened) error name for the map tiles that are blocked here
+        p.on("pageerror", lambda e: None if re.fullmatch(r"\w{1,3}", str(e)) else self._note("console", str(e)))
         p.on("requestfailed", lambda r: self._note("request", f"{r.url} {r.failure}")
              if r.url.startswith(site.url) and "ERR_ABORTED" not in (r.failure or "") else None)
         p.on("response", lambda r: self._note("request", f"{r.status} {r.url}") if r.status >= 400 and r.url.startswith(site.url) else None)
@@ -235,6 +238,8 @@ class Walk:
         self.ctx.close()
 
     def _note(self, check, what):
+        if not self.role and "401" in what:          # "who am I?" before signing in
+            return
         self.problems.append({"check": check, "what": what.replace(self.site.url, "/")[:240], "cls": ""})
 
     @staticmethod
@@ -269,7 +274,7 @@ class Walk:
         self.page.wait_for_timeout(ms)
 
     def press(self, key, role="button", nth=0, within=None):
-        (within or self.page).get_by_role(role, name=self.text(key)).nth(nth).click()
+        (within or self.page).get_by_role(role, name=self.text(key), disabled=False).nth(nth).click()
         self.settle()
 
     def click(self, css, nth=0):
@@ -475,7 +480,7 @@ GEOMETRY = r"""(touch) => {
     const own = [...e.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim())
     if (!own.length || e.tagName === 'OPTION') continue
     const s = styleOf(e)
-    if (/hidden|clip/.test(s.overflowX + s.overflowY) && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 3)) {
+    if (/hidden|clip/.test(s.overflowX + s.overflowY) && e.clientWidth > 1 && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 3)) {
       const soft = s.textOverflow === 'ellipsis' || s.webkitLineClamp !== 'none'
       if (!soft) say('cut', e, words(e))
       else if (touch && !e.closest('button,[role=row]') && !e.title) say('shortened', e, words(e))
@@ -483,7 +488,8 @@ GEOMETRY = r"""(touch) => {
     const range = document.createRange()
     for (const n of own) {
       range.selectNodeContents(n)
-      for (const r of range.getClientRects()) if (r.width > 2 && r.height > 2) texts.push({ e, r })
+      const edge = s.overflowX === 'visible' ? Infinity : e.getBoundingClientRect().right      // the rest of a shortened text isn't there
+      for (const q of range.getClientRects()) { const r = new DOMRect(q.x, q.y, Math.min(q.right, edge) - q.x, q.height); if (r.width > 2 && r.height > 2) texts.push({ e, r }) }
       const b = e.closest('button,a,[role=tab],span.rounded-full'), box = b && b.getBoundingClientRect()
       if (b) { const r = range.getBoundingClientRect(); if (r.width && (r.right > box.right + 1 || r.left < box.left - 1 || r.bottom > box.bottom + 2) && s.overflow === 'visible' && !b.querySelector('.truncate')) say('cut', b, `text sticks out: ${words(b)}`) }
     }
@@ -504,9 +510,10 @@ GEOMETRY = r"""(touch) => {
   if (touch) for (const e of root.querySelectorAll('button,a[href],select,textarea,input:not([type=hidden]),summary,[role=button],[role=menuitem],[role=menuitemradio],[role=option],[role=switch],[tabindex="0"][role=row]')) {
     if (!e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || e.disabled || e.closest('[data-radix-focus-guard],.maplibregl-ctrl-attrib-inner')) continue
     if (e.tagName === 'A' && getComputedStyle(e).display === 'inline') continue
+    if (e.closest('[inert]') || e.matches('.maplibregl-ctrl-attrib-button')) continue      // the map credits: 24 px, MapLibre's own
     let r = e.getBoundingClientRect()
     const label = e.closest('label')
-    if (e.matches('.fm-veh')) { const t = e.querySelector('.hit') || e.querySelector('.halo'); if (t) r = t.getBoundingClientRect() }
+    if (e.matches('.fm-veh')) { const s = getComputedStyle(e, '::before'); r = s.content === 'none' ? e.querySelector('.halo').getBoundingClientRect() : { width: parseFloat(s.width), height: parseFloat(s.height) } }
     else if (label && (e.matches('[type=checkbox],[type=radio],[type=file],[role=switch]') || label.getBoundingClientRect().height < 60)) r = label.getBoundingClientRect()
     else if (e.matches('input') && e.parentElement.matches('.fm-field')) r = e.parentElement.getBoundingClientRect()
     const min = W < 600 ? 43.5 : 23.5
@@ -517,7 +524,7 @@ GEOMETRY = r"""(touch) => {
 
 FOCUSABLE = "a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex='0']"
 RING_BEFORE = """(sel) => { window.__ring = new Map(); const look = e => { const s = getComputedStyle(e); return [s.outlineStyle === 'none' ? '' : s.outlineStyle + s.outlineWidth + s.outlineColor, s.boxShadow, s.borderTopColor, s.backgroundColor].join('|') }
-  window.__look = e => { let out = look(e); for (let p = e.parentElement, i = 0; p && i < 2; p = p.parentElement, i++) out += look(p); return out }
+  window.__look = e => { const h = e.matches('.fm-veh') && e.querySelector('.halo:not(.pulse)'); let out = look(e) + (h ? look(h) : ''); for (let p = e.parentElement, i = 0; p && i < 2; p = p.parentElement, i++) out += look(p); return out }
   document.activeElement?.blur(); for (const e of document.querySelectorAll(sel)) window.__ring.set(e, window.__look(e)) }"""
 RING_AFTER = """() => { const e = document.activeElement; if (!e || e === document.body) return null
   const was = window.__ring.get(e), seen = e.dataset.fmSeen; e.dataset.fmSeen = '1'
@@ -525,7 +532,7 @@ RING_AFTER = """() => { const e = document.activeElement; if (!e || e === docume
     cls: e.tagName.toLowerCase() + ' ' + (e.getAttribute('class') || '').slice(0, 150), inside: !!e.closest('[role=dialog],[role=menu],[data-radix-focus-guard]') } }"""
 MOVING = """() => document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().duration > 50)
   .map(a => ({ check: 'motion', what: a.animationName || a.transitionProperty || 'script', cls: (a.effect.target?.tagName || '').toLowerCase() + ' ' + (a.effect.target?.getAttribute?.('class') || '').slice(0, 120) }))"""
-AXE_RUN = """async () => { const r = await axe.run(document, { resultTypes: ['violations'], runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] })
+AXE_RUN = """async () => { const r = await axe.run(document, { preload: false, resultTypes: ['violations'],runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] })
   return r.violations.flatMap(v => v.nodes.map(n => ({ check: 'axe ' + v.id, cls: n.html.slice(0, 220),
     what: v.id === 'color-contrast' ? n.any[0]?.message?.replace(/^Element has insufficient color /, '').slice(0, 120) : v.help }))) }"""
 
@@ -537,7 +544,11 @@ def check(w, keyboard=False):
     if AXE.exists():
         if not p.evaluate("!!window.axe"):
             p.evaluate(AXE.read_text(encoding="utf-8"))
-        found += p.evaluate(AXE_RUN)
+        axe = p.evaluate(AXE_RUN)
+        if p.locator("[role=menu]").count():      # Radix hides the page behind an open menu and keeps the focus in the menu
+            axe = [f for f in axe if f["check"] not in ("axe aria-hidden-focus", "axe region", "axe landmark-one-main", "axe page-has-heading-one")]
+        # the initials on the account button are decoration (aria-hidden); axe counts them as its visible text
+        found += [f for f in axe if not (f["check"] == "axe label-content-name-mismatch" and 'aria-haspopup="menu"' in f["cls"])]
     if (got := p.evaluate("document.documentElement.lang")) != w.lang:
         found.append({"check": "lang", "what": f"the page says {got!r}, not {w.lang!r}", "cls": "html"})
     if keyboard:
@@ -576,7 +587,8 @@ def keys(w):
         p.keyboard.press("Escape")
         p.wait_for_timeout(350)
         if p.locator("[role=dialog][data-slot], [role=menu]").count():
-            found.append({"check": "focus", "what": "Escape doesn't close it", "cls": ""})
+            if not w.stays_open:
+                found.append({"check": "focus", "what": "Escape doesn't close it", "cls": ""})
         elif p.evaluate("!document.activeElement || document.activeElement === document.body"):
             found.append({"check": "focus", "what": "the focus is lost when it closes", "cls": ""})
     return found
@@ -605,6 +617,7 @@ def run(args):
                 for name, _, open_it in states:
                     where = {"state": name, "role": role or "nobody", "lang": lang, "width": width, "theme": theme}
                     w.problems.clear()
+                    w.stays_open = name == "user-password"       # shown once, so only its button closes it
                     try:
                         open_it(w)
                         opened += 1

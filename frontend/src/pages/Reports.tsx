@@ -59,7 +59,7 @@ export function ReportsPage({ state, onSettings }: { state: FleetState; onSettin
         {err && <p className="text-[13px] text-act-text">{m.cantLoad(err)}</p>}
         {!rows && !err && <p className="text-[13px] text-muted-ink">{t.common.loading}</p>}
         {rows && (
-          <div className="scroll-thin min-h-0 flex-1 overflow-auto">
+          <div className="scroll-thin min-h-0 flex-1 overflow-auto" tabIndex={0} role="region" aria-label={m.history}>
             <table className="w-full text-left text-[13px]">
               <thead className="sticky top-0 bg-[var(--fm-solid)] text-muted-ink">
                 <tr>{cols[what].map(([h]) => <th key={h} className="px-2 py-2 font-bold">{h}</th>)}</tr>

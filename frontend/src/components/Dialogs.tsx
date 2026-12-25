@@ -79,8 +79,8 @@ export function FormDialog({ title, help, submit, danger, onClose, onSubmit, chi
   const [err, setErr] = useState<string | null>(null)
   return (
     <Dialog open onOpenChange={o => { if (!o && !busy) onClose() }}>
-      <DialogContent className={cn(box, 'max-h-full overflow-y-auto')}>
-        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{title}</DialogTitle>
+      <DialogContent className={box}>
+        <DialogTitle className="pr-8 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{title}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">{help}</DialogDescription>
         <form className="flex flex-col gap-3" onSubmit={async e => {
           e.preventDefault()
@@ -114,7 +114,7 @@ export function TemporaryPasswordDialog({ name, username, password, onClose }: N
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box} onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()}>
-        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{t.shell.temporaryFor(name)}</DialogTitle>
+        <DialogTitle className="pr-8 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{t.shell.temporaryFor(name)}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
           {t.shell.temporaryHelp}
         </DialogDescription>
@@ -144,7 +144,7 @@ export function TelegramCodeDialog({ name, code, valid_min, link, onClose }: Tel
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box} onInteractOutside={e => e.preventDefault()}>
-        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{t.shell.telegramFor(name)}</DialogTitle>
+        <DialogTitle className="pr-8 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{t.shell.telegramFor(name)}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
           {link ? t.shell.telegramLink(valid_min) : t.shell.telegramText(valid_min)}
         </DialogDescription>
@@ -216,7 +216,7 @@ export function MessageDialog({ vehicle, driver, onClose, onSend }: {
           try { await onSend(text.trim()); setText('') } finally { setBusy(false) }
         }}>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={500} autoFocus
-            placeholder={t.shell.messageExample}
+            placeholder={t.shell.messageExample} aria-label={t.shell.messageTo(driver)}
             className="rounded-[14px] border border-line bg-chip p-3 text-[15px] text-ink outline-none focus-visible:border-amber" />
           <Btn tone="primary" size="lg" type="submit" disabled={busy || !text.trim()}>{t.shell.sendTo(driver.split(' ')[0])}</Btn>
         </form>

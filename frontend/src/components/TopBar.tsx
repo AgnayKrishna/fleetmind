@@ -69,6 +69,12 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
   onLiteReset: () => void
 }) {
   const lang = useLang()
+  const nav = useRef<HTMLElement>(null)
+  // on a phone the row of screens is wider than the page: keep the current one in view
+  useEffect(() => {
+    const el = nav.current, on = el?.querySelector<HTMLElement>('[aria-current]')
+    if (el && on) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2
+  }, [page, lang])
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const [hi, setHi] = useState(0)
@@ -130,7 +136,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
         )}
       </div>
 
-      <nav aria-label={t.shell.screens} className="scroll-thin flex max-w-full gap-0.5 overflow-x-auto rounded-[14px] bg-chip p-1">
+      <nav ref={nav} aria-label={t.shell.screens} className="scroll-thin relative flex max-w-full gap-0.5 overflow-x-auto rounded-[14px] bg-chip p-1">
         {NAV.filter(n => !n.show || n.show(user)).map(n => (
           <button key={n.id} onClick={() => onPage(n.id)} aria-current={page === n.id ? 'page' : undefined}
             className={cn('min-h-9 shrink-0 rounded-[10px] px-3 text-[13px] font-bold whitespace-nowrap transition-colors',
@@ -140,9 +146,9 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
         ))}
       </nav>
 
-      <div className="relative min-w-[200px] flex-[1_1_220px] max-w-[420px]">
+      <div className="relative min-w-[130px] flex-[1_1_130px] sm:min-w-[200px] sm:flex-[1_1_220px] max-w-[420px]">
         <label htmlFor="cmd" className="sr-only">{can.write(user.role) ? t.shell.search : t.shell.searchOnly}</label>
-        <div className="flex items-center gap-2.5 rounded-[14px] bg-chip px-3.5 py-2.5">
+        <div className="fm-field flex items-center gap-2.5 rounded-[14px] bg-chip px-3.5 py-2.5">
           <Search className="size-4 text-muted-ink" aria-hidden="true" />
           <input id="cmd" ref={input} value={q} autoComplete="off" role="combobox" aria-expanded={open && options.length > 0}
             aria-controls="cmd-list" placeholder={can.write(user.role) ? t.shell.search : t.shell.searchOnly}
@@ -155,7 +161,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
               else if (e.key === 'Escape') { setQ(''); input.current?.blur() }
             }}
             className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-muted-ink" />
-          <kbd className="rounded-md border border-line px-1.5 py-0.5 text-[12px] font-bold text-muted-ink">Ctrl K</kbd>
+          <kbd className="hidden rounded-md sm:inline border border-line px-1.5 py-0.5 text-[12px] font-bold text-muted-ink">Ctrl K</kbd>
         </div>
         {open && options.length > 0 && (
           <ul id="cmd-list" role="listbox" className="glass absolute top-[calc(100%+6px)] right-0 left-0 z-30 rounded-[16px] p-1.5">
@@ -190,9 +196,9 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
 
       <Tooltip>
         <TooltipTrigger asChild>
-          <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border border-line px-3 text-[13px] font-bold select-none">
+          <label className="hidden min-h-10 cursor-pointer sm:flex items-center gap-2 rounded-[10px] border border-line px-3 text-[13px] font-bold select-none">
             <Switch checked={lite} onCheckedChange={onLite} aria-label={t.shell.lite} />
-            <span className="hidden sm:inline">{t.shell.lite}</span>
+            <span>{t.shell.lite}</span>
           </label>
         </TooltipTrigger>
         <TooltipContent side="bottom" className="max-w-64">
@@ -247,7 +253,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={t.shell.account(user.name)}
           className="flex size-10 items-center justify-center rounded-full bg-amber-tint text-[14px] font-extrabold text-amber-text outline-none focus-visible:outline-2 focus-visible:outline-amber">
-          {initials}
+          <span aria-hidden="true">{initials}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-16px)] rounded-[16px] p-1.5">
           <DropdownMenuLabel className="flex flex-col">
@@ -264,6 +270,8 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
             ))}
           </div>
           <DropdownMenuSeparator />
+          <DropdownMenuItem role="menuitemcheckbox" aria-checked={lite} onSelect={onLite} className="rounded-[10px] sm:hidden">
+            <Gauge className="size-4" />{t.shell.lite}{lite && ' ✓'}</DropdownMenuItem>
           {!liteAuto && <DropdownMenuItem onSelect={onLiteReset} className="rounded-[10px]"><Gauge className="size-4" />{t.shell.liteReset}</DropdownMenuItem>}
           {onTour && !live && <DropdownMenuItem onSelect={onTour} className="rounded-[10px]"><Presentation className="size-4" />{t.shell.tour}</DropdownMenuItem>}
           {onChangePassword && <DropdownMenuItem onSelect={onChangePassword} className="rounded-[10px]"><KeyRound className="size-4" />{t.shell.changePassword}</DropdownMenuItem>}

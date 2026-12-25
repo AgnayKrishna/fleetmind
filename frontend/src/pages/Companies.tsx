@@ -71,7 +71,7 @@ export function CompaniesPage() {
                 <ul className="flex min-w-[240px] flex-1 flex-col gap-1.5 text-[13px]">
                   {c.admins.filter(a => a.status === 'active').map(a => (
                     <li key={a.username} className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="break-all"><b>{a.name}</b> <span className="text-muted-ink">{m.adminOf(a.username)}</span></span>
+                      <span className="min-w-0 break-words"><b>{a.name}</b> <span className="text-muted-ink">{m.adminOf(a.username)}</span></span>
                       {c.status === 'active' && <Btn className="px-3 text-[13px]" onClick={() => setReset({ company: c, admin: a })}
                         aria-label={m.resetOf(a.name)}>{m.resetPassword}</Btn>}
                     </li>

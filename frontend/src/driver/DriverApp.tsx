@@ -386,10 +386,10 @@ const PAGE = 'mx-auto flex min-h-full max-w-[480px] flex-col bg-[color-mix(in_sr
 
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className={PAGE}>
+    <main className={PAGE}>
       {children}
       <Toaster position="top-center" />
-    </div>
+    </main>
   )
 }
 
@@ -512,7 +512,7 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
   const ready = receiver.trim().length > 0 && signed
   const j = d.job!
   return (
-    <div className={PAGE}>
+    <main className={PAGE}>
       <div className="flex items-center justify-between px-3">
         <button onClick={onBack} className="flex min-h-11 items-center gap-1 rounded-[12px] px-2 text-[15px] font-bold"><ChevronLeft className="size-5" />{t.back}</button>
         {langBtn}
@@ -564,7 +564,7 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
           {t.damaged}
         </label>
         {damaged && (
-          <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={300} placeholder={t.damagedPh}
+          <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={300} placeholder={t.damagedPh} aria-label={t.damaged}
             className="rounded-[12px] border border-line p-2.5 text-[16px] outline-none focus-visible:border-amber" />
         )}
       </section>
@@ -576,6 +576,6 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
         <p className="mt-2 text-center text-[13px] text-muted-ink">{ready ? t.worksOffline : t.needSign}</p>
       </div>
       <Toaster position="top-center" />
-    </div>
+    </main>
   )
 }

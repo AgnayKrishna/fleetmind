@@ -164,7 +164,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
           </span>
         )}
         <div className="flex-1" />
-        <label className="flex h-[42px] w-[320px] max-w-full items-center gap-2 rounded-[12px] border border-line bg-[var(--fm-solid)] px-3.5 text-[14px]">
+        <label className="fm-field flex h-[42px] w-[320px] max-w-full items-center gap-2 rounded-[12px] border border-line bg-[var(--fm-solid)] px-3.5 text-[14px]">
           <Search className="size-4 text-muted-ink" aria-hidden="true" />
           <span className="sr-only">{t.fleet.search}</span>
           <input ref={search} value={q} onChange={e => setQ(e.target.value)} placeholder={t.fleet.search}

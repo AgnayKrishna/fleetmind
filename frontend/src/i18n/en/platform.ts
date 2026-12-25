@@ -36,7 +36,7 @@ export const platform = {
   // ---------- companies ----------
   onServer: 'Companies on this server', newCompany: 'New company', cantLoad: (why: string) => `Couldn't load the companies: ${why}`,
   sampleFleet: 'Sample fleet', notActive: 'Not active', viewing: 'You are viewing this one', adminOf: (username: string) => `${username}, company admin`,
-  resetPassword: 'Reset password', resetOf: (name: string) => `Reset the password of ${name}`, firstAdmin: 'Create the first admin', view: 'View', viewOf: (name: string) => `View ${name}`,
+  resetPassword: 'Reset password', resetOf: (name: string) => `Reset password: ${name}`, firstAdmin: 'Create the first admin', view: 'View', viewOf: (name: string) => `View ${name}`,
   newHelp: 'It starts with no users. Next you create its first admin.', create: 'Create company', companyName: 'Company name', fleet: 'Fleet',
   ownVehicles: 'Its own vehicles (starts empty)', trySample: 'Sample fleet, to try things out',
   firstAdminOf: (company: string) => `First admin of ${company}`, createAdmin: 'Create admin', firstAdminHelp: 'This person adds everyone else. You get a temporary password to give them.',

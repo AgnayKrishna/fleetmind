@@ -106,7 +106,7 @@ export function OverviewPage({ state }: { state: FleetState }) {
   const COLS = 'grid-cols-[1.6fr_0.8fr_0.7fr_0.8fr_1fr_0.9fr_0.9fr_1fr]'
 
   return (
-    <div className="grid min-h-0 flex-1 gap-5 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_380px] xl:grid-rows-[auto_minmax(0,1fr)] xl:overflow-visible">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto xl:grid-cols-[minmax(0,1fr)_380px] xl:grid-rows-[auto_minmax(0,1fr)] xl:overflow-visible">
       <section aria-label={m.totals} className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:col-span-2 xl:grid-cols-6">
         {tiles.map(x => (
           <Panel key={x.label} className="rounded-[14px] bg-[var(--fm-solid)] px-4 py-3.5">
@@ -129,7 +129,7 @@ export function OverviewPage({ state }: { state: FleetState }) {
             ))}
           </div>
         </div>
-        <div className="scroll-thin min-h-0 flex-1 overflow-auto">
+        <div className="scroll-thin min-h-0 flex-1 overflow-auto" tabIndex={0} role="region" aria-label={m.companies}>
           <div role="table" aria-label={m.companies} className="min-w-[860px]">
             <div role="row" className={cn('grid h-10 items-center gap-2.5 border-b border-line bg-[color-mix(in_srgb,var(--fm-solid),var(--fm-ink)_2%)] px-5 text-[12px] font-bold text-muted-ink', COLS)}>
               {[m.col.company, m.col.plan, m.col.vehicles, m.col.monthly, m.col.tracker, m.col.decisions, m.col.cost, m.col.health].map(h => <span role="columnheader" key={h}>{h}</span>)}
@@ -175,7 +175,7 @@ export function OverviewPage({ state }: { state: FleetState }) {
         </Panel>
         <Panel aria-label={m.attention} className="flex min-h-0 flex-1 flex-col gap-2.5 rounded-[18px] bg-[var(--fm-solid)] p-[18px]">
           <h2 className="text-[16px] font-extrabold">{m.attention}</h2>
-          <ul className="scroll-thin flex min-h-0 flex-col gap-2.5 overflow-y-auto">
+          <ul className="scroll-thin flex min-h-0 flex-col gap-2.5 xl:overflow-y-auto">
             {alerts.map(a => (
               <li key={a.title} className={cn('rounded-[12px] p-3', tone[a.tone])}>
                 <div className="flex items-center justify-between gap-2 text-[14px] font-extrabold">{a.title}{a.sample && <SampleTag />}</div>

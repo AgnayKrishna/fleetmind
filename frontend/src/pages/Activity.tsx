@@ -86,7 +86,7 @@ export function ActivityPage({ state, log, onUndo, onRedo, onSelectVehicle }: {
   const initial = (agent: string) => personOf(agent)[0]
 
   return (
-    <div className="grid min-h-0 flex-1 gap-5 lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px]">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-5 max-lg:auto-rows-min max-lg:overflow-y-auto lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_460px]">
       <Panel aria-label={t.activity.title} className="flex min-h-0 flex-col overflow-hidden rounded-[18px] bg-[var(--fm-solid)]">
         <div className="border-b border-line px-[22px] pt-5 pb-3.5">
           <h1 className="text-[24px] font-extrabold tracking-[-0.3px]">{t.activity.title}</h1>
@@ -112,7 +112,7 @@ export function ActivityPage({ state, log, onUndo, onRedo, onSelectVehicle }: {
           )}
           <AutonomyPanel />
         </div>
-        <ol className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <ol className="scroll-thin min-h-0 flex-1 overflow-y-auto max-lg:max-h-[60vh]">
           {actions.length === 0 && (
             <li className="px-[22px] py-10 text-center text-muted-ink">
               {t.activity.empty}
@@ -156,7 +156,7 @@ export function ActivityPage({ state, log, onUndo, onRedo, onSelectVehicle }: {
         </ol>
       </Panel>
 
-      <Panel aria-label={t.activity.decision} className="flex min-h-0 flex-col gap-4 overflow-y-auto rounded-[18px] bg-[var(--fm-solid)] p-[22px] scroll-thin">
+      <Panel aria-label={t.activity.decision} className="flex min-h-0 flex-col gap-4 rounded-[18px] lg:overflow-y-auto bg-[var(--fm-solid)] p-[22px] scroll-thin">
         {!sel ? <p className="text-muted-ink">{t.activity.pick}</p> : (
           <>
             <div className="flex items-center gap-3">
