@@ -3,6 +3,8 @@
 // only digits. Keys that start with a small letter also fit the same text with a capital one.
 export type ServerTexts = Record<string, string>
 
+/** The server's own sentences are far shorter. Trying every rule on a very long text would hold up the page. */
+const LONGEST = 4000
 const PART = /\{(\w+)(?::([tn]))?\}/g
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -52,7 +54,7 @@ export function translator(texts: ServerTexts) {
     return m ? sentence(s.slice(0, m.index)) + m[0] + sentence(s.slice(m.index + 2)) : s
   }
   function tr(text: string): string {
-    if (!text) return text
+    if (!text || text.length > LONGEST) return text
     const known = cache.get(text)
     if (known !== undefined) return known
     const out = loose(text) ?? text.split(/(?<=[.!?]) (?=\S)/).map(sentence).join(' ')

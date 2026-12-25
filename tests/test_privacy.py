@@ -141,7 +141,7 @@ def test_deleting_a_driver_leaves_no_trace_of_them_and_keeps_the_business_record
     assert photos.load(a.id, ids["done"], ids["photo"], "jpg"), "the proof of delivery stays"
     assert a.store.invoice(ids["invoice"]) == invoice
     said = next(e for e in a.store.audit(a.id, kind="user") if e["action"] == "user.delete")
-    assert said["username"] == who(a, "logistics_admin") and said["target"] == "a driver" and "LV-T01" not in said["details"]
+    assert said["username"] == who(a, "logistics_admin") and said["target"].startswith("deleted driver #") and "LV-T01" not in said["details"]
     assert everything_of(b) == other
     assert boss.post(f"/api/privacy/drivers/{d}/delete", json={"confirm": DRIVER}).status_code == 404
     again = tenants._make(a.info)                            # after a restart the name isn't back

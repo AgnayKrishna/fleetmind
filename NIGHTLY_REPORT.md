@@ -1120,3 +1120,7 @@ Newest at the bottom.
   Only depots and vehicles can't be skipped. Without `TRACKER_KEY_SECRET` on the server, Mapon can't be connected there.
 - Undo for "Replace the sample fleet": for 7 days, until the first real order. Refused while a driver account is on a
   vehicle that would leave.
+- Second security look at everything merged after the first review: nothing critical, six findings (one medium, five low), all
+  fixed with tests. The main one: deleting a driver could change ids, statuses or other people's audit entries when the
+  driver's name was the same as a plate or a colleague. Exports: one at a time per company, three on the server.
+  The secret scan allows one more made-up value, `browser-check-1`, by exact match: a password for throwaway test accounts.

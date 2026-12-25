@@ -24,7 +24,7 @@ from pydantic import AfterValidator, BaseModel
 from . import (ai, ai_log, audit, auth, backup, company_setup, errorlog, fuel_service, invoices, llm, parse_order, photos, privacy,
                quotes, report, retention, sealed, services, setup_import, status, telegram_bot, tracking, whatif)
 from .agents import AGENTS
-from .db import DEFAULT_COMPANY, Store, iso_week
+from .db import DEFAULT_COMPANY, NotActive, Store, iso_week
 from .gtm import GtmAgent
 from .sim import clock_str
 from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
@@ -380,6 +380,11 @@ class PhotoIn(BaseModel):
     job_id: str | None = None       # default: the vehicle's current order (or one it just delivered, from the queue)
 
 
+@app.exception_handler(NotActive)
+def not_active(_request, _e):
+    return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
+
+
 @app.exception_handler(photos.PhotoStoreError)
 def photo_store_down(_request, e):
     return JSONResponse({"ok": False, "error": e.detail}, status_code=e.status_code)
@@ -399,7 +404,7 @@ def driver_photo(p: PhotoIn, request: Request):
         data, kind = photos.decode(p.content_b64)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=422)
-    pid = photos.save(t.id, jid, data, kind)
+    pid = photos.save_for(t.store, jid, data, kind)
     who = request.state.user["name"]
     n = t.world.add_photo(jid, {"id": pid, "kind": kind, "bytes": len(data), "at": clock_str(t.world.sim), "by": who})
     return {"ok": True, "id": pid, "job": jid, "count": n}

@@ -22,6 +22,7 @@ ID = {"depots": "key", "vehicles": "id", "drivers": "name"}
 STEPS = ("company", "depots", "vehicles", "drivers", "users", "tracker")
 REQUIRED = ("depots", "vehicles")
 NO_DRIVER = "Driver not set"
+MAX_TYPED = 2000        # of one kind, with those from files: every one typed in saves the whole list again
 
 
 def _no(status, text, **more):
@@ -80,6 +81,8 @@ def add(body: AddIn, request: Request):
     key, idf, w = SETUP_KEYS[kind], ID[kind], t.world
     with t.setup_lock:
         saved = t.saved_setup()[key]
+        if len(saved) >= MAX_TYPED:
+            return _no(409, f"at most {MAX_TYPED} on this list: remove some first")
         with w.lock:
             if kind == "depots":
                 values["key"] = _free_key(w, values["name"])
