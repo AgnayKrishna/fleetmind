@@ -1097,3 +1097,15 @@ Newest at the bottom.
 - Audit log of who did what, in Settings for the company admin and on Companies for staff, with filters and CSV. A change
   and its entry are saved together. A company sees that FleetMind support looked at it, but not which person. Not logged:
   "Export CSV" on the Fleet page (the browser makes that file). The two new screens were not yet looked at in a browser.
+
+## 2026-12-25, finish plan: sixth run
+
+**Done and in `nightly`**
+- Errors are logged without personal data. The health check asks the database. FleetMind staff have a status page on
+  Companies; the company admin has a "System" line in Settings.
+- Data retention: a daily job, on by default (`RETENTION_ENABLED=0` stops it). Location history 90 days or the company's own
+  number. The company admin exports all company data or one driver's, and deletes a driver. Staff disable and delete a company.
+  **For the owner:** delivery photos, the audit log, AI calls and the decision log are deleted after 365 days. That number was
+  picked here, not by you: check it with the lawyer (one table in `backend/retention.py`). Deleting a driver keeps the
+  delivery photos. Deleted data stays in backups for about 8 weeks. A nickname or misspelled name in free text isn't found.
+- The empty-drive test that failed now and then makes its own vehicle now.
