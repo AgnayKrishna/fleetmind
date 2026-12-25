@@ -131,6 +131,12 @@ def calls(b, ids):
         ("POST /api/service/{vid}/{pid}/remove", {}, {"vid": "LV-T01", "pid": ids["plan"]}),
         ("POST /api/vehicles/{vid}/back-in-use", {}, {"vid": f"{MARK}-1"}),
         ("GET /api/ai/usage", None), ("GET /api/ai/today", None),
+        ("GET /api/privacy", None), ("GET /api/privacy/export", None),      # what is inside the ZIPs: test_privacy.py
+        ("GET /api/privacy/drivers/{username}", None, {"username": "b-driver"}),
+        ("GET /api/privacy/drivers/{username}/export", None, {"username": "b-driver"}),
+        ("POST /api/privacy/drivers/{username}/delete", {"confirm": f"{MARK} driver b"}, {"username": "b-driver"}),
+        ("POST /api/companies/{cid}/disable", {}, {"cid": b.id}), ("POST /api/companies/{cid}/enable", {}, {"cid": b.id}),
+        ("POST /api/companies/{cid}/delete", {"confirm": f"{MARK} carrier b"}, {"cid": b.id}),
         ("GET /api/audit", None), ("GET /api/audit?person=b-employee", None), ("GET /api/audit?company=" + b.id, None),
         ("GET /api/audit.csv", None), ("GET /api/audit.csv?company=" + b.id, None),
         ("GET /api/health", None), ("GET /api/auth/demo-accounts", None), ("GET /api/auth/me", None),

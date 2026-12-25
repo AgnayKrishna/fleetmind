@@ -6,7 +6,7 @@ import os
 import re
 import threading
 
-from . import ai, audit, auth, fuel_service, quotes, setup_import, snapshot, tracking
+from . import ai, audit, auth, fuel_service, photos, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
 from .db import DEFAULT_COMPANY
 from .sim import World
@@ -194,6 +194,39 @@ class Tenants:
     def stop(self):
         for t in self.all():
             t.stop()
+
+    def disable(self, cid, note=None):
+        """Nobody of this company can sign in any more, and its world stops. Nothing is deleted. False if it isn't active."""
+        if cid == DEFAULT_COMPANY:
+            raise ValueError("the demo company can't be disabled")
+        with self._lock:
+            if self.store.set_company_status(cid, "disabled", note, only_if=("active",)) is None:
+                return False
+            if t := self._t.pop(cid, None):
+                t.stop()
+                t.store.replaced = True              # a request that is still running can't save anything any more
+        return True
+
+    def enable(self, cid, note=None):
+        """A disabled company goes on where it stopped. False if it isn't disabled."""
+        with self._lock:
+            info = self.store.set_company_status(cid, "active", note, only_if=("disabled",))
+            if info is None:
+                return False
+            t = self._t[cid] = self._make(info)
+        t.start()
+        return True
+
+    def remove(self, cid, note=None):
+        """Delete a disabled company for good: its photos, then every row. If that fails halfway, the company stays in the
+        list as "deleting" and this can be done again. Returns (rows, photos), or None if it isn't disabled."""
+        if cid == DEFAULT_COMPANY:
+            raise ValueError("the demo company can't be deleted")
+        with self._lock:
+            if cid in self._t or not self.store.set_company_status(cid, "deleting", only_if=("disabled", "deleting")):
+                return None
+            files = photos.delete_company(cid)
+            return self.store.delete_company(cid, note), files
 
     def create(self, name, mode, note=None):
         """A new company, started. The id comes from the name: "SIA Ātrais Ceļš" -> sia-atrais-cels."""

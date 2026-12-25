@@ -21,8 +21,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, ai_log, audit, auth, backup, fuel_service, invoices, llm, parse_order, photos, quotes, report, sealed,
-               services, setup_import, telegram_bot, tracking, whatif)
+from . import (ai, ai_log, audit, auth, backup, fuel_service, invoices, llm, parse_order, photos, privacy, quotes, report,
+               retention, sealed, services, setup_import, telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
@@ -95,12 +95,16 @@ gtm.start()   # drafts only leads that have no saved draft yet
 @asynccontextmanager
 async def lifespan(_app):
     backup.start()                              # a daily database backup, only with BACKUP_ENABLED=1
+    cleaning = retention.start(tenants.store)   # deletes what is older than its period, every day
     yield
+    if cleaning:
+        cleaning.set()
     await run_in_threadpool(tenants.stop)       # a clean shutdown (SIGTERM, Ctrl+C) saves everything one last time
 
 
 # no /docs and /openapi.json: they would show every route to anyone
 app = FastAPI(title="FleetMind", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.state.tenants = tenants                     # for privacy.py
 app.add_middleware(BodyLimit)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -1799,6 +1803,7 @@ def control(request: Request, c: ControlIn):
 app.include_router(fuel_service.router)
 app.include_router(ai_log.router)
 app.include_router(audit.router)
+app.include_router(privacy.router)
 
 # Serve the dashboard from /docs when running locally.
 DOCS = Path(__file__).resolve().parent.parent / "docs"

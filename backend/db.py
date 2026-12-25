@@ -547,6 +547,57 @@ class Store:
                 setattr(c, k, v)
             return self._company_dict(c)
 
+    def set_company_status(self, cid, status, note=None, only_if=None):
+        """The company, or None if there is none, or its status isn't one of only_if. Unless it becomes active, its people
+        are signed out, and staff who were looking at it look at the first company again."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            c = s.get(Company, cid, with_for_update=True)
+            if c is None or (only_if and c.status not in only_if):
+                return None
+            c.status = status
+            if status != "active":
+                self._close_logins(s, cid)
+            self._note(s, note)
+            out = self._company_dict(c)
+        self.logins_changed()
+        return out
+
+    @staticmethod
+    def _close_logins(s, cid):
+        staff = select(User.username).where(User.company.is_(None))
+        s.execute(update(Login).where(Login.company == cid, Login.username.in_(staff)).values(company=DEFAULT_COMPANY)
+                  .execution_options(synchronize_session=False))
+        s.execute(delete(Login).where(Login.company == cid))
+
+    def delete_company(self, cid, note=None):
+        """Every row of this company in every table that has a company column (so a new table is included by itself), and
+        the company. Only one with the status "deleting", never the first one. Can be repeated after a failure. note: kept
+        on FleetMind's side. Returns how many rows. Its photos and its running world: Tenants.remove."""
+        if cid == DEFAULT_COMPANY:
+            raise ValueError("the first company is never deleted")
+
+        def check(s):
+            c = s.get(Company, cid, with_for_update=True)
+            if c is None or c.status != "deleting":
+                raise ValueError("only a disabled company can be deleted")
+        with Session(self.engine) as s:
+            check(s)
+        tables = [t for t in reversed(Base.metadata.sorted_tables) if "company" in t.c]
+        n = self.delete_locations_before(float("inf"), company=cid)
+        for t in tables:                                 # one by one first, so others can write in between
+            if t.name not in ("users", "sessions"):
+                with self.wlock, self.engine.begin() as con:
+                    n += con.execute(delete(t).where(t.c.company == cid)).rowcount
+        with self.wlock, Session(self.engine) as s, s.begin():
+            check(s)
+            self._close_logins(s, cid)
+            for t in tables:                             # also what was written meanwhile
+                n += s.execute(delete(t).where(t.c.company == cid)).rowcount
+            s.execute(delete(Company).where(Company.id == cid))
+            self._note(s, note)
+        self.logins_changed()
+        return n
+
     # ---------- users ----------
     def seed_users(self, users, hasher):
         """First start: create the demo accounts (passwords hashed). Existing accounts are left alone."""
@@ -1098,12 +1149,25 @@ class Store:
     def _location(r):
         return {k: getattr(r, k) for k in ("at", "lat", "lon", "speed_kmh", "heading", "odometer_km")}
 
-    def delete_locations_before(self, before, vehicle=None):
-        """Delete this company's positions older than `before` (seconds since 1970), of one vehicle or of all. Returns how
-        many. The company keeps them for settings()["location_days"] days; nothing calls this by itself yet."""
-        q = delete(Location).where(Location.company == self.company, Location.at < before)
-        with self.wlock, Session(self.engine) as s, s.begin():
-            return s.execute(q if vehicle is None else q.where(Location.vehicle == vehicle)).rowcount
+    def delete_locations_before(self, before, vehicle=None, since=None, company=None, batch=5000):
+        """Delete positions older than `before` (seconds since 1970), and not older than `since`, of one vehicle or of all,
+        a batch at a time. Returns how many. backend/retention.py does this every day, after the company's location_days.
+        company: platform only."""
+        where, n = [Location.company == (company or self.company)], 0
+        if before != float("inf"):
+            where.append(Location.at < before)
+        if since is not None:
+            where.append(Location.at >= since)
+        if vehicle is not None:
+            where.append(Location.vehicle == vehicle)
+        while True:
+            with self.wlock, Session(self.engine) as s, s.begin():
+                last = s.scalar(select(Location.at).where(*where).order_by(Location.at).offset(batch - 1).limit(1))
+                n += s.execute(delete(Location).where(*where, *([] if last is None else [Location.at <= last]))
+                               .execution_options(synchronize_session=False)).rowcount
+            if last is None:
+                return n
+            time.sleep(0.02)                             # others write in between
 
     def tracker(self, provider):
         """{"sealed_key", "units", "connected_by", "connected_at"} or None."""
