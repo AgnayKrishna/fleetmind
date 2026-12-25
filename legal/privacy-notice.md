@@ -47,7 +47,8 @@ For your employer, FleetMind stores:
 - messages you send to drivers: your company's last 300;
 - your Telegram chat number, if you link Telegram. The bot is off by default.
 
-Today this data is not deleted automatically, except sessions. Deletion periods, export and erasure are [planned].
+Decisions and the activity log are deleted after [365] days, network addresses after [90]. Accounts stay until they are deleted
+on request. Deleted data stays in our backups for about 8 weeks.
 
 Our support staff can look at a company's data, read-only, to help. They do not see customer prices or delivery photos. A log of
 this access is [planned].

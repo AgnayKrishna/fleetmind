@@ -18,6 +18,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import sys
 from pathlib import Path
 
@@ -145,6 +146,36 @@ def link(company, order_id, photo_id, kind, seconds=storage.LINK_S):
     except storage.StorageError as e:
         log.error("no link to a delivery photo: %s", e)
         raise PhotoStoreError("the photo can't be opened now, try again in a moment") from None
+
+
+def delete(company, order_id, photo_id, kind):
+    """Delete one photo, in the bucket and on the disk. storage.StorageError: it may still be there."""
+    name = _name(company, order_id, photo_id, kind)
+    if not name:
+        return
+    disk = storage.Disk(photo_dir())
+    for path in [name] + ([name.split("/", 1)[1]] if company == DEFAULT_COMPANY else []):
+        disk.delete(path)
+    store = _store()
+    if store.kind == "bucket":
+        store.delete(name)
+
+
+def delete_company(company):
+    """Delete every photo of a company that is being deleted; returns how many files. Never of the first company, whose old
+    photos have no folder of their own. storage.StorageError: some may still be there."""
+    if not _COMPANY.fullmatch(company or "") or company == DEFAULT_COMPANY:
+        raise ValueError("not a company whose photos can be deleted")
+    store, folder, n = _store(), photo_dir() / company, 0
+    if store.kind == "bucket":
+        n = store.delete_all(f"{company}/")
+    if folder.is_dir():
+        n += sum(p.is_file() for p in folder.rglob("*"))
+        try:
+            shutil.rmtree(folder)                     # also a half-written file, which a list leaves out
+        except OSError as e:
+            raise storage.StorageError(f"the server's disk: could not delete ({type(e).__name__})") from None
+    return n
 
 
 def move(go=False):

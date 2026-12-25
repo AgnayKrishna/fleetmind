@@ -29,7 +29,9 @@ drivers have the sheet, and the "before real drivers" problems below are fixed.
 "Database" is PostgreSQL when `DATABASE_URL` is set, otherwise a SQLite file on the server. "Memory" is lost at a restart.
 "Running day" is the latest state of the fleet: in memory, and saved in the database every few seconds so a restart loses nothing.
 Each save replaces the one before. A saved day that could not be read is kept as it was, until someone removes it by hand.
-**Today nothing is deleted automatically except expired sessions.** There is no export or delete function [planned].
+**Updated on 25 December 2026:** a daily job deletes old data, and a company or a driver can be exported and deleted. The
+periods are in [DEPLOY.md](../DEPLOY.md), "Data retention"; where the table below says "No limit set" for photos, receiver names, the
+decision log or the audit log, those periods apply. Deleted data stays in the backups for about 8 weeks.
 
 | What | Whose | Purpose | Where stored | How long | Who gets it |
 |---|---|---|---|---|---|
@@ -57,9 +59,8 @@ Each save replaces the one before. A saved day that could not be read is kept as
 
 **Before real drivers**
 
-1. **Nothing is deleted and nothing can be exported.** No retention job, no erasure or export per driver
-   (`backend/db.py`; planned in Block 4). Names also sit inside log sentences (`backend/sim.py:983`, `:1007-1012`, `:1100`),
-   so deletion must cover text, not only columns.
+1. **Deletion can miss a name in free text.** Names in log sentences are replaced when a driver is deleted, but not a nickname, a
+   misspelling or another grammatical form (`backend/privacy.py`). The periods still need a lawyer (`backend/retention.py`).
 2. **No private-use or off-duty switch.** The tracker format has no such field and nothing filters by working hours
    (`backend/trackers/base.py:11-23`, `track.py:38`). The Latvian authority says there is no basis to track private use.
    The plan does not mention this.

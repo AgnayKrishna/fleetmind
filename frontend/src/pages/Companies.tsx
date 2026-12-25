@@ -7,6 +7,7 @@ import { api } from '@/lib/api'
 import { Badge, Btn, Panel } from '@/components/fm'
 import { AiCosts } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
+import { CompanyClosing } from '@/components/DataPrivacy'
 import { ConfirmDialog, FormDialog, TemporaryPasswordDialog, type NewPassword } from '@/components/Dialogs'
 import { StatusPage } from '@/components/StatusPage'
 
@@ -77,6 +78,7 @@ export function CompaniesPage() {
                     onClick={() => { setV({ ...v, name: '', username: '' }); setAdminFor(c) }}>Create the first admin</Btn></li>}
                 </ul>
                 {c.status === 'active' && c.id !== d.viewing && <Btn className="px-3 text-[13px]" onClick={() => view(c)} aria-label={`View ${c.name}`}>View</Btn>}
+                {c.id !== 'default' && c.id !== d.viewing && <CompanyClosing company={c} onChanged={load} />}
               </li>
             ))}
           </ul>
