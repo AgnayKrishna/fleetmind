@@ -9,6 +9,8 @@ import { RATE_FIELDS } from '@/lib/fleet'
 import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Btn, Panel } from '@/components/fm'
+import { AiToday } from '@/components/AiCosts'
+import { AuditLog } from '@/components/AuditLog'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
 
@@ -144,6 +146,7 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
             onClick={() => save('ai', { ai_daily_cap_usd: Number(draft.ai_daily_cap_usd) }, Number(draft.ai_daily_cap_usd) ? m.limitSaved : m.claudeIsOff)}>
             {m.saveLimit}</Btn>
         </div>
+        <AiToday cap={s.ai_daily_cap_usd} />
       </Section>
 
       <Section title={m.telegram} help={m.telegramHelp}>
@@ -176,6 +179,8 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
       <Section title={m.users} help={m.usersHelp} className="lg:col-span-2">
         <Users state={state} me={me} />
       </Section>
+
+      <AuditLog />
     </div>
   )
 }

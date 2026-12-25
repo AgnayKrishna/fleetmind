@@ -90,6 +90,7 @@ class AgentTeam:
         label = next((o["label"] for o in a["options"] if o["id"] == option_id), option_id)
         w.add_log("Fleet manager", f"{'Approved' if approved else 'Rejected'} by {who}: {a['title']} -> {label}",
                   "approval")
+        w.audit(by, "approval.approved" if approved else "approval.rejected", appr_id, f"{a['title']} -> {label}")
         if option_id:
             w.apply_approved(appr_id, run_task, w, a["apply"], option_id)     # actions it records count as approved
         return {"ok": True, "decided_by": who}
@@ -560,10 +561,17 @@ class AgentTeam:
         w = self.w
         snap = w.snapshot(log_after=10**9)
         if llm.enabled() and ai.wanted(self.company):
-            ans = plain(llm.ask(self._chat_prompt(message, snap), role="orchestrator"), 2000, lines=True).strip()
-            if ans and not has_link(ans):
-                return {"answer": ans, "model": llm.model_label("orchestrator")}
+            a = ai.ask_free(self.company, "chat", self._chat_prompt(message, snap), self._check_chat)
+            if a.value:
+                return {"answer": a.value, "model": a.model}
         return {"answer": self._rule_chat(message, snap), "model": RULES}
+
+    @staticmethod
+    def _check_chat(answer):
+        text = plain(answer, 2000, lines=True).strip()
+        if not text or has_link(text):
+            raise ai.Rejected("the answer was empty or had a link in it")
+        return text
 
     def _chat_prompt(self, message, snap):
         """Names and log lines have text from customers and drivers in them, so the live data goes in as data. The

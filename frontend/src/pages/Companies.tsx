@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 import { t } from '@/i18n'
 import { api } from '@/lib/api'
 import { Badge, Btn, Panel } from '@/components/fm'
+import { AiCosts } from '@/components/AiCosts'
+import { AuditLog } from '@/components/AuditLog'
 import { ConfirmDialog, FormDialog, TemporaryPasswordDialog, type NewPassword } from '@/components/Dialogs'
 
 interface Admin { username: string; name: string; status: string }
@@ -81,6 +83,8 @@ export function CompaniesPage() {
           </ul>
         </Panel>
       )}
+      <AiCosts />
+      {d && <AuditLog companies={d.companies} />}
 
       {creating && (
         <FormDialog title={m.newCompany} help={m.newHelp} submit={m.create} onClose={() => setCreating(false)}
