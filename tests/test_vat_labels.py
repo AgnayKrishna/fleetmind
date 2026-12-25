@@ -21,25 +21,32 @@ def src(rel):
 
 
 def test_label_helper_says_excl_vat():
-    fleet = src("lib/fleet.ts")
-    assert "export const EXCL_VAT = 'excl. VAT'" in fleet
-    assert re.search(r"export const net = .*\$\{eur\(v, digits\)\} \$\{EXCL_VAT\}", fleet)
+    for lang, label in (("en", "excl. VAT"), ("lv", "bez PVN"), ("ru", "без НДС")):
+        assert f"exclVat: '{label}'" in src(f"i18n/{lang}/common.ts")
+    assert re.search(r"export const net = .*\$\{eur\(v, digits\)\} \$\{t\.common\.exclVat\}", src("lib/fleet.ts"))
 
 
 def test_every_order_price_and_quote_is_labelled():
     orders = src("pages/Orders.tsx")
-    assert "${net(planned)} revenue planned" in orders                        # board header
-    assert "`Price ${net(e.price_eur)}" in orders                             # price and cost tooltip
-    assert re.search(r"\{eur\(j\.price_eur\)\} <span[^>]*>\{EXCL_VAT\}", orders)  # each order card
-    assert re.search(r"\{eur\(q\.price_eur\)\} <span[^>]*>\{EXCL_VAT\}", orders)  # quote calculator
+    assert "t.orders.revenue(net(planned))" in orders                         # board header
+    assert "o.costLine(net(e.price_eur)," in orders                           # price and cost tooltip
+    assert re.search(r"\{eur\(j\.price_eur\)\} <span[^>]*>\{t\.common\.exclVat\}", orders)  # each order card
+    assert re.search(r"\{eur\(q\.price_eur\)\} <span[^>]*>\{t\.common\.exclVat\}", orders)  # quote calculator
     assert "net(q.profit_eur)" in orders
+    assert "`${sum} revenue planned`" in src("i18n/en/orders.ts") and "`Price ${price} " in src("i18n/en/orders.ts")
+    for lang in ("lv", "ru"):       # the translations show the same sum, with its label
+        assert re.search(r"revenue: sum => `[^`]*\$\{sum\}", src(f"i18n/{lang}/orders.ts"))
+        assert re.search(r"costLine: \(price, .*`[^`]*\$\{price\}", src(f"i18n/{lang}/orders.ts"))
+        assert re.search(r"customerPays: sum => `[^`]*\$\{sum\}", src(f"i18n/{lang}/map.ts"))
     whatif = src("components/WhatIf.tsx")
-    assert "the customer pays about {net(res.revenue_eur)}" in whatif and "net(Math.abs(res.profit_eur))" in whatif
+    assert "t.map.customerPays(net(res.revenue_eur))" in whatif and "net(Math.abs(res.profit_eur))" in whatif
     reports = src("pages/Reports.tsx")
-    assert "`revenue, ${EXCL_VAT}`" in reports and "`profit, ${EXCL_VAT}`" in reports
+    assert "vat = t.common.exclVat" in reports and "m.tile.revenue(vat)" in reports and "m.tile.profit(vat)" in reports
+    for lang in ("en", "lv", "ru"):
+        assert re.search(r"revenue: .*, \$\{vat\}`, profit: .*, \$\{vat\}`", src(f"i18n/{lang}/reports.ts"))
     assert "net(o.price_eur, 2)" in src("components/Invoices.tsx")
     # no order price, quote or revenue is shown with the bare euro formatter any more
-    for rel, pattern in (("pages/Orders.tsx", r"eur\(planned\)|Price \$\{eur\("),
+    for rel, pattern in (("pages/Orders.tsx", r"eur\(planned\)|costLine\(eur\("),
                          ("components/WhatIf.tsx", r"eur\(res\.revenue_eur\)"),
                          ("components/Invoices.tsx", r"\+ VAT`")):
         assert not re.search(pattern, src(rel)), (rel, pattern)

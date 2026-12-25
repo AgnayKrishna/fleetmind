@@ -1,28 +1,17 @@
 // Change your own password: after signing in with a temporary password (forced) or from the account menu. Used by the
-// dashboard (English) and the driver page (its own language). The server checks everything again.
+// dashboard and the driver page (which has its own texts). The server checks everything again.
 import { useState } from 'react'
+import { t as ui, type Texts } from '@/i18n'
 import { ApiError, changePassword } from '@/lib/api'
 import type { User } from '@/lib/types'
 import { Btn, Logo, Panel } from './fm'
 
-export const PASSWORD_TEXT = {
-  title: 'Change password', forcedTitle: 'Choose your own password',
-  forcedHelp: 'You signed in with a temporary password. Choose your own to continue.',
-  help: 'You stay signed in here. Every other device is logged out.',
-  current: 'Current password', temporary: 'Temporary password', next: 'New password', repeat: 'New password again',
-  rules: 'At least 10 characters', save: 'Save password', cancel: 'Cancel', signOut: 'Sign out', done: 'Password changed',
-  short: 'Use at least 10 characters.', same: 'Choose a password that is different from the old one.',
-  username: 'The password can’t be your username.', mismatch: 'The two new passwords are not the same.',
-  wrong: 'The current password is wrong.', tooMany: 'Too many wrong tries. Wait 5 minutes and try again.',
-  offline: 'No connection. The password was not changed. Try again.',
-}
-export type PasswordText = typeof PASSWORD_TEXT
 
 const input = 'min-h-12 w-full rounded-[14px] border border-line bg-chip px-3 text-[16px] font-medium text-ink outline-none focus-visible:border-amber'
 
-export function PasswordForm({ user, text: t = PASSWORD_TEXT, onDone, onCancel }: {
+export function PasswordForm({ user, text: t = ui.password, onDone, onCancel }: {
   user: User
-  text?: PasswordText
+  text?: Texts['password']
   onDone: (u: User) => void
   onCancel: () => void
 }) {
@@ -73,8 +62,8 @@ export function ForcedPasswordChange({ user, onDone, onSignOut }: { user: User; 
         <div className="mb-5 flex items-center gap-3">
           <Logo size={36} />
           <div>
-            <h1 id="pw-title" className="text-[20px] font-extrabold tracking-[-0.3px]">{PASSWORD_TEXT.forcedTitle}</h1>
-            <p className="text-[13px] text-muted-ink">{PASSWORD_TEXT.forcedHelp}</p>
+            <h1 id="pw-title" className="text-[20px] font-extrabold tracking-[-0.3px]">{ui.password.forcedTitle}</h1>
+            <p className="text-[13px] text-muted-ink">{ui.password.forcedHelp}</p>
           </div>
         </div>
         <PasswordForm user={user} onDone={onDone} onCancel={onSignOut} />

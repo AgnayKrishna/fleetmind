@@ -24,12 +24,14 @@ function weakDevice() {
 
 const matches = (q: string) => typeof matchMedia === 'function' && matchMedia(q).matches
 
-/** Why lite mode would switch on by itself, or null if it wouldn't. */
-function autoReason(slowMap: boolean): string | null {
-  if (matches(PREFS)) return 'Your system asks for less motion or transparency'
-  if (matches(SMALL)) return 'Small screen'
-  if (weakDevice()) return 'This computer has few cores or little memory'
-  if (slowMap) return 'The map was running below 30 frames a second'
+export type LiteReason = 'prefs' | 'small' | 'weak' | 'slow'
+
+/** Why lite mode would switch on by itself (the texts are in t.shell.liteOn), or null if it wouldn't. */
+function autoReason(slowMap: boolean): LiteReason | null {
+  if (matches(PREFS)) return 'prefs'
+  if (matches(SMALL)) return 'small'
+  if (weakDevice()) return 'weak'
+  if (slowMap) return 'slow'
   return null
 }
 

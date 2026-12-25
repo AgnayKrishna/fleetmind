@@ -1,8 +1,9 @@
 // Driver page strings in Latvian, Russian and English (design: language switch LV / RU / EN).
-import { PASSWORD_TEXT } from '@/components/ChangePassword'
-
-export type Lang = 'lv' | 'ru' | 'en'
-export const LANGS: Lang[] = ['lv', 'ru', 'en']
+// All three are in the page, so the switch works without a connection. LV and RU: needs a native-speaker check.
+// Languages, plurals and formats are shared with the dashboard (src/i18n).
+import { password as EN_PASSWORD } from '@/i18n/en/password.ts'
+import type { Lang } from '@/i18n/lang.ts'
+import { password as RU_PASSWORD } from '@/i18n/ru/password.ts'
 
 const EN = {
   today: 'Today', drivingLeft: 'driving left', breakDueIn: 'Break due in', breakNow: 'Take your break now',
@@ -45,7 +46,9 @@ const EN = {
     connected: 'Your account is connected to Telegram.', disconnect: 'Disconnect', off: 'Telegram is off for your company.',
     failed: 'No signal. Try again.',
   },
-  pw: PASSWORD_TEXT,          // change password (components/ChangePassword.tsx)
+  language: 'Language', drivingTime: 'Driving time', dayUnit: 'd', kg: 'kg',
+  langNotSaved: 'The language is only changed on this phone. Choose it again when you have signal.',
+  pw: EN_PASSWORD,            // change password (components/ChangePassword.tsx)
 }
 type Strings = typeof EN
 
@@ -89,6 +92,8 @@ const LV: Strings = {
     connected: 'Tavs konts ir savienots ar Telegram.', disconnect: 'Atvienot', off: 'Tavā uzņēmumā Telegram ir izslēgts.',
     failed: 'Nav signāla. Mēģini vēlreiz.',
   },
+  language: 'Valoda', drivingTime: 'Braukšanas laiks', dayUnit: 'd.', kg: 'kg',
+  langNotSaved: 'Valoda ir mainīta tikai šajā telefonā. Izvēlies to vēlreiz, kad būs signāls.',
   pw: {
     title: 'Mainīt paroli', forcedTitle: 'Izvēlies savu paroli',
     forcedHelp: 'Tu pieslēdzies ar pagaidu paroli. Lai turpinātu, izvēlies savu.',
@@ -142,27 +147,9 @@ const RU: Strings = {
     connected: 'Ваш аккаунт подключён к Telegram.', disconnect: 'Отключить', off: 'В вашей компании Telegram выключен.',
     failed: 'Нет связи. Попробуйте ещё раз.',
   },
-  pw: {
-    title: 'Сменить пароль', forcedTitle: 'Придумайте свой пароль',
-    forcedHelp: 'Вы вошли с временным паролем. Чтобы продолжить, придумайте свой.',
-    help: 'Здесь вы останетесь в системе. На всех других устройствах будет выполнен выход.',
-    current: 'Текущий пароль', temporary: 'Временный пароль', next: 'Новый пароль', repeat: 'Новый пароль ещё раз',
-    rules: 'Не менее 10 символов', save: 'Сохранить пароль', cancel: 'Отмена', signOut: 'Выйти', done: 'Пароль изменён',
-    short: 'Нужно не менее 10 символов.', same: 'Новый пароль должен отличаться от старого.',
-    username: 'Пароль не может совпадать с именем пользователя.', mismatch: 'Новые пароли не совпадают.',
-    wrong: 'Текущий пароль неверный.', tooMany: 'Слишком много неверных попыток. Подождите 5 минут и попробуйте снова.',
-    offline: 'Нет связи. Пароль не изменён. Попробуйте ещё раз.',
-  },
+  language: 'Язык', drivingTime: 'Время вождения', dayUnit: 'д', kg: 'кг',
+  langNotSaved: 'Язык изменён только на этом телефоне. Выберите его ещё раз, когда появится связь.',
+  pw: RU_PASSWORD,
 }
 
 export const STRINGS: Record<Lang, Strings> = { en: EN, lv: LV, ru: RU }
-export const LOCALE: Record<Lang, string> = { en: 'en-GB', lv: 'lv-LV', ru: 'ru-RU' }
-
-export function savedLang(): Lang {
-  try {
-    const l = localStorage.getItem('fmLang')
-    if (l === 'lv' || l === 'ru' || l === 'en') return l
-  } catch { /* storage blocked */ }
-  const nav = (navigator.language || '').slice(0, 2)
-  return nav === 'lv' || nav === 'ru' ? nav : 'en'
-}

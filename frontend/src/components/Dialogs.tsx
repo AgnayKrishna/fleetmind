@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Copy } from 'lucide-react'
 import { toast } from 'sonner'
+import { t, tr } from '@/i18n'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { TEAM, eur } from '@/lib/fleet'
 import type { Approval, User } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { PASSWORD_TEXT, PasswordForm } from './ChangePassword'
+import { PasswordForm } from './ChangePassword'
 import { Badge, Btn } from './fm'
 
 const box = 'glass max-w-[520px] rounded-[22px] border-0 p-6 text-ink sm:max-w-[520px]'
@@ -23,42 +24,42 @@ export function ApprovalDialog({ approval, onClose, onDecide }: {
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box}>
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{a.title}</DialogTitle>
-        <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">{a.summary}</DialogDescription>
-        {a.cost_eur != null && <div><Badge tone="neutral">Cost impact up to {eur(a.cost_eur)}</Badge></div>}
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{tr(a.title)}</DialogTitle>
+        <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">{tr(a.summary)}</DialogDescription>
+        {a.cost_eur != null && <div><Badge tone="neutral">{t.shell.costUpTo(eur(a.cost_eur))}</Badge></div>}
         <fieldset className="flex flex-col gap-2" disabled={!a.can_decide || busy}>
-          <legend className="sr-only">Options</legend>
+          <legend className="sr-only">{t.shell.options}</legend>
           {a.options.map(o => (
             <label key={o.id} className={cn('flex cursor-pointer gap-3 rounded-[16px] border p-3',
               opt === o.id ? 'border-amber bg-amber-tint/50' : 'border-line hover:bg-chip')}>
               <input type="radio" name="opt" value={o.id} checked={opt === o.id} onChange={() => setOpt(o.id)} className="mt-1 accent-[var(--fm-amber)]" />
               <span className="min-w-0">
-                <span className="flex flex-wrap items-center gap-2 text-[15px] font-bold">{o.label}
-                  {o.id === a.recommended && <Badge tone="amber">Recommended</Badge>}</span>
-                {o.detail && <span className="block text-[13px] text-muted-ink">{o.detail}</span>}
+                <span className="flex flex-wrap items-center gap-2 text-[15px] font-bold">{tr(o.label)}
+                  {o.id === a.recommended && <Badge tone="amber">{t.shell.recommended}</Badge>}</span>
+                {o.detail && <span className="block text-[13px] text-muted-ink">{tr(o.detail)}</span>}
               </span>
             </label>
           ))}
         </fieldset>
         {Object.keys(a.notes || {}).length > 0 && (
           <details className="text-[13px] text-muted-ink">
-            <summary className="cursor-pointer font-bold text-ink">What the AI team said</summary>
+            <summary className="cursor-pointer font-bold text-ink">{t.shell.teamSaid}</summary>
             <ul className="mt-2 flex flex-col gap-1.5">
               {Object.entries(a.notes).map(([agent, note]) => (
-                <li key={agent}><b className="text-ink">{TEAM.find(t => t.agent === agent)?.name ?? agent}:</b> {note}</li>
+                <li key={agent}><b className="text-ink">{TEAM.find(m => m.agent === agent)?.name ?? agent}:</b> {tr(note)}</li>
               ))}
             </ul>
           </details>
         )}
         {a.can_decide ? (
           <div className="flex gap-2.5">
-            <Btn size="lg" disabled={busy} onClick={async () => { setBusy(true); try { await onDecide(a, opt, false) } finally { setBusy(false) } }}>Reject</Btn>
-            <Btn tone="primary" size="lg" className="flex-1" disabled={busy}
+            <Btn size="lg" disabled={busy} onClick={async () => { setBusy(true); try { await onDecide(a, opt, false) } finally { setBusy(false) } }}>{t.shell.reject}</Btn>
+            <Btn tone="primary" size="lg" className="min-w-0 flex-1 py-2 whitespace-normal" disabled={busy}
               onClick={async () => { setBusy(true); try { await onDecide(a, opt, true) } finally { setBusy(false) } }}>
-              Approve: {a.options.find(o => o.id === opt)?.label ?? 'recommended'}
+              {t.shell.approve(tr(a.options.find(o => o.id === opt)?.label ?? '') || t.shell.recommendedOption)}
             </Btn>
           </div>
-        ) : <p className="rounded-[14px] bg-chip p-3 text-[13px] font-semibold">{a.blocked_reason}</p>}
+        ) : <p className="rounded-[14px] bg-chip p-3 text-[13px] font-semibold">{tr(a.blocked_reason ?? '')}</p>}
       </DialogContent>
     </Dialog>
   )
@@ -89,9 +90,9 @@ export function FormDialog({ title, help, submit, danger, onClose, onSubmit, chi
         }}>
           {children}
           {err && <p role="alert" className="text-[13px] font-semibold text-act-text">{err}</p>}
-          <div className="mt-1 flex gap-2.5">
-            <Btn type="button" size="lg" disabled={busy} onClick={onClose}>Cancel</Btn>
-            <Btn type="submit" tone={danger ? 'danger' : 'primary'} size="lg" className="flex-1" disabled={busy}>{submit}</Btn>
+          <div className="mt-1 flex flex-wrap gap-2.5">
+            <Btn type="button" size="lg" disabled={busy} onClick={onClose}>{t.common.cancel}</Btn>
+            <Btn type="submit" tone={danger ? 'danger' : 'primary'} size="lg" className="flex-1 py-2 whitespace-normal" disabled={busy}>{submit}</Btn>
           </div>
         </form>
       </DialogContent>
@@ -113,22 +114,22 @@ export function TemporaryPasswordDialog({ name, username, password, onClose }: N
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box} onInteractOutside={e => e.preventDefault()} onEscapeKeyDown={e => e.preventDefault()}>
-        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">Temporary password for {name}</DialogTitle>
+        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{t.shell.temporaryFor(name)}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
-          Give it to them yourself. It is shown only now. They choose their own password when they sign in.
+          {t.shell.temporaryHelp}
         </DialogDescription>
         <dl className="rounded-[14px] bg-chip p-4 text-[14px]">
-          <dt className="text-[13px] text-muted-ink">Username</dt>
+          <dt className="text-[13px] text-muted-ink">{t.shell.username}</dt>
           <dd className="font-bold break-all select-all">{username}</dd>
-          <dt className="mt-2 text-[13px] text-muted-ink">Temporary password</dt>
+          <dt className="mt-2 text-[13px] text-muted-ink">{t.shell.temporaryPassword}</dt>
           <dd className="font-mono text-[20px] font-bold break-all select-all">{password}</dd>
         </dl>
         <div className="flex flex-wrap gap-2.5">
           <Btn size="lg" onClick={async () => {
             try { await navigator.clipboard.writeText(password); setCopied(true) }
-            catch { toast.error('Couldn’t copy it. Select the password and copy it yourself.') }
-          }}><Copy className="size-4" />{copied ? 'Copied' : 'Copy password'}</Btn>
-          <Btn tone="primary" size="lg" className="flex-1" onClick={onClose}>Done</Btn>
+            catch { toast.error(t.shell.cantCopyPassword) }
+          }}><Copy className="size-4" />{copied ? t.common.copied : t.shell.copyPassword}</Btn>
+          <Btn tone="primary" size="lg" className="flex-1" onClick={onClose}>{t.common.done}</Btn>
         </div>
       </DialogContent>
     </Dialog>
@@ -143,9 +144,9 @@ export function TelegramCodeDialog({ name, code, valid_min, link, onClose }: Tel
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box} onInteractOutside={e => e.preventDefault()}>
-        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">Telegram code for {name}</DialogTitle>
+        <DialogTitle className="pr-6 text-[20px] leading-tight font-extrabold tracking-[-0.3px] break-words">{t.shell.telegramFor(name)}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
-          Give it only to them. They {link ? 'open this link on their phone, or send the text to the bot' : 'send this text to the FleetMind bot'} within {valid_min} minutes. It works once.
+          {link ? t.shell.telegramLink(valid_min) : t.shell.telegramText(valid_min)}
         </DialogDescription>
         <div className="flex flex-col gap-2 rounded-[14px] bg-chip p-4">
           <span className="font-mono text-[20px] font-bold break-all select-all">/start {code}</span>
@@ -154,9 +155,9 @@ export function TelegramCodeDialog({ name, code, valid_min, link, onClose }: Tel
         <div className="flex flex-wrap gap-2.5">
           <Btn size="lg" onClick={async () => {
             try { await navigator.clipboard.writeText(text); setCopied(true) }
-            catch { toast.error('Couldn’t copy it. Select the text and copy it yourself.') }
-          }}><Copy className="size-4" />{copied ? 'Copied' : link ? 'Copy link' : 'Copy text'}</Btn>
-          <Btn tone="primary" size="lg" className="flex-1" onClick={onClose}>Done</Btn>
+            catch { toast.error(t.shell.cantCopyText) }
+          }}><Copy className="size-4" />{copied ? t.common.copied : link ? t.shell.copyLink : t.shell.copyText}</Btn>
+          <Btn tone="primary" size="lg" className="flex-1" onClick={onClose}>{t.common.done}</Btn>
         </div>
       </DialogContent>
     </Dialog>
@@ -167,8 +168,8 @@ export function ChangePasswordDialog({ user, onClose, onDone }: { user: User; on
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box}>
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{PASSWORD_TEXT.title}</DialogTitle>
-        <DialogDescription className="text-[14px] text-muted-ink">{PASSWORD_TEXT.help}</DialogDescription>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.password.title}</DialogTitle>
+        <DialogDescription className="text-[14px] text-muted-ink">{t.password.help}</DialogDescription>
         <PasswordForm user={user} onDone={onDone} onCancel={onClose} />
       </DialogContent>
     </Dialog>
@@ -180,14 +181,14 @@ export function LogoutAllDialog({ onClose, onConfirm }: { onClose: () => void; o
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box}>
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Log out on all devices?</DialogTitle>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.shell.logoutAllAsk}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">
-          You will be logged out on every computer and phone, including this one. You will need your password to sign in again.
+          {t.shell.logoutAllHelp}
         </DialogDescription>
         <div className="flex gap-2.5">
-          <Btn size="lg" disabled={busy} onClick={onClose}>Cancel</Btn>
+          <Btn size="lg" disabled={busy} onClick={onClose}>{t.common.cancel}</Btn>
           <Btn tone="primary" size="lg" className="flex-1" disabled={busy}
-            onClick={async () => { setBusy(true); try { await onConfirm() } finally { setBusy(false) } }}>Log out on all devices</Btn>
+            onClick={async () => { setBusy(true); try { await onConfirm() } finally { setBusy(false) } }}>{t.shell.logoutAll}</Btn>
         </div>
       </DialogContent>
     </Dialog>
@@ -206,8 +207,8 @@ export function MessageDialog({ vehicle, driver, onClose, onSend }: {
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box}>
-        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">Message {driver}</DialogTitle>
-        <DialogDescription className="text-[13px] text-muted-ink">Shows up on the driver's phone page for {vehicle}.</DialogDescription>
+        <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.shell.messageTo(driver)}</DialogTitle>
+        <DialogDescription className="text-[13px] text-muted-ink">{t.shell.messageHelp(vehicle)}</DialogDescription>
         <form className="flex flex-col gap-3" onSubmit={async e => {
           e.preventDefault()
           if (!text.trim()) return
@@ -215,9 +216,9 @@ export function MessageDialog({ vehicle, driver, onClose, onSend }: {
           try { await onSend(text.trim()); setText('') } finally { setBusy(false) }
         }}>
           <textarea value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={500} autoFocus
-            placeholder="e.g. Use gate 4 at the Freeport, ramp 3 is closed."
+            placeholder={t.shell.messageExample}
             className="rounded-[14px] border border-line bg-chip p-3 text-[15px] text-ink outline-none focus-visible:border-amber" />
-          <Btn tone="primary" size="lg" type="submit" disabled={busy || !text.trim()}>Send to {driver.split(' ')[0]}</Btn>
+          <Btn tone="primary" size="lg" type="submit" disabled={busy || !text.trim()}>{t.shell.sendTo(driver.split(' ')[0])}</Btn>
         </form>
       </DialogContent>
     </Dialog>

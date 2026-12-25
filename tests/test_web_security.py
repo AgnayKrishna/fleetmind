@@ -231,6 +231,7 @@ def test_signing_out_without_a_connection_is_finished_later(tmp_path):
     """The cookie is HttpOnly, so the page can't delete it: the next visit signs out before it asks who is signed in."""
     api = (ROOT / "frontend/src/lib/api.ts").read_text(encoding="utf-8")
     api = api.replace("from './backendUrl'", f"from '{(ROOT / 'frontend/src/lib/backendUrl.ts').as_uri()}'")
+    api = api.replace("from '@/i18n'", f"from '{(ROOT / 'frontend/src/i18n/index.ts').as_uri()}'")
     (tmp_path / "api.ts").write_text(api, encoding="utf-8")
     node(tmp_path, """
     const store = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) } }

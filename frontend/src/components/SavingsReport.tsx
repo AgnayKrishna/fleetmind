@@ -3,6 +3,7 @@
 // /api/report/savings.csv; Print prints only this report (see .print-only in index.css).
 import { useCallback, useEffect, useState } from 'react'
 import { Download, Printer } from 'lucide-react'
+import { num, t, tr } from '@/i18n'
 import { API, api, authHeaders } from '@/lib/api'
 import { eur } from '@/lib/fleet'
 import { cn } from '@/lib/utils'
@@ -21,8 +22,8 @@ interface PastWeek {
 
 function show(f: Figure) {
   if (f.unit === 'EUR') return eur(f.value)
-  if (f.unit === 'hours') return `${f.value} h`
-  return String(f.value)
+  if (f.unit === 'hours') return `${num(f.value)} ${t.common.h}`
+  return num(f.value)
 }
 
 export function SavingsReport() {
@@ -42,7 +43,7 @@ export function SavingsReport() {
   async function exportCsv(wk: string) {
     try {
       const res = await fetch(`${API}/api/report/savings.csv?week=${encodeURIComponent(wk)}`, { headers: authHeaders() })
-      if (!res.ok) throw new Error(`Error ${res.status}`)
+      if (!res.ok) throw new Error(t.common.error(res.status))
       const a = document.createElement('a')
       a.href = URL.createObjectURL(await res.blob())
       a.download = `fleetmind-savings-${wk}.csv`
@@ -51,24 +52,25 @@ export function SavingsReport() {
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
   }
 
-  if (err && !r) return <Panel className="p-4 text-[13px] text-act-text">Couldn't load the savings report: {err}</Panel>
+  const m = t.reports
+  if (err && !r) return <Panel className="p-4 text-[13px] text-act-text">{m.cantLoadSavings(err)}</Panel>
   if (!r) return null
   return (
-    <Panel className="print-only max-h-[60vh] shrink-0 overflow-y-auto p-4 scroll-thin print:max-h-none" aria-label="Savings report">
+    <Panel className="print-only max-h-[60vh] shrink-0 overflow-y-auto p-4 scroll-thin print:max-h-none" aria-label={m.savings}>
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-1 text-[20px] font-extrabold tracking-[-0.3px]">Savings report</h1>
-        <span className="text-[14px] text-muted-ink">{r.company} · week {r.label} ({r.week})</span>
+        <h1 className="mr-1 text-[20px] font-extrabold tracking-[-0.3px]">{m.savings}</h1>
+        <span className="text-[14px] text-muted-ink">{r.company} · {m.weekOf(tr(r.label), r.week)}</span>
         {r.sample && <SampleTag />}
         <div className="no-print ml-auto flex flex-wrap items-center gap-2">
-          <select aria-label="Week" value={r.week} onChange={e => setWeek(e.target.value)}
+          <select aria-label={m.week} value={r.week} onChange={e => setWeek(e.target.value)}
             className="min-h-9 rounded-[10px] border border-line bg-chip px-2 text-[13px] font-bold">
-            {r.weeks.map((w, i) => <option key={w.week} value={w.week}>{i === 0 ? `This week (${w.label})` : w.label}</option>)}
+            {r.weeks.map((w, i) => <option key={w.week} value={w.week}>{i === 0 ? m.thisWeek(tr(w.label)) : tr(w.label)}</option>)}
           </select>
-          <Btn size="sm" onClick={() => exportCsv(r.week)}><Download className="size-4" />Export CSV</Btn>
-          <Btn size="sm" onClick={() => window.print()}><Printer className="size-4" />Print</Btn>
+          <Btn size="sm" onClick={() => exportCsv(r.week)}><Download className="size-4" />{m.exportCsv}</Btn>
+          <Btn size="sm" onClick={() => window.print()}><Printer className="size-4" />{m.print}</Btn>
         </div>
       </div>
-      {r.note && <p className="mt-1.5 text-[13px] text-muted-ink">{r.note}</p>}
+      {r.note && <p className="mt-1.5 text-[13px] text-muted-ink">{tr(r.note)}</p>}
       <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
         {r.figures.map(f => (
           <section key={f.id} className="flex flex-col gap-1 rounded-[16px] bg-chip p-3">
@@ -76,53 +78,53 @@ export function SavingsReport() {
               <span className="num text-[24px]">{show(f)}</span>
               {f.sample && <SampleTag />}
             </div>
-            <h2 className="text-[14px] font-extrabold">{f.label}</h2>
-            <p className="text-[12px] font-bold text-[var(--fm-park-text)]">{f.basis}</p>
+            <h2 className="text-[14px] font-extrabold">{tr(f.label)}</h2>
+            <p className="text-[12px] font-bold text-[var(--fm-park-text)]">{tr(f.basis)}</p>
             <details className="text-[12px] leading-[1.5] text-muted-ink" open>
-              <summary className={cn('no-print cursor-pointer font-bold')}>How it was worked out</summary>
-              {f.how}
+              <summary className={cn('no-print cursor-pointer font-bold')}>{m.how}</summary>
+              {tr(f.how)}
             </details>
           </section>
         ))}
       </div>
       <table className="mt-3 w-full text-left text-[13px]">
         <thead className="text-muted-ink">
-          <tr><th className="py-1">Kind of decision</th><th className="py-1 text-right">Handled automatically</th>
-            <th className="py-1 text-right">Minutes each by hand</th><th className="py-1 text-right">Minutes saved</th></tr>
+          <tr><th className="py-1">{m.kind}</th><th className="py-1 text-right">{m.auto}</th>
+            <th className="py-1 text-right">{m.minutesEach}</th><th className="py-1 text-right">{m.minutesSaved}</th></tr>
         </thead>
         <tbody>
           {r.by_kind.map(k => (
             <tr key={k.kind} className="border-t border-line">
-              <td className="py-1.5 font-bold">{k.label}</td><td className="py-1.5 text-right tabular-nums">{k.auto}</td>
+              <td className="py-1.5 font-bold">{tr(k.label)}</td><td className="py-1.5 text-right tabular-nums">{k.auto}</td>
               <td className="py-1.5 text-right tabular-nums">{k.minutes_each}</td><td className="py-1.5 text-right tabular-nums">{k.minutes}</td>
             </tr>
           ))}
         </tbody>
       </table>
       {past && past.length > 0 && (
-        <section className="no-print mt-4" aria-label="Past weeks' reports">
-          <h2 className="text-[16px] font-extrabold">Past weeks' reports</h2>
+        <section className="no-print mt-4" aria-label={m.past}>
+          <h2 className="text-[16px] font-extrabold">{m.past}</h2>
           <div className="scroll-thin overflow-x-auto">
             <table className="mt-1.5 w-full min-w-[560px] text-left text-[13px]">
               <thead className="text-muted-ink">
-                <tr><th className="py-1">Week</th><th className="py-1 text-right">Fuel saved</th>
-                  <th className="py-1 text-right">Late avoided</th><th className="py-1 text-right">Automatic decisions</th>
-                  <th className="py-1 text-right">Planning time</th><th className="py-1"><span className="sr-only">Actions</span></th></tr>
+                <tr><th className="py-1">{m.week}</th><th className="py-1 text-right">{m.fuelSaved}</th>
+                  <th className="py-1 text-right">{m.lateAvoided}</th><th className="py-1 text-right">{m.autoDecisions}</th>
+                  <th className="py-1 text-right">{m.planningTime}</th><th className="py-1"><span className="sr-only">{m.actions}</span></th></tr>
               </thead>
               <tbody>
                 {past.map((p, i) => (
                   <tr key={p.week} className={cn('border-t border-line', p.week === r.week && 'bg-chip')}>
-                    <td className="py-1.5 font-bold">{i === 0 ? `This week (${p.label})` : p.label}
+                    <td className="py-1.5 font-bold">{i === 0 ? m.thisWeek(tr(p.label)) : tr(p.label)}
                       <span className="ml-1 font-normal text-muted-ink">{p.week}</span></td>
                     <td className="py-1.5 text-right tabular-nums">{eur(p.fuel_saved)}</td>
                     <td className="py-1.5 text-right tabular-nums">{p.late_avoided}</td>
                     <td className="py-1.5 text-right tabular-nums">{p.auto_decisions}</td>
-                    <td className="py-1.5 text-right tabular-nums">{p.planning_time} h</td>
+                    <td className="py-1.5 text-right tabular-nums">{num(p.planning_time)} {t.common.h}</td>
                     <td className="py-1.5 text-right">
                       <div className="flex justify-end gap-1.5">
                         <Btn size="sm" onClick={() => setWeek(p.week)} disabled={p.week === r.week}
-                          aria-label={`Open the report for ${p.label}`}>Open</Btn>
-                        <Btn size="sm" onClick={() => exportCsv(p.week)} aria-label={`Download CSV for ${p.label}`}>
+                          aria-label={m.openFor(tr(p.label))}>{m.open}</Btn>
+                        <Btn size="sm" onClick={() => exportCsv(p.week)} aria-label={m.csvFor(tr(p.label))}>
                           <Download className="size-4" />CSV</Btn>
                       </div>
                     </td>
