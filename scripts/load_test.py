@@ -102,6 +102,9 @@ def serve(port, fake, probe):
 def sample_stacks(path):
     """A small sampling profiler: which functions of ours are on a thread's stack, waiting ones included."""
     seen, own, rounds, me = defaultdict(int), defaultdict(int), 0, threading.get_ident()
+    ours = str(ROOT / "backend")
+    while not Path(path + ".go").exists():        # made when playing starts: setting up is not what is measured
+        time.sleep(0.2)
     while True:
         time.sleep(0.01)
         rounds += 1
@@ -109,7 +112,7 @@ def sample_stacks(path):
             names, top = set(), None
             while frame and tid != me:
                 c = frame.f_code
-                if "backend" in c.co_filename or "json" in c.co_filename or "fastapi" in c.co_filename:
+                if c.co_filename.startswith(ours) or "json" in c.co_filename or "fastapi" in c.co_filename:
                     name = f"{Path(c.co_filename).name}:{c.co_name}"
                     top = top or f"{name}:{frame.f_lineno}"
                     names.add(name)
@@ -508,6 +511,8 @@ async def measure(a, base, secret, folder, url, proc):
 
         seconds, before = a.minutes * 60, database_mb(url, folder)
         psutil.cpu_percent()
+        if a.profile:
+            Path(f"{OUT / 'profile.json'}.go").touch()
         own = time.process_time()
         numbers.on, start, cpu, clock = True, time.time(), process.cpu_times(), time.monotonic()
         watching = asyncio.create_task(watch(process, numbers, seconds))
@@ -601,6 +606,7 @@ def run(a):
         "TRACKER_GATEWAY_SECRET": secret}
     profile = OUT / "profile.json"
     OUT.mkdir(parents=True, exist_ok=True)
+    Path(f"{profile}.go").unlink(missing_ok=True)
     if a.profile:
         env["LOAD_PROFILE"] = str(profile)
     proc, log = None, open(folder / "server.log", "w+", encoding="utf-8", errors="replace")
