@@ -111,7 +111,7 @@ export function AddDialog({ kind, depots, vehicles, onClose, onAdded }: {
           </select></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={m.phone}>{input('phone', { type: 'tel', maxLength: 24, placeholder: '+371 20000000' })}</Field>
-          <Field label={m.licence}>{input('licence', { maxLength: 20, placeholder: 'C, CE' })}</Field>
+          <Field label={m.licence}>{input('licence', { maxLength: 20, placeholder: 'CE' })}</Field>
         </div>
       </>}
     </FormDialog>
