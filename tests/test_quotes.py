@@ -150,6 +150,9 @@ def test_new_orders_are_priced_by_the_quote():
 def test_assignment_records_the_empty_drive():
     with app_world.lock:
         job = app_world.new_job(pickup="RIGA_DEPOT", dropoff="FREEPORT", weight=500)
-        vid = next(v for v, x in app_world.vehicles.items() if x["status"] == "idle" and x["capacity"] >= 500)
-        app_world.assign(vid, job["id"])
-    assert job["vehicle_type"] == app_world.vehicles[vid]["type"] and job["empty_km"] >= 0
+        v = app_world.add_vehicle("LV-QUOTE", "van_diesel", "RIGA_DEPOT")     # its own: earlier tests may leave none idle
+        try:
+            app_world.assign(v["id"], job["id"])
+        finally:
+            del app_world.vehicles[v["id"]], app_world.jobs[job["id"]]
+    assert job["vehicle_type"] == "van_diesel" and job["empty_km"] >= 0

@@ -12,10 +12,12 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 
-from backend import app as app_module, backup, errorlog, services, status, storage
+from backend import ai, ai_log, app as app_module, audit, backup, errorlog, services, status, storage
 from backend.app import app, demo, tenants
+from backend.db import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 SECRET = "Janis Berzins +371 20000000 postgresql://fm:hunter2@db.example/x"
@@ -120,6 +122,27 @@ def test_what_a_log_line_may_say(capsys):
     assert errorlog.ERRORS.view()["last"][0]["kind"] == "OperationalError"
 
 
+def test_the_audit_log_and_the_ai_log_fail_without_personal_data(monkeypatch, tmp_path, capsys):
+    """SQLAlchemy's error has the whole row in its text: names, network addresses, what was changed."""
+    store = Store(f"sqlite:///{(tmp_path / 'a.db').as_posix()}")
+    with store.engine.begin() as con:
+        con.execute(text("DROP TABLE audit_log"))
+        con.execute(text("DROP TABLE ai_calls"))
+    entry = audit.note({"username": "janis.berzins", "role": "admin"}, "user.change", "Janis Berzins", SECRET, ip="203.0.113.9")
+    with pytest.raises(OperationalError) as e:
+        store.add_audit(entry)
+    assert "janis.berzins" in str(e.value)
+    log.error("a request failed", exc_info=e.value)
+    monkeypatch.setattr(ai, "LEDGER", ai_log.DbLedger(store))
+    monkeypatch.setattr(ai.llm, "enabled", lambda: True)
+    assert ai.ask_free("default", "chat", SECRET, lambda a: a, cap_usd=1).value is None
+    store.engine.dispose()
+    out = capsys.readouterr().out
+    assert "the audit log could not be written: user.change" in out and "AI chat not used: OperationalError" in out
+    for hidden in ("janis", "Janis", "20000000", "hunter2", "203.0.113.9"):
+        assert hidden not in out + json.dumps(errorlog.ERRORS.view())
+
+
 def test_threads_and_pools_are_logged(capsys):
     def boom():
         raise ValueError(SECRET)
@@ -219,7 +242,6 @@ def test_the_database_is_asked_rarely_and_outside_services_never(monkeypatch):
 
 
 def test_health_on_postgresql(pg_url):
-    from backend.db import Store
     s = Store(pg_url)
     assert status.ask_database(s.engine) | {"ms": 0} == {"ok": True, "ms": 0, "version": status._newest(), "error": None}
     s.engine.dispose()

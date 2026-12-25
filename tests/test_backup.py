@@ -174,7 +174,7 @@ def test_round_trip_and_the_app_starts_on_it(source, kind, new_db, place, tmp_pa
     env = os.environ | {"DATABASE_URL": target, "ROUTE_CACHE": str(tmp_path / "routes.json"), "PYTHONPATH": str(ROOT)}
     p = subprocess.run([sys.executable, "-c", APP], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
     assert "RESULT" in p.stdout, p.stderr[-3000:]
-    seen = json.loads(p.stdout.split("RESULT")[1])
+    seen = json.loads(p.stdout.split("RESULT")[1].splitlines()[0])        # log lines go to stdout too
     assert (seen["aa"], seen["bb"], seen["order"], seen["old session"]) == (200, 200, True, None)
     for me, mark, other in (("aa", "AOWN", "BSECRET"), ("bb", "BSECRET", "AOWN")):
         assert mark in seen[f"{me} sees"] and other not in seen[f"{me} sees"]

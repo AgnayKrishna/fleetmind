@@ -1708,6 +1708,8 @@ class World:
                 self.weather_real_at = now
                 threading.Thread(target=self._refresh_weather, daemon=True).start()
             with self.lock:              # checked under the lock: once someone has paused, no tick is still on its way
+                if self.stopped:         # the last save is done or on its way
+                    break
                 if not self.SIMULATED:
                     if (dt := live_now() - self.sim) > 0:
                         self.tick(dt)
