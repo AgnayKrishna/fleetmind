@@ -1,6 +1,7 @@
 """User management: the company admin creates, edits, disables and resets accounts; a temporary password must be changed at
 the first sign-in; FleetMind staff can only create a company's first admin or reset an admin who is locked out."""
 import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -255,6 +256,19 @@ def test_a_new_role_takes_the_old_things_away(boss, firm):
     assert boss.post("/api/users/ut-mover", json={"vehicle_id": "LV-T03"}).json()["user"]["vehicle_id"] == "LV-T03"
     u = boss.post("/api/users/ut-mover", json={"role": "employee"}).json()["user"]
     assert u["vehicle_id"] is None and u["trucks"] == []
+
+
+def test_a_new_dispatcher_gets_trucks_from_settings(boss):
+    c, _ = new_user(boss, "ut-trucks")
+    assert c.get("/api/state").json()["me"]["trucks"] == [] and row(boss, "ut-trucks")["trucks"] == []
+    assert c.post("/api/vehicles/LV-T02/energy_stop", json={}).status_code == 403
+    assert boss.post("/api/users/ut-trucks/trucks", json={"vehicle_ids": ["LV-T02", "LV-T01"]}).json()["trucks"] == ["LV-T01", "LV-T02"]
+    s = c.get("/api/state").json()
+    assert s["me"]["trucks"] == ["LV-T01", "LV-T02"] == sorted(v["id"] for v in s["vehicles"] if v["mine"])
+    assert c.post("/api/vehicles/LV-T02/energy_stop", json={}).status_code != 403
+    assert c.post("/api/users/ut-trucks/trucks", json={"vehicle_ids": ["LV-T03"]}).status_code == 403, "not by themselves"
+    src = (Path(__file__).resolve().parent.parent / "frontend/src/components/Users.tsx").read_text(encoding="utf-8")
+    assert "/trucks`, { vehicle_ids:" in src and "<TruckPicker" in src, "no screen assigns trucks"
 
 
 def test_two_drivers_can_share_a_vehicle(boss):
