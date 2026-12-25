@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timezone
 
 from . import audit, auth, photos
+from .errorlog import note
 from .sim import MOVING, World, clock_str
 from .telegram_texts import EN, LANGS, TEXTS, language
 from .trackers.base import Reading, number
@@ -183,10 +184,12 @@ class HttpTransport:
             r = self._http.post(f"https://api.telegram.org/bot{self._token}/{method}", json=params)
             body = r.json() if r.status_code == 200 else {}
             if body.get("ok"):
+                note("telegram")
                 return body["result"]
             problem = r.status_code
         except Exception as e:  # noqa: BLE001
             problem = type(e).__name__
+        note("telegram", problem)
         log.warning("Telegram %s failed (%s)", method, problem)
         return None
 
@@ -767,6 +770,7 @@ class Bot:
                     if not self.store.replaced and self.summary_due():
                         self.send_daily_summary()
                 except Exception as e:  # noqa: BLE001 - the bot never stops the app
+                    log.exception("the daily Telegram summary failed")
                     self.w.add_log("Orchestrator", f"Telegram summary failed: {type(e).__name__}", "alert")
         threading.Thread(target=loop, daemon=True).start()
 

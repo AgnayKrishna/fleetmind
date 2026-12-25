@@ -11,7 +11,8 @@ import { Btn, Panel } from '@/components/fm'
 import { AiToday } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
 import { DataPrivacy } from '@/components/DataPrivacy'
-import { Trackers }from '@/components/Trackers'
+import { SystemLine } from '@/components/StatusPage'
+import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
 
 type Settings = Record<string, unknown> & {
@@ -183,6 +184,7 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
       <DataPrivacy onDeleted={() => setPeople(n => n + 1)} />
 
       <AuditLog />
+      <SystemLine />
     </div>
   )
 }

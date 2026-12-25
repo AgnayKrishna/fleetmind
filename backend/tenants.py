@@ -80,7 +80,7 @@ class Tenant:
         return w
 
     def start(self):
-        threading.Thread(target=self.world.run_forever, daemon=True).start()
+        threading.Thread(target=self.world.run_forever, daemon=True, name=f"world-{self.id}").start()     # status.py looks for it
         self.store.start(self.world)
         if self.tracking:
             self.tracking.start()

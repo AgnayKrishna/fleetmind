@@ -21,8 +21,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, ai_log, audit, auth, backup, fuel_service, invoices, llm, parse_order, photos, privacy, quotes, report,
-               retention, sealed, services, setup_import, telegram_bot, tracking, whatif)
+from . import (ai, ai_log, audit, auth, backup, errorlog, fuel_service, invoices, llm, parse_order, photos, privacy, quotes,
+               report, retention, sealed, services, setup_import, status, telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, Store, iso_week
 from .gtm import GtmAgent
@@ -31,7 +31,7 @@ from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
 from .trackers import inbox
 from .trackers.base import TrackerError
 from .untrusted import plain
-from .web_security import BodyLimit, SecurityHeaders, client_ip, content_policy
+from .web_security import BodyLimit, Requests, SecurityHeaders, client_ip, content_policy
 
 log = logging.getLogger(__name__)
 Text = Annotated[str, AfterValidator(plain)]      # one line that people typed: no control or invisible characters
@@ -54,6 +54,7 @@ def _load_dotenv(path=Path(__file__).resolve().parent.parent / ".env"):
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
+errorlog.setup()
 _load_dotenv()
 llm.init()
 tenants = Tenants(Store())
@@ -163,6 +164,7 @@ async def require_role(request: Request, call_next):
     return response
 
 
+app.add_middleware(Requests)                 # around everything that can go wrong
 app.add_middleware(SecurityHeaders, policy=content_policy(Path(__file__).resolve().parent.parent / "docs"))    # outermost
 
 
@@ -501,11 +503,6 @@ class ChatIn(BaseModel):
 class ControlIn(BaseModel):
     action: str            # pause | resume | speed
     value: float | None = None
-
-
-@app.get("/api/health")
-def health():
-    return {"ok": True, "agents": llm.public_status(), "key_required": bool(DEMO_KEY)}
 
 
 # ---------- company settings, dispatcher trucks and the approval limit ----------
@@ -978,7 +975,7 @@ def _telegram_bot(t):
 for _t in tenants.all():
     _telegram_bot(_t)
 if _telegram and telegram_bot.secret_problem(os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()):
-    print("Telegram: " + telegram_bot.secret_problem(os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()))
+    log.warning("Telegram: %s", telegram_bot.secret_problem(os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()))
 
 
 class LinkCodeIn(BaseModel):
@@ -1804,6 +1801,7 @@ app.include_router(fuel_service.router)
 app.include_router(ai_log.router)
 app.include_router(audit.router)
 app.include_router(privacy.router)
+status.install(app, tenants)          # /api/health and the status page
 
 # Serve the dashboard from /docs when running locally.
 DOCS = Path(__file__).resolve().parent.parent / "docs"

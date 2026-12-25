@@ -131,6 +131,29 @@ provider if it has it, or copy the bucket regularly to another one, for example 
 deleted photos, not against losing the account or the provider; a copy elsewhere does. After a restore, photos show again as
 long as the same photo bucket is set.
 
+## Errors, health check and status page
+
+Nothing to set up.
+
+**Health check.** `/api/health` asks the database and answers `{"ok": true}`, or `503` if there is no answer within 3 seconds.
+Render and Railway already use it (`render.yaml`, `railway.json`). Only the database counts, so a map provider, Claude or
+Telegram being down never makes the host restart the app. Render does restart it while the database is down for longer; the app
+then starts again once the database is back.
+
+**Status page.** Sign in as the super admin and open Companies: database, schema version, photo storage, last backup, outside
+services, every company, memory, and the last 50 errors. It asks outside services nothing; it shows how their last real requests
+went. Errors and times start again with every restart. Memory is only shown on Linux.
+
+**Logs.** One line per event on stdout, which the host collects. An error has its kind, the route's pattern, the place in the code
+and a request number, never its own text, what people typed, or addresses of visitors:
+
+```
+2026-12-24T10:00:00Z ERROR backend.web_security: a request failed | OperationalError at backend/db.py:790 _sync | request 1a2b3c4d POST /api/orders
+```
+
+A user who meets such an error sees the same number, so search the log for it. Company ids are in the log, and they come from the
+company's name. The Teltonika gateway also logs devices' IMEIs and network addresses.
+
 ## GPS trackers
 
 Only live companies use GPS. A simulation company never takes GPS data, and a live company never shows a made-up position.

@@ -8,7 +8,8 @@ import { Badge, Btn, Panel } from '@/components/fm'
 import { AiCosts } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
 import { CompanyClosing } from '@/components/DataPrivacy'
-import { ConfirmDialog,FormDialog, TemporaryPasswordDialog, type NewPassword } from '@/components/Dialogs'
+import { ConfirmDialog, FormDialog, TemporaryPasswordDialog, type NewPassword } from '@/components/Dialogs'
+import { StatusPage } from '@/components/StatusPage'
 
 interface Admin { username: string; name: string; status: string }
 interface Company { id: string; name: string; mode: string; status: string; users: number; admins: Admin[] }
@@ -83,6 +84,7 @@ export function CompaniesPage() {
           </ul>
         </Panel>
       )}
+      <StatusPage />
       <AiCosts />
       {d && <AuditLog companies={d.companies} />}
 
