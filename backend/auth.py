@@ -66,6 +66,8 @@ PERMISSIONS = [
     ("GET", r"/api/history/[^/]+", OPS | {"guest"}),
     ("GET", r"/api/gtm", SUPER),
     ("POST", r"/api/gtm/[^/]+/status", SUPER),
+    ("GET", r"/api/status", SUPER),                       # how this server is doing (backend/status.py)
+    ("GET", r"/api/status/mine", ADMIN),                  # only their own trackers, Telegram and the last backup
     ("GET", r"/api/companies", SUPER),                    # every carrier on this server
     ("POST", r"/api/companies", SUPER),                   # create one
     ("POST", r"/api/companies/[^/]+/view", SUPER),        # which company support is looking at (read only)

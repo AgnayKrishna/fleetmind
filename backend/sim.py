@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 from . import audit, hours, service_due, services, tracking
 from .data import (CARGO, CHARGERS, CO2, DEPOTS, DRIVER_NAMES, FLEET_MIX, FUEL_STATIONS, HAZMAT_CARGO, LOCATIONS,
                    PRICES, SAMPLE_ENERGY_DATA, SAMPLE_PLACES, VEHICLE_DIMENSIONS, VEHICLE_TYPES, random_pickup)
+from .errorlog import logged
 from .untrusted import plain
 
 MOVING = ("to_pickup", "to_dropoff", "to_depot", "to_fuel")
@@ -878,7 +879,7 @@ class World:
                 if v["route_token"] == token and v["status"] == "routing":
                     self.set_route(v, route)
                     v["status"] = next_status
-        self.router.submit(work)
+        self.router.submit(logged(work))
 
     # ---------------- dispatch helpers ----------------
     def range_km(self, v):
@@ -1707,6 +1708,8 @@ class World:
                 self.weather_real_at = now
                 threading.Thread(target=self._refresh_weather, daemon=True).start()
             with self.lock:              # checked under the lock: once someone has paused, no tick is still on its way
+                if self.stopped:         # the last save is done or on its way
+                    break
                 if not self.SIMULATED:
                     if (dt := live_now() - self.sim) > 0:
                         self.tick(dt)

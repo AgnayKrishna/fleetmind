@@ -366,7 +366,8 @@ def test_a_download_that_cannot_be_logged_is_refused(two, monkeypatch):
         raise OSError("database away")
     monkeypatch.setattr(two[0].store, "add_audit", broken)
     r = TestClient(app, raise_server_exceptions=False, cookies=c.cookies).get("/api/report/savings.csv")
-    assert r.status_code == 500 and "," not in r.text
+    assert r.status_code == 500 and set(r.json()) == {"ok", "id", "error"} and "Content-Disposition" not in r.headers
+    assert "database away" not in r.text
 
 
 # ---------------- who may read what ----------------

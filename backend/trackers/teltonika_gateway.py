@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .. import errorlog
 from . import inbox
 from .teltonika import FAMILIES, PacketError, data_length, decode, read_imei, to_reading
 
@@ -167,8 +168,7 @@ async def _run(gateway, host, port):
 
 
 def main():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    errorlog.setup()
     try:
         gateway, host, port = from_env(os.environ)
     except ValueError as e:

@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { Btn, Panel } from '@/components/fm'
 import { AiToday } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
+import { SystemLine } from '@/components/StatusPage'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
 
@@ -181,6 +182,7 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
       </Section>
 
       <AuditLog />
+      <SystemLine />
     </div>
   )
 }
