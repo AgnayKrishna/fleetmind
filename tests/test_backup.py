@@ -413,8 +413,10 @@ def test_no_route_gives_a_backup_away(place):
     assert source.count("backup.") == 1, "only backup.start(); a new use must not serve files"
     page = (ROOT / "backend" / "status.py").read_text(encoding="utf-8")
     assert set(re.findall(r"\bbackup\.(\w+)", page)) == {"last_backup", "get"}, "the status page only says how the last one went"
+    job = (ROOT / "backend" / "retention.py").read_text(encoding="utf-8")
+    assert set(re.findall(r"\bbackup\.(\w+)", job)) == {"_one_at_a_time", "Busy", "py"}, "the clean-up only borrows the lock"
     for f in (ROOT / "backend").rglob("*.py"):
-        assert f.name in ("app.py", "status.py", "backup.py") or not re.search(r"import .*\bbackup\b", f.read_text(encoding="utf-8")), f
+        assert f.name in ("app.py", "status.py", "retention.py", "backup.py") or not re.search(r"import .*\bbackup\b", f.read_text(encoding="utf-8")), f
     assert not any("backup" in getattr(r, "path", "") for r in app.routes)
 
 

@@ -287,13 +287,13 @@ def read(path):
 
 # ---------- making one ----------
 @contextmanager
-def _one_at_a_time(engine):
-    """Busy if another process is making a backup of this database."""
+def _one_at_a_time(engine, lock_id=LOCK_ID, name="backup"):
+    """Busy if another process is making a backup of this database. retention.py uses it too, with a lock of its own."""
     if engine.dialect.name != "sqlite":
-        with _pg_lock(engine, "SELECT pg_try_advisory_xact_lock(:n)", LOCK_ID):
+        with _pg_lock(engine, "SELECT pg_try_advisory_xact_lock(:n)", lock_id):
             yield
         return
-    con = sqlite3.connect(f"{engine.url.database}.backup-lock", timeout=0, check_same_thread=False)
+    con = sqlite3.connect(f"{engine.url.database}.{name}-lock", timeout=0, check_same_thread=False)
     try:
         try:
             con.execute("BEGIN EXCLUSIVE")             # the system frees it if this process dies

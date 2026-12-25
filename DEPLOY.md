@@ -51,7 +51,7 @@ a local PostgreSQL. Do the drill below once before real use.
 | Kept | The newest of each of the last 14 days and of each of the last 8 weeks. Old ones go only after a new one was read back and checked |
 
 A backup holds personal data and is not encrypted by FleetMind, so the bucket must be private and in the EU. Data that you
-delete in FleetMind stays in the backups for about 8 weeks.
+delete in FleetMind stays in the backups for about 8 weeks, and comes back with a restore (see Data retention).
 
 ### Turn it on
 
@@ -208,7 +208,32 @@ the ignition is off, because parked devices report rarely; at once if its tracke
 
 ### Location history
 
-Each company chooses how many days to keep (90 by default). **Old positions are not deleted automatically yet.**
+Each company chooses how many days to keep (90 by default). Older positions are deleted every night, see Data retention.
+
+## Data retention
+
+FleetMind deletes old data by itself, once a day after 03:00 UTC, and again if it failed. Nothing to set up. Two running copies of
+the app don't get in each other's way. `RETENTION_ENABLED=0` turns it off; then nothing old is deleted.
+
+| Data | Kept |
+|---|---|
+| Location history | 90 days, or what the company chose (1 to 365) |
+| Network addresses of sign-ins | 90 days |
+| Delivery photos, with the receiver's name and the delivery note | 365 days after the delivery |
+| Activity log, decision log, report figures, list of AI calls | 365 days |
+| Orders, invoices, fuel card and mileage rows, user accounts | Not deleted automatically |
+
+**These periods need a lawyer's check before real drivers are tracked.** They are in one place: `PERIODS` in `backend/retention.py`.
+
+**On request.** The company admin downloads all data of the company or of one driver, and deletes a driver, in Settings, Data and
+privacy. FleetMind staff disable and then delete a company on the Companies page; its admin should download the data first.
+Deleting a driver keeps orders, invoices and delivery photos, without the driver's name. A nickname or a misspelled or declined
+form of the name that somebody typed into a text is not found: search for those by hand. The driver's delivery photos may show
+the driver.
+
+**Backups keep deleted data for about 8 weeks more** (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`). Backups you copied somewhere else,
+and versions kept by the photo bucket, are yours to delete. **After a restore, deleted people and companies are back:** delete them
+again. The newer activity log is lost with the old database, so keep your own list of deletion dates and usernames.
 
 ## Telegram bot
 

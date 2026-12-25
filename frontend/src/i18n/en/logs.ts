@@ -4,8 +4,8 @@ import { en } from '../lang.ts'
 export const logs = {
   audit: {
     title: 'Activity log',
-    help: "Who did what in your company. Entries can't be changed or deleted.",
-    helpStaff: "Who did what. Prices and amounts are hidden, and entries can't be changed or deleted.",
+    help: 'Who did what in your company. Nobody can edit an entry. Entries are deleted after one year.',
+    helpStaff: 'Who did what. Prices and amounts are hidden. Nobody can edit an entry. Entries are deleted after one year.',
     company: 'Company', staffOnly: 'FleetMind staff',
     person: 'Person', everyone: 'Everyone', support: 'FleetMind support', ai: 'AI team', unknown: 'Unknown username',
     kind: 'Kind', allKinds: 'Everything', from: 'From', to: 'To',

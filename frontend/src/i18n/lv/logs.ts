@@ -5,8 +5,8 @@ import { lv } from '../lang.ts'
 export const logs: typeof EN = {
   audit: {
     title: 'Darbību žurnāls',
-    help: 'Kas un ko ir darījis jūsu uzņēmumā. Ierakstus nevar ne mainīt, ne dzēst.',
-    helpStaff: 'Kas un ko ir darījis. Cenas un summas ir paslēptas, ierakstus nevar ne mainīt, ne dzēst.',
+    help: 'Kas un ko ir darījis jūsu uzņēmumā. Ierakstus neviens nevar labot. Pēc gada tie tiek dzēsti.',
+    helpStaff: 'Kas un ko ir darījis. Cenas un summas ir paslēptas. Ierakstus neviens nevar labot. Pēc gada tie tiek dzēsti.',
     company: 'Uzņēmums', staffOnly: 'FleetMind darbinieki',
     person: 'Lietotājs', everyone: 'Visi', support: 'FleetMind atbalsts', ai: 'MI komanda', unknown: 'Nezināms lietotājvārds',
     kind: 'Veids', allKinds: 'Viss', from: 'No', to: 'Līdz',

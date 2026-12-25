@@ -1,4 +1,5 @@
-"""The audit log: who did what, in which company. Entries are only ever added; no route changes or deletes one.
+"""The audit log: who did what, in which company. No route changes or deletes an entry. After a
+year retention.py deletes it, and privacy.py takes a deleted driver's name out of it.
 
 How an entry gets in (never a password, code or key):
   note=...              of a Store method: saved in the same transaction as the change itself (users, settings, invoices, ...)

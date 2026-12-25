@@ -1,6 +1,6 @@
 // The audit log: who did what, newest first, with filters and a CSV download. GET /api/audit, /api/audit.csv.
 // The company admin sees their own company (Settings). FleetMind staff pick a company, or see what staff did (Companies
-// page); the server hides amounts from them. Entries can't be changed or deleted.
+// page); the server hides amounts from them. No route changes an entry; backend/retention.py deletes old ones.
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { lang, LOCALE, pick, t, tr } from '@/i18n'
@@ -24,6 +24,8 @@ function settingName(key: string): string {
     ask_first: s.askFirst, ai_daily_cap_usd: s.daily, telegram_on: s.telegramFor, telegram_summary_at: s.summaryAt, location_days: s.tracker.keep,
   }, key) ?? key
 }
+/** A username, or what stands there once a driver is deleted ("deleted driver", "a driver"): a username has no space. */
+const personOf = (username: string) => username.includes(' ') ? tr(username) : username
 const isSetting = (e: Entry) => e.action === 'settings.change' || e.action === 'money.rates'
 
 /** What the server wrote about an entry (backend/audit.py), in the language on the screen. */
@@ -77,7 +79,7 @@ export function AuditLog({ companies }: { companies?: { id: string; name: string
 
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const names = Object.fromEntries((d?.people ?? []).map(p => [p.username, p.name]))
-  const who = (e: Entry) => e.role === 'ai' ? m.ai : e.role === 'superadmin' ? m.support : e.username ? names[e.username] ?? e.username : m.unknown
+  const who = (e: Entry) => e.role === 'ai' ? m.ai : e.role === 'superadmin' ? m.support : e.username ? names[e.username] ?? personOf(e.username) : m.unknown
   const when = new Intl.DateTimeFormat(LOCALE[lang], { timeZone: 'Europe/Riga', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
   return (
     <Panel aria-label={m.title} className="flex flex-col gap-4 rounded-[18px] bg-[var(--fm-solid)] p-5 lg:col-span-2">
@@ -123,9 +125,9 @@ export function AuditLog({ companies }: { companies?: { id: string; name: string
               {d.entries.map(e => (
                 <tr key={e.id}>
                   <td className={`${cell} num whitespace-nowrap`}>{when.format(e.at * 1000)}</td>
-                  <td className={cell}><b className="break-words">{who(e)}</b>{e.username && <div className="break-all text-muted-ink">{e.username}</div>}</td>
+                  <td className={cell}><b className="break-words">{who(e)}</b>{e.username && <div className="break-all text-muted-ink">{personOf(e.username)}</div>}</td>
                   <td className={cell}>{e.action === 'login.failed' ? <Badge tone="watch">{m.actions[e.action]}</Badge> : pick(m.actions, e.action) ?? e.action}</td>
-                  <td className={`${cell} [overflow-wrap:anywhere]`}>{isSetting(e) ? settingName(e.target) : e.target}</td>
+                  <td className={`${cell} [overflow-wrap:anywhere]`}>{isSetting(e) ? settingName(e.target) : e.action.startsWith('user.') ? personOf(e.target) : e.target}</td>
                   <td className={`${cell} [overflow-wrap:anywhere]`}>{detailsOf(e)}{e.ip && <div className="text-muted-ink">{m.address(e.ip)}</div>}</td>
                 </tr>
               ))}

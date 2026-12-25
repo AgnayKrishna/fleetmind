@@ -852,7 +852,7 @@ export const server: ServerTexts = {
   'not everything is deleted yet ({why:t}). Try again': 'удалено ещё не всё ({why}). Попробуйте ещё раз',
   "{by} deleted a driver's account and personal data.": '{by}: удалены аккаунт и личные данные водителя.',
   'Driver not set': 'Водитель не указан',
-  'Deleted driver': 'Удалённый водитель',
+  'deleted driver': 'удалённый водитель',
   'a driver': 'водитель',
   'all data': 'все данные',
   'all data, with photos': 'все данные, с фото',

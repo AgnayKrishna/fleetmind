@@ -852,7 +852,7 @@ export const server: ServerTexts = {
   'not everything is deleted yet ({why:t}). Try again': 'vēl nav izdzēsts viss ({why}). Mēģiniet vēlreiz',
   "{by} deleted a driver's account and personal data.": '{by}: izdzēsts vadītāja konts un personas dati.',
   'Driver not set': 'Vadītājs nav norādīts',
-  'Deleted driver': 'Izdzēsts vadītājs',
+  'deleted driver': 'izdzēsts vadītājs',
   'a driver': 'vadītājs',
   'all data': 'visi dati',
   'all data, with photos': 'visi dati, ar foto',

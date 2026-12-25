@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { Btn, Panel } from '@/components/fm'
 import { AiToday } from '@/components/AiCosts'
 import { AuditLog } from '@/components/AuditLog'
+import { DataPrivacy } from '@/components/DataPrivacy'
 import { SystemLine } from '@/components/StatusPage'
 import { Trackers } from '@/components/Trackers'
 import { Users } from '@/components/Users'
@@ -50,6 +51,7 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
   const [tg, setTg] = useState<Telegram | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [people, setPeople] = useState(0)          // counts deleted drivers: the list of users is read again
 
   function load(d: Settings) {
     setS(d)
@@ -178,8 +180,10 @@ export function SettingsPage({ state, me }: { state: FleetState; me: string }) {
       </Section>
 
       <Section title={m.users} help={m.usersHelp} className="lg:col-span-2">
-        <Users state={state} me={me} />
+        <Users key={people} state={state} me={me} />
       </Section>
+
+      <DataPrivacy onDeleted={() => setPeople(n => n + 1)} />
 
       <AuditLog />
       <SystemLine />
