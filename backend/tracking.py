@@ -26,6 +26,7 @@ from .services import haversine
 from .trackers.base import AccountProblem, RateLimited, Reading, TrackerError, WrongKey
 from .trackers.mapon import MaponAdapter
 from .trackers.track import Track
+from .words import count
 
 log = logging.getLogger(__name__)
 NAMES = {"mapon": "Mapon", "teltonika": "Teltonika", "telegram": "Telegram"}
@@ -326,7 +327,7 @@ class Tracking:
             self.store.save_tracker("mapon", sealed.seal(self.company, "mapon", key.strip()), new, by, note)
             self._source_changed(old, new)
             self.last_ok, self.error, self.fails = self.clock().timestamp(), None, 0
-        self.world.add_log("Fleet manager", f"{by} connected a Mapon account with {len(found)} vehicles.", "approval")
+        self.world.add_log("Fleet manager", f"{by} connected a Mapon account with {count(len(found), 'vehicle')}.", "approval")
         self.wake.set()
         return found
 
@@ -356,7 +357,7 @@ class Tracking:
                 raise Refused(f"{both[0]} already has a Teltonika device: a vehicle has one tracker")
             self.store.save_tracker("mapon", units=units, note=note)
             self._source_changed(row["units"], units)
-        self.world.add_log("Fleet manager", f"{by} matched {len(units)} vehicles with Mapon.", "approval")
+        self.world.add_log("Fleet manager", f"{by} matched {count(len(units), 'vehicle')} with Mapon.", "approval")
         self.wake.set()
 
     def disconnect(self, by, note=None):

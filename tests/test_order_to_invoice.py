@@ -73,7 +73,7 @@ def test_from_the_setup_to_the_invoice(live, monkeypatch):  # noqa: F811
     pdf = c.get(f"/api/invoices/{inv['number']}.pdf")
     assert pdf.headers["content-type"] == "application/pdf" and pdf.content.startswith(b"%PDF-")
     text = invoices.to_pdf(inv, fonts=(), compress=False).decode("latin-1")            # the same, in letters a test can read
-    for needle in (inv["number"], "Kekavas Buvnieks SIA", "VAT \\(PVN\\) 21%", f"Payment due {inv['due']}",
+    for needle in (inv["number"], "Kekavas Buvnieks SIA", "VAT \\(PVN\\) 21%", f"Payment due {today + timedelta(days=14):%d.%m.%Y}",
                    invoices.money(inv["net"]), invoices.money(inv["vat"]), invoices.money(inv["total"])):
         assert needle in text, needle
 

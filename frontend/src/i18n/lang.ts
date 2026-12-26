@@ -31,9 +31,13 @@ export const num = (v: number, digits?: number) =>
 /** Money keeps its amount and currency; only the separators and the place of the sign follow the language. */
 export const euro = (v: number, digits = 0) => v.toLocaleString(LOCALE[lang],
   { style: 'currency', currency: 'EUR', minimumFractionDigits: digits, maximumFractionDigits: digits })
-const asDate = (d: string | number | Date) => (d instanceof Date ? d : new Date(typeof d === 'string' && d.length === 10 ? `${d}T12:00` : d))
-/** 31/12/2026, 31.12.2026. A date without a time ("2026-12-31") is that day everywhere. */
+// Always the companies' own time, whatever the computer is set to: the server's clock is Riga's too.
+const timeZone = 'Europe/Riga'
+const asDate = (d: string | number | Date) => (d instanceof Date ? d : new Date(typeof d === 'string' && d.length === 10 ? `${d}T12:00Z` : d))
+const DAY = new Intl.DateTimeFormat('en-GB', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' })
+const TIME = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+/** 31.12.2026 in every language. A date without a time ("2026-12-31") is that day everywhere. how: another form, "December 2026". */
 export const date = (d: string | number | Date, how?: Intl.DateTimeFormatOptions) =>
-  asDate(d).toLocaleDateString(LOCALE[lang], how ?? { day: '2-digit', month: '2-digit', year: 'numeric' })
-export const dateTime = (d: string | number | Date) =>
-  asDate(d).toLocaleString(LOCALE[lang], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  how ? asDate(d).toLocaleDateString(LOCALE[lang], { timeZone, ...how }) : DAY.format(asDate(d)).replaceAll('/', '.')
+/** 31.12.2026, 14:05 */
+export const dateTime = (d: string | number | Date) => `${date(d)}, ${TIME.format(asDate(d))}`

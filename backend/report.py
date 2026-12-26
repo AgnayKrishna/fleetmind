@@ -15,6 +15,7 @@ import csv
 import io
 
 from .untrusted import csv_cell
+from .words import count, day
 
 # Minutes a dispatcher typically spends doing one of these by hand (FleetMind's estimate, said in the report):
 # finding a free, right-sized truck and calling the driver; checking traffic and sending a new route;
@@ -36,13 +37,13 @@ def build(week, events, autonomy, kinds, company, simulated=True):
     figures = [
         {"id": "fuel_saved", "label": "Fuel saved", "value": fuel_eur, "unit": "EUR",
          "sample": simulated or any(e.get("sample") for e in fuel),
-         "basis": f"{len(fuel)} refuel stop{'s' if len(fuel) != 1 else ''} at a cheaper station, {litres} L",
+         "basis": f"{count(len(fuel), 'refuel stop')} at a cheaper station, {litres} L",
          "how": "For each refuel at the station the Fuel & Cost Agent chose: litres bought × (Latvian average diesel "
                 "price − the station's price), minus the fuel used for the detour to the station. A dearer station "
                 "counts as a negative saving."},
         {"id": "late_avoided", "label": "Late deliveries avoided", "value": len(late), "unit": "deliveries",
          "sample": simulated or any(e.get("sample") for e in late),
-         "basis": f"{len(late)} rerouted order{'s' if len(late) != 1 else ''}",
+         "basis": count(len(late), "rerouted order"),
          "how": "A reroute around a traffic incident counts when, by the Route Agent's estimate at the time, the order "
                 "would have missed its deadline waiting in the jam but makes it with the detour."},
         {"id": "auto_decisions", "label": "Decisions handled automatically", "value": n_auto, "unit": "decisions",
@@ -70,7 +71,7 @@ def to_csv(r):
 
     def row(*cells):
         w.writerow([csv_cell(c) for c in cells])        # a name can't become a formula
-    row(f"FleetMind savings report: {r['company']}", f"week {r['week']} ({r['from']} to {r['to']})")
+    row(f"FleetMind savings report: {r['company']}", f"week {r['week']} ({day(r['from'])} to {day(r['to'])})")
     if r.get("note"):
         row(r["note"])
     row()

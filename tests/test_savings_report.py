@@ -65,7 +65,7 @@ def test_real_data_is_not_tagged_sample():
 def test_csv_has_every_figure_and_the_method():
     r = report.build(WEEK, [], {"assign": {"auto": 3}}, KINDS, "Baltic Freight (demo)")
     text = report.to_csv(r)
-    assert text.startswith("﻿")
+    assert text.startswith("﻿") and "week 2026-W49 (30.11.2026 to 06.12.2026)" in text
     rows = list(csv.reader(io.StringIO(text.lstrip("﻿"))))
     head = rows.index(["Figure", "Value", "Unit", "Sample data", "Based on", "How it was worked out"])
     labels = [row[0] for row in rows[head + 1:head + 5]]
@@ -156,6 +156,18 @@ def test_past_weeks_list_with_a_csv_for_each():
         assert c.status_code == 200 and w["week"] in c.headers["content-disposition"] and w["week"] in c.text
     for user in ("employee", "guest", "super", "driver"):
         assert client_for(user).get("/api/report/savings/weeks").status_code == 403, user
+
+
+def test_no_week_from_before_the_company_existed(monkeypatch):
+    weeks = app_module.autonomy_weeks(12)
+    demo = app_module.demo
+    for created, n in (("", 12), (weeks[0]["from"], 1), (weeks[2]["to"], 3), (weeks[2]["from"], 3), ("2020-01-01", 12)):
+        monkeypatch.setattr(demo, "info", demo.info | {"created_at": created and f"{created}T10:00:00+00:00"})
+        assert app_module.report_weeks(demo) == weeks[:n], created
+    monkeypatch.setattr(demo, "info", demo.info | {"created_at": f"{weeks[2]['from']}T10:00:00+00:00"})
+    admin = client_for("admin")
+    assert len(admin.get("/api/report/savings").json()["weeks"]) == len(admin.get("/api/report/savings/weeks").json()["weeks"]) == 3
+    assert admin.get(f"/api/report/savings?week={weeks[3]['week']}").status_code == 422
 
 
 def test_unknown_route_says_the_server_may_be_older():

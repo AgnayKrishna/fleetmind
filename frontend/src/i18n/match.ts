@@ -1,25 +1,25 @@
 // Sentences that come from the server in English, put into another language. A key is the English sentence with its
 // changing parts as {name}; the translation has the same parts. {name:t} is itself a sentence from this list, {name:n} is
-// only digits. Keys that start with a small letter also fit the same text with a capital one.
+// only digits, {name:w} one word. Keys that start with a small letter also fit the same text with a capital one.
 export type ServerTexts = Record<string, string>
 
 /** The server's own sentences are far shorter. Trying every rule on a very long text would hold up the page. */
 const LONGEST = 4000
-const PART = /\{(\w+)(?::([tn]))?\}/g
+const PART = /\{(\w+)(?::([tnw]))?\}/g
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-interface Rule { re: RegExp; names: { name: string; again: boolean; digits: boolean }[]; to: string; open: boolean; size: number }
+interface Rule { re: RegExp; names: { name: string; kind?: string }[]; to: string; open: boolean; size: number }
 /** What a sentence starts with (a name, a number) can't reach back into the text before it ("J. Ozols" is fine). */
-const FIRST = '((?:(?!(?<=\\w\\w[.!?]|[:;]) )[^])+?)'
+const FIRST = '((?:(?!(?<=(?:\\w\\w|\\))[.!?]|[:;]) )[^])+?)'
 
 /** A function that translates one text: the whole of it, else sentence by sentence. What isn't in the list stays as it is. */
 export function translator(texts: ServerTexts) {
   const exact = new Map<string, string>(), rules: Rule[] = []
   for (const [from, to] of Object.entries(texts)) {
-    const names = [...from.matchAll(PART)].map(m => ({ name: m[1], again: m[2] === 't', digits: m[2] === 'n' }))
+    const names = [...from.matchAll(PART)].map(m => ({ name: m[1], kind: m[2] }))
     if (!names.length) { exact.set(from, to); continue }
-    const fixed = from.split(/\{\w+(?::[tn])?\}/).map(escape)
-    const part = (i: number) => names[i].digits ? '(\\d+)' : i === 0 && !fixed[0] ? FIRST : '([^]+?)'
+    const fixed = from.split(/\{\w+(?::[tnw])?\}/).map(escape)
+    const part = (i: number) => names[i].kind === 'n' ? '(\\d+)' : names[i].kind === 'w' ? '(\\S+)' : i === 0 && !fixed[0] ? FIRST : '([^]+?)'
     rules.push({ re: new RegExp(`^${fixed.map((x, i) => x + (i < names.length ? part(i) : '')).join('')}$`), names, to, open: !fixed[0], size: fixed.join('').length })
   }
   rules.sort((a, b) => Number(a.open) - Number(b.open) || b.size - a.size)          // the most exact sentence first
@@ -31,7 +31,7 @@ export function translator(texts: ServerTexts) {
     for (const r of rules) {
       const m = r.re.exec(text)
       if (!m) continue
-      const found = Object.fromEntries(r.names.map((n, i) => [n.name, n.again ? tr(m[i + 1]) : m[i + 1]]))
+      const found = Object.fromEntries(r.names.map((n, i) => [n.name, n.kind === 't' ? tr(m[i + 1]) : m[i + 1]]))
       return r.to.replace(PART, (_, name: string) => found[name])
     }
     return null

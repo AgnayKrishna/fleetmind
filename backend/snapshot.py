@@ -13,6 +13,7 @@ import random
 
 from .data import DEPOTS, LOCATIONS, PRICES
 from .sim import MOVING, World, clock_str, is_task, live_now
+from .words import count
 
 FORMAT = 1
 KEEP_DELIVERED_MIN = 1440        # delivered orders of the last 24 h come back; older ones stay in the database
@@ -142,7 +143,8 @@ def start_over(w, orders, approvals):
 
 def summary(w, off_min=None):
     n = sum(j["status"] != "delivered" for j in w.jobs.values())
-    text = (f"The app restarted. {len(w.vehicles)} vehicles, {n} open orders and {len(w.approvals)} waiting approvals "
+    text = (f"The app restarted. {count(len(w.vehicles), 'vehicle')}, {count(n, 'open order')} and "
+            f"{count(len(w.approvals), 'waiting approval')} "
             f"are as they were at {clock_str(w.sim - (off_min or 0))}.")
     if off_min and off_min >= 1:
         text += f" It was off for {round(off_min)} min: nothing that happened in that time is known here."

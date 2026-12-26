@@ -83,7 +83,7 @@ def test_latvian_fuel_file(encoding):
     messages = " ".join(w["message"] for w in r["warnings"])
     assert "more than the tank" in messages and "a refund" in messages and "a total line" in messages
     assert r["columns"]["odometer"] == "Odometra rādījums"
-    assert r["summary"].startswith("3 fuel purchases ready, 2 other purchase(s), 0 already there, 0 error(s)")
+    assert r["summary"].startswith("3 fuel purchases ready, 2 other purchases, 0 already there, 0 errors")
     assert "7002 0000" not in json.dumps(r) and "700200" not in json.dumps(r)
 
 

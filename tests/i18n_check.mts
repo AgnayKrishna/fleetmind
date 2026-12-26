@@ -79,4 +79,5 @@ console.log(JSON.stringify({
   said: { lv: (input.say ?? []).map(tr.lv), ru: (input.say ?? []).map(tr.ru) },
   plurals: { lv: [0, 1, 2, 11, 21].map(n => lv.texts.common.orders(n)), ru: [0, 1, 2, 5, 11, 21, 22].map(n => ru.texts.common.orders(n)) },
   dates: ['lv', 'ru', 'en'].map(l => { lang.changeLang(l); return [lang.date('2026-12-31'), lang.euro(1234.5, 2)] }),
+  times: ['lv', 'ru', 'en'].map(l => { lang.changeLang(l); return [lang.date('2026-12-31'), lang.dateTime('2026-12-31T23:30:00+00:00'), lang.dateTime('2026-06-24T21:05:00Z')] }),
 }))

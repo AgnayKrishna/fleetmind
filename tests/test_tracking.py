@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from test_restart import _offline, clock, empty_db, start, url  # noqa: F401 - fixtures
 
-from backend import auth, sim, tracking
+from backend import auth, sealed, sim, tracking
 from backend.app import app, tenants
 from backend.trackers import inbox
 from backend.trackers.base import Reading
@@ -406,12 +406,18 @@ def test_the_key_goes_in_and_never_comes_out(two, caplog):
     assert c.post("/api/trackers/mapon/disconnect").json()["ok"] and a.store.tracker("mapon") is None
 
 
-def test_without_the_server_secret_connecting_is_off(two, monkeypatch):
-    monkeypatch.delenv("TRACKER_KEY_SECRET")
+@pytest.mark.parametrize("secret, why, level", [(None, "is not set", "WARNING"), ("too-short", "is not a valid secret", "ERROR")])
+def test_without_the_server_secret_connecting_is_off(two, monkeypatch, caplog, secret, why, level):
+    """The company admin can't do anything about the server: they are told whom to ask. The log says what is missing."""
+    monkeypatch.setattr(sealed, "_logged", set())
+    monkeypatch.delenv("TRACKER_KEY_SECRET") if secret is None else monkeypatch.setenv("TRACKER_KEY_SECRET", secret)
     c = client("gpsa-logistics_admin")
     r = c.post("/api/trackers/mapon", json={"key": KEY})
-    assert r.status_code == 422 and "TRACKER_KEY_SECRET" in r.json()["error"] and not two[0].mapon.asked
-    assert "TRACKER_KEY_SECRET" in c.get("/api/trackers").json()["mapon"]["problem"]
+    assert r.status_code == 422 and r.json()["error"] == sealed.ASK and not two[0].mapon.asked
+    assert c.get("/api/trackers").json()["mapon"]["problem"] == sealed.ASK
+    assert "Ask FleetMind" in sealed.ASK and "SECRET" not in sealed.ASK and "python" not in sealed.ASK
+    said = [(x.levelname, x.getMessage()) for x in caplog.records if "TRACKER_KEY_SECRET" in x.getMessage()]
+    assert len(said) == 1 and said[0][0] == level and why in said[0][1] and "too-short" not in said[0][1]
 
 
 CHANGES = (("/api/trackers/mapon", {"key": KEY}), ("/api/trackers/mapon/units", {"units": {}}),
