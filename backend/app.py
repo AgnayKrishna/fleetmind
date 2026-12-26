@@ -600,7 +600,7 @@ def actions_for(t, user):
     for a in out:
         a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(t, user, a, mine)
         a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(t, user, a, mine)
-    return out
+    return auth.hide_money(out) if user["role"] == "superadmin" else out        # guests: see the middleware
 
 
 @app.get("/api/state")
@@ -637,7 +637,7 @@ def state(request: Request, since: int = 0):
         for k in auth.COST_KPIS:
             s["kpi"][k] = None
         s["history"] = [{k: v for k, v in h.items() if k != "cost"} for h in s["history"]]
-        s["approvals"] = auth.hide_money(s["approvals"])
+        s["approvals"], s["log"] = auth.hide_money(s["approvals"]), auth.hide_money(s["log"])
         for v in s["vehicles"]:
             if v.get("energy_stop"):
                 v["energy_stop"] = None
@@ -1802,7 +1802,7 @@ def history(request: Request, what: str, limit: int = 100, status: str | None = 
     if what == "orders" and request.state.user["role"] not in auth.ADMIN_VIEW:
         for r in rows:
             r["data"] = {k: v for k, v in (r.get("data") or {}).items() if k not in auth.PRICE_FIELDS}
-    if what == "approvals" and request.state.user["role"] == "superadmin":      # no trip costs in the support view
+    if what != "orders" and request.state.user["role"] == "superadmin":      # no trip costs in the support view
         rows = auth.hide_money(rows)
     if what == "decisions" and request.state.user["role"] != "superadmin":      # FleetMind's own sales list
         rows = [r for r in rows if r["agent"] != "GTM Agent"]
