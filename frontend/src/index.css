@@ -233,6 +233,11 @@
   .fm-veh::before { content: ''; position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; border-radius: 50%; }
 }
 
+/* a tablet is touched too: also the buttons inside a line of text are at least 24 px high */
+@media (min-width: 640px) and (max-width: 1023px) {
+  button:not([role="switch"], .maplibregl-map *), summary:not(.maplibregl-map *), label:has([type="checkbox"], [type="radio"]) { min-height: 24px; }
+}
+
 .scroll-thin { scrollbar-width: thin; scrollbar-color: var(--fm-line) transparent; }
 
 /* Printing the savings report (Reports > Print): only the report, on white, without buttons. */

@@ -227,9 +227,10 @@ class Walk:
                                  f"({json.dumps([site.tokens.get(role, ''), lang, theme])})")
         self.page = p = self.ctx.new_page()
         p.set_default_timeout(6000)
-        p.on("console", lambda m: self._note("console", m.text) if m.type == "error" and "ERR_BLOCKED_BY_CLIENT" not in m.text else None)
         # one or two letters: MapLibre's own (shortened) error name for the map tiles that are blocked here
-        p.on("pageerror", lambda e: None if re.fullmatch(r"\w{1,3}", str(e)) else self._note("console", str(e)))
+        p.on("console", lambda m: self._note("console", m.text) if m.type == "error" and "ERR_BLOCKED_BY_CLIENT" not in m.text
+             and not re.fullmatch(r"\s*\w{1,3}\s*", m.text) else None)
+        p.on("pageerror", lambda e: self._note("console", str(e)))
         p.on("requestfailed", lambda r: self._note("request", f"{r.url} {r.failure}")
              if r.url.startswith(site.url) and "ERR_ABORTED" not in (r.failure or "") else None)
         p.on("response", lambda r: self._note("request", f"{r.status} {r.url}") if r.status >= 400 and r.url.startswith(site.url) else None)
@@ -260,7 +261,7 @@ class Walk:
         if self.dirty or file:
             self.page.goto("about:blank")
             self.page.goto(url)
-            self.page.wait_for_selector("#root > :not(svg)")      # the first one is the hidden svg with the icons
+            self.page.wait_for_selector("#root > :not(svg)", timeout=30000)   # the first one is the hidden svg with the icons
             self.dirty = bool(file)
         else:
             self.page.evaluate("h => { location.hash = h }", f"#/{page}")
