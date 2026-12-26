@@ -607,8 +607,10 @@ class AgentTeam:
 
     def _chat_prompt(self, message, snap):
         """Names and log lines have text from customers and drivers in them, so the live data goes in as data. The
-        model has no tools: an answer is only text on the asker's own screen."""
-        data = {"time": snap["clock"], "kpis": snap["kpi"], "weather": snap["weather"],
+        model has no tools: an answer is only text on the asker's own screen. Dispatchers ask too, so nothing that is only
+        for the company admin goes in: no revenue, profit or customer prices."""
+        kpis = {k: v for k, v in snap["kpi"].items() if k not in auth.REVENUE_KPIS}
+        data = {"time": snap["clock"], "kpis": kpis, "weather": snap["weather"],
                 "vehicles": [{k: v[k] for k in ("id", "label", "status", "job_id", "energy_pct", "health", "drive_today_h",
                                                 "fault")} | {"service": service_text(v)} for v in snap["vehicles"]],
                 "open_orders": [{"id": j["id"], "status": j["status"], "priority": j["priority"], "weight_kg": j["weight"],
