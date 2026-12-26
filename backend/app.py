@@ -24,10 +24,11 @@ from pydantic import AfterValidator, BaseModel
 from . import (ai, ai_log, audit, auth, backup, company_setup, errorlog, fuel_service, invoices, llm, parse_order, photos, places, privacy,
                quotes, report, retention, sealed, services, setup_import, status, telegram_bot, tracking, whatif)
 from .agents import AGENTS
+from .data import DEPOTS, LOCATIONS
 from .db import DEFAULT_COMPANY, NotActive, Store, iso_week
 from .gtm import GtmAgent
 from .sim import clock_str
-from .tenants import MODES, REPLACE_KEY, SETUP_KEYS, Tenants
+from .tenants import MODES, REPLACE_KEY, SAMPLE_DEPOT, SETUP_KEYS, Tenants
 from .trackers import inbox
 from .trackers.base import TrackerError
 from .untrusted import plain
@@ -696,6 +697,8 @@ def what_if(request: Request, kind: str, vehicle: str | None = None, repair_min:
             pickup: str | None = None, dropoff: str | None = None, weight: int | None = None, urgent: bool = False):
     """What if a vehicle breaks down, or an order is added? Runs on a copy: nothing real changes."""
     t = request.state.tenant
+    if kind == "order" and (err := _wrong_places(t, pickup, dropoff)):
+        return err
     r = whatif.what_if(t.world, kind, vehicle=vehicle, repair_min=repair_min, pickup=pickup, dropoff=dropoff,
                        weight=weight, urgent=urgent)
     if not r["ok"]:
@@ -1358,12 +1361,31 @@ def set_settings(body: SettingsIn, request: Request):
     return {"ok": True, "settings": visible_settings(t, request.state.user)}
 
 
+def _wrong_places(t, pickup, dropoff):
+    """The refusal, or None. Only what the forms offer: a live company's list hides FleetMind's made-up depot (t.places)."""
+    known = t.places()
+    if pickup not in known or dropoff not in known or pickup == dropoff:
+        return JSONResponse({"ok": False, "error": "pick two different known places"}, status_code=422)
+
+
+def own_depot(t):
+    """Where a quote starts: the depot most of the company's own vehicles live at, else its first own depot. A simulation
+    without either has the sample depot; a live company None, so nothing made up gets into a price."""
+    known, w = t.places(), t.world
+    with w.lock:
+        homes = [v["home"] for v in w.vehicles.values() if not v.get("sample") and v["home"] in known]
+        if homes:
+            return max(sorted(set(homes)), key=homes.count)
+        own = [k for k in w.depots if k in known and (k not in DEPOTS or known[k] != LOCATIONS[k])]
+    return own[0] if own else SAMPLE_DEPOT if w.SIMULATED else None
+
+
 @app.get("/api/quote")
 def get_quote(request: Request, pickup: str, dropoff: str, weight: int, urgent: bool = False):
     """Quote calculator (company admin): cost of the trip and the price that keeps the margin."""
     t = request.state.tenant
-    if pickup not in t.world.locations or dropoff not in t.world.locations or pickup == dropoff:
-        return JSONResponse({"ok": False, "error": "pick two different known places"}, status_code=422)
+    if err := _wrong_places(t, pickup, dropoff):
+        return err
     if not 1 <= weight <= 40000:
         return JSONResponse({"ok": False, "error": "weight must be 1 to 40000 kg"}, status_code=422)
     P, D = t.world.locations[pickup], t.world.locations[dropoff]
@@ -1576,6 +1598,8 @@ def create_order(o: OrderIn, request: Request):
             return JSONResponse({"ok": False, "error": "only the company admin sets prices"}, status_code=403)
         if not 0 < o.price_eur <= 1_000_000:
             return JSONResponse({"ok": False, "error": "price must be above 0"}, status_code=422)
+    if err := _wrong_places(t, o.pickup, o.dropoff):
+        return err
     rates = t.rates()
 
     def price_fn(job):     # the admin's price, or the quote for the smallest vehicle that fits
@@ -1634,7 +1658,7 @@ def orders_board(request: Request):
         for s in suggestions.values():
             s.pop("energy_cost_eur", None)
     listed = [{"key": k, "name": v[0], "customer": places.is_customer(k)} for k, v in t.places().items()]
-    out = {"ok": True, "places": listed, "suggestions": suggestions, "delivered": list(reversed(delivered))}
+    out = {"ok": True, "places": listed, "depot": own_depot(t), "suggestions": suggestions, "delivered": list(reversed(delivered))}
     if economics is not None:
         out["economics"] = economics
         out["target_margin_pct"] = rates["pricing_margin_pct"]
