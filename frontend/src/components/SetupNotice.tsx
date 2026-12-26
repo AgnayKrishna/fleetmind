@@ -22,9 +22,10 @@ export function SetupBanner() {
 /** Instead of an empty map. admin: can do something about it; everybody else hears who does. */
 export function SetupWaiting({ state, admin, className }: { state: FleetState; admin: boolean; className?: string }) {
   const m = t.setup, name = state.me.admin_name
+  const Title = admin ? 'h2' : 'h1'               // for the others this is the whole page
   return (
     <Panel role="status" className={cn('flex w-[420px] max-w-[calc(100%-24px)] flex-col gap-3 bg-[var(--fm-solid)] p-6', className)}>
-      <h2 className="text-[20px] font-extrabold">{admin ? m.emptyTitle : m.waitingTitle}</h2>
+      <Title className="text-[20px] font-extrabold">{admin ? m.emptyTitle : m.waitingTitle}</Title>
       <p className="text-[15px] leading-[1.5] text-[var(--fm-park-text)]">{admin ? m.emptyText : name ? m.waiting(name) : m.waitingAnyone}</p>
       {admin && <Btn tone="primary" size="lg" onClick={open}>{m.go}</Btn>}
     </Panel>

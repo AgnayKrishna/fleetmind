@@ -112,7 +112,7 @@ export function FuelImportDialog({ open, onClose, onSaved }: { open: boolean; on
           ))}
         </div>
         <p className="text-[13px] leading-[1.5]">{m.kindHelp[kind]} {m.columnNames}</p>
-        <pre className="overflow-x-auto rounded-[12px] bg-chip p-2.5 text-[12px]">{k.example}</pre>
+        <pre className="rounded-[12px] break-words whitespace-pre-wrap bg-chip p-2.5 text-[12px]">{k.example}</pre>
         <label className={cn('flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-[14px] border-2 border-dashed border-line px-4 text-[14px] font-bold focus-within:border-amber hover:border-amber',
           busy && 'pointer-events-none opacity-60')}>
           <FileUp className="size-4" />{file ? m.chooseAnother(file.name) : m.chooseFile}

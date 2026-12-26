@@ -40,7 +40,7 @@ export const settings = {
     noVehicle: 'no vehicle', trucks: (n: number) => en(n, 'truck', 'trucks'),
     disconnect: 'Disconnect', disconnectTelegram: 'Disconnect Telegram', disconnectOf: (name: string) => `Disconnect ${name} from Telegram`,
     code: 'Telegram code', codeFor: (name: string) => `Telegram code for ${name}`,
-    reset: 'Reset password', resetOf: (name: string) => `Reset the password of ${name}`, disable: 'Disable', disableOf: (name: string) => `Disable ${name}`,
+    reset: 'Reset password', resetOf: (name: string) => `Reset password: ${name}`, disable: 'Disable', disableOf: (name: string) => `Disable ${name}`,
     enable: 'Enable', enableOf: (name: string) => `Enable ${name}`, enabled: (name: string) => `${name} can sign in again`, saved: 'Saved',
     askDisable: (name: string) => `Disable ${name}?`, disableHelp: 'They are signed out everywhere at once and can’t sign in. Nothing is deleted, and you can enable them again.',
     isDisabled: (name: string) => `${name} is disabled`,

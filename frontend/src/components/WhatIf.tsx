@@ -53,7 +53,9 @@ export function WhatIfDialog({ start, state, onClose, onProblem }: {
   onProblem?: (card: AttentionItem | null) => void     // shown in "Needs you" until dismissed or the next what-if
 }) {
   const [kind, setKind] = useState<'breakdown' | 'order'>(start.kind)
-  const [vehicle, setVehicle] = useState(start.kind === 'breakdown' ? start.vehicle ?? '' : '')
+  const vehicles = state.vehicles.filter(v => !['broken', 'service'].includes(v.status)).sort((a, b) => a.id.localeCompare(b.id))
+  // the truck selected on the map, unless it stands broken already
+  const [vehicle, setVehicle] = useState(start.kind === 'breakdown' && vehicles.some(v => v.id === start.vehicle) ? start.vehicle! : '')
   const [repair, setRepair] = useState('150')
   const [o, setO] = useState(start.kind === 'order'
     ? { pickup: start.pickup ?? '', dropoff: start.dropoff ?? '', weight: String(start.weight ?? 5000), urgent: !!start.urgent }
@@ -67,8 +69,7 @@ export function WhatIfDialog({ start, state, onClose, onProblem }: {
     api<{ places: { key: string; name: string }[] }>('/api/orders/board').then(d => setPlaces(d.places)).catch(() => {})
   }, [])
 
-  const vehicles = state.vehicles.filter(v => !['broken', 'service'].includes(v.status)).sort((a, b) => a.id.localeCompare(b.id))
-  const w = Number(o.weight)
+  const w =Number(o.weight)
   const ready = kind === 'breakdown' ? !!vehicle && Number(repair) >= 15
     : !!o.pickup && !!o.dropoff && o.pickup !== o.dropoff && w >= 1 && w <= 40000
 
@@ -86,7 +87,7 @@ export function WhatIfDialog({ start, state, onClose, onProblem }: {
     finally { setBusy(false) }
   }
   // a vehicle chosen from its sheet runs straight away
-  useEffect(() => { if (start.kind === 'breakdown' && start.vehicle) runIt() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (vehicle) runIt() }, [])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const field = 'min-h-10 rounded-[12px] border border-line bg-chip px-3 text-[14px] text-ink outline-none focus-visible:border-amber'
   const rows = res ? [...res.newly_late.map(r => ({ ...r, newly: true })), ...res.later.map(r => ({ ...r, newly: false }))] : []
@@ -103,7 +104,7 @@ export function WhatIfDialog({ start, state, onClose, onProblem }: {
             </button>
           ))}
         </div>
-        <form className="grid grid-cols-2 gap-3" onSubmit={e => { e.preventDefault(); if (ready) runIt() }}>
+        <form className="grid grid-cols-2 gap-3" onSubmit={e => { e.preventDefault(); if (ready && !busy) runIt() }}>
           {kind === 'breakdown' ? <>
             <label className="flex flex-col gap-1 text-[13px] font-bold">{t.map.vehicle}
               <select value={vehicle} onChange={e => setVehicle(e.target.value)} className={field}>
@@ -134,7 +135,7 @@ export function WhatIfDialog({ start, state, onClose, onProblem }: {
               <input type="checkbox" checked={o.urgent} onChange={e => setO(x => ({ ...x, urgent: e.target.checked }))} className="size-5 accent-[var(--fm-amber)]" />{t.map.urgent}
             </label>
           </>}
-          <Btn tone="primary" type="submit" className="col-span-2" disabled={!ready || busy}>{busy ? t.map.simulating : t.map.showIt}</Btn>
+          <Btn tone="primary" type="submit" className="col-span-2" disabled={!ready} aria-busy={busy}>{busy ? t.map.simulating : t.map.showIt}</Btn>
         </form>
         {err && <p className="text-[13px] font-bold text-act-text">{err}</p>}
         {res && (

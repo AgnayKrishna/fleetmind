@@ -56,7 +56,7 @@ export function SavingsReport() {
   if (err && !r) return <Panel className="p-4 text-[13px] text-act-text">{m.cantLoadSavings(err)}</Panel>
   if (!r) return null
   return (
-    <Panel className="print-only max-h-[60vh] shrink-0 overflow-y-auto p-4 scroll-thin print:max-h-none" aria-label={m.savings}>
+    <Panel className="print-only shrink-0 p-4 lg:max-h-[60vh] lg:overflow-y-auto scroll-thin print:max-h-none" aria-label={m.savings}>
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-1 text-[20px] font-extrabold tracking-[-0.3px]">{m.savings}</h1>
         <span className="text-[14px] text-muted-ink">{r.company} · {m.weekOf(tr(r.label), r.week)}</span>

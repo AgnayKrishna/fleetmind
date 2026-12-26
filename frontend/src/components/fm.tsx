@@ -50,7 +50,7 @@ export function LangSwitch({ lang, onChange, label = t.common.language, classNam
   return (
     <div className={cn('flex gap-1', className)} role="group" aria-label={label}>
       {LANGS.map(l => (
-        <button key={l} type="button" lang={l} onClick={() => onChange(l)} aria-pressed={lang === l} aria-label={LANG_NAME[l]}
+        <button key={l} type="button" lang={l} onClick={() => onChange(l)} aria-pressed={lang === l} aria-label={`${l.toUpperCase()}: ${LANG_NAME[l]}`}
           className={cn('h-[34px] min-w-[40px] rounded-full border px-2.5 text-[13px] font-extrabold uppercase focus-visible:outline-2 focus-visible:outline-amber',
             lang === l ? 'border-ink bg-ink text-[var(--fm-solid)]' : 'border-line bg-[var(--fm-solid)] text-ink')}>{l}</button>
       ))}

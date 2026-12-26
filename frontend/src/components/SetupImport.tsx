@@ -106,7 +106,7 @@ export function SetupImportDialog({ open, onClose, start = 'vehicles' }: { open:
           ))}
         </div>
         <p className="text-[13px] leading-[1.5]">{t.fleet.kindHelp[kind]} {t.fleet.firstRow}</p>
-        <pre className="overflow-x-auto rounded-[12px] bg-chip p-2.5 text-[12px]">{example}</pre>
+        <pre className="rounded-[12px] break-words whitespace-pre-wrap bg-chip p-2.5 text-[12px]">{example}</pre>
         {kind === 'vehicles' && samples > 0 && (
           <label className="flex items-start gap-2.5 rounded-[14px] bg-chip p-3 text-[14px]">
             <input type="checkbox" checked={replace} disabled={busy} onChange={e => toggleReplace(e.target.checked)}

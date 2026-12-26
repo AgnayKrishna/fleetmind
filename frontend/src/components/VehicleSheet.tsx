@@ -38,12 +38,12 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
     <motion.div initial={reduce ? false : { y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={reduce ? { opacity: 0 } : { y: 40, opacity: 0 }}
       transition={{ type: 'spring', stiffness: 380, damping: 34 }} className={className}>
       <Panel aria-label={m.selected(v.id)}
-        className={cn('flex flex-col', compact ? 'gap-2.5 rounded-[16px] px-4 py-3.5' : 'gap-3.5 rounded-[26px] px-[22px] pt-3 pb-5')}>
+        className={cn('relative flex flex-col', compact ? 'gap-2.5 rounded-[16px] px-4 py-3.5' : 'gap-3.5 rounded-[26px] px-[22px] pt-3 pb-5')}>
         {!compact && <div className="mx-auto h-[5px] w-10 rounded-full bg-[var(--fm-line)]" aria-hidden="true" />}
         <div className="flex flex-wrap items-center gap-[18px]">
           {!compact && <VehicleGlyph v={v} size="lg" />}
           <div className="min-w-[220px] flex-1">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 max-sm:pr-10">
               <span className={cn('font-extrabold', compact ? 'text-[16px]' : 'text-[22px] tracking-[-0.4px]')}>{v.id}{compact && ` · ${v.driver}`}</span>
               <StatusChip status={statusOf(v)} label={statusOf(v) === 'nosignal' ? signalText(v) : null} />
               {!v.gps ? <Badge>{t.common.simulation}</Badge> : v.gps.state === 'ok' && (
@@ -94,12 +94,12 @@ export function VehicleSheet({ v, approval, canWrite, compact, onClose, onMessag
             </div>
           </div>
           {trip && (
-            <div className="text-right">
+            <div className="text-right max-sm:flex max-sm:basis-full max-sm:items-baseline max-sm:gap-2">
               <div className={cn('num', compact ? 'text-[18px]' : 'text-[26px]')}>{tr(trip.eta)}</div>
               <div className="text-[13px] text-muted-ink">{trip.deadline ? m.deadline(tr(trip.deadline)) : m.arrival}</div>
             </div>
           )}
-          <button onClick={onClose} aria-label={t.common.close} className="flex size-10 items-center justify-center self-start rounded-[12px] text-muted-ink hover:bg-chip">
+          <button onClick={onClose} aria-label={t.common.close} className="flex size-10 items-center justify-center self-start rounded-[12px] text-muted-ink hover:bg-chip max-sm:absolute max-sm:top-2 max-sm:right-2">
             <X className="size-5" />
           </button>
         </div>

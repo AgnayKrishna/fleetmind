@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence } from 'motion/react'
 import { toast } from 'sonner'
 import { t, tr, useLang, type Lang } from '@/i18n'
@@ -96,7 +96,8 @@ export default function App() {
   const [askPassword, setAskPassword] = useState(false)
   const liteMode = useLite()
   const lite = liteMode.lite
-  const top = useRef<HTMLDivElement>(null)
+  const top = useRef<HTMLElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const [topH, setTopH] = useState(76)
 
   // ---- sign-in ----
@@ -125,6 +126,9 @@ export default function App() {
     ro.observe(top.current)
     return () => ro.disconnect()
   }, [user])
+
+  // on a phone the map page scrolls: another page, or a truck that was just chosen, starts at the top
+  useEffect(() => { if (root.current) root.current.scrollTop = 0 }, [page, selected])
 
   const role = user?.role
   const canWrite = can.write(role)
@@ -263,17 +267,13 @@ export default function App() {
   return (
     <TooltipProvider>
       <VehicleSymbols />
-      <div className="relative h-full overflow-hidden bg-background text-ink max-[900px]:overflow-y-auto">
-        <div className="absolute inset-0 max-[900px]:relative max-[900px]:h-[440px]" style={{ marginTop: 0 }}>
-          <FleetMap state={s} theme={theme} lite={lite} selected={selected} onSelect={selectVehicle} focus={focus} bottomPad={sheetPad}
-            onSlow={liteMode.reportSlow} offline={feed.offline} />
-        </div>
-
-        <div ref={top} className={cn('pointer-events-none absolute z-20',
+      <div ref={root} className={cn('relative h-full overflow-hidden bg-background text-ink',
+        page === 'map' && !waiting && 'max-[900px]:overflow-x-hidden max-[900px]:overflow-y-auto')}>
+        <header ref={top} className={cn('pointer-events-none absolute z-20',
           lite ? 'top-0 right-0 left-0' : 'top-5 right-5 left-5 max-[900px]:fixed max-[900px]:top-2 max-[900px]:right-2 max-[900px]:left-2')}>
           <TopBar state={s} user={user} page={page} onPage={setPage} onSelectVehicle={selectVehicle}
             extra={page === 'orders' && canWrite && !waiting
-              ? <Btn tone="primary" className="h-[42px] min-h-0 rounded-[12px]" onClick={() => setNewOrder(true)}><Plus className="size-4" />{t.shell.newOrder}</Btn>
+              ? <Btn tone="primary" className="h-[42px] min-h-0 rounded-[12px] max-sm:px-3" onClick={() => setNewOrder(true)}><Plus className="size-4" /><span className="max-sm:sr-only">{t.shell.newOrder}</span></Btn>
               : undefined}
             lite={lite} liteAuto={liteMode.auto} liteReason={liteMode.reason} onLite={liteMode.toggle} onLiteReset={liteMode.reset}
             onTour={startTour}
@@ -290,10 +290,19 @@ export default function App() {
               {showBanner && <SetupBanner />}
             </div>
           )}
+        </header>
+
+        {/* stays on every page, so it doesn't load again; behind another page nothing in it can get the focus */}
+        <div inert={page !== 'map' || waiting} role={page === 'map' && !waiting ? 'main' : undefined}
+          style={{ '--map-top': `${lite ? topH : topH + 16}px` } as CSSProperties}
+          className="absolute inset-0 max-[900px]:relative max-[900px]:mt-[var(--map-top)] max-[900px]:h-[360px]">
+          <h1 className="sr-only">{t.shell.nav.map}</h1>
+          <FleetMap state={s} theme={theme} lite={lite} selected={selected} onSelect={selectVehicle} focus={focus} bottomPad={sheetPad}
+            onSlow={liteMode.reportSlow} offline={feed.offline} />
         </div>
 
         {s && waiting && (
-          <main className="absolute inset-0 z-10 grid place-items-center bg-background px-3 pb-5" style={{ paddingTop: panelTop }}>
+          <main className="absolute inset-0 z-10 grid grid-cols-[minmax(0,1fr)] place-items-center bg-background px-3 pb-5" style={{ paddingTop: panelTop }}>
             <SetupWaiting state={s} admin={false} />
           </main>
         )}
@@ -314,7 +323,7 @@ export default function App() {
                   onService={() => { setFuelFor(vehicle.id); setPage('fuel') }}
                   onReview={a => setApprovalId(a.id)}
                   onWhatIf={() => setWhatIf({ kind: 'breakdown', vehicle: vehicle.id })}
-                  className={cn('absolute z-20 max-[900px]:static max-[900px]:m-3 max-[900px]:w-auto max-[900px]:translate-x-0',
+                  className={cn('absolute z-20 max-[900px]:fixed max-[900px]:inset-x-2 max-[900px]:bottom-2 max-[900px]:max-h-[55dvh] max-[900px]:w-auto max-[900px]:translate-x-0 max-[900px]:overflow-y-auto',
                     lite ? 'bottom-3 left-1/2 w-[min(560px,calc(100%-400px))] -translate-x-1/2' : 'right-[360px] bottom-5 left-[400px]')} />
               )}
             </AnimatePresence>
@@ -352,7 +361,7 @@ export default function App() {
         )}
 
         {s && page === 'map' && !waiting && s.vehicles.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+          <div className="pointer-events-none absolute inset-0 z-10 grid grid-cols-[minmax(0,1fr)] place-items-center">
             {admin && unfinished ? <SetupWaiting state={s} admin className="pointer-events-auto" /> : <EmptyFleet className="pointer-events-auto" />}
           </div>
         )}

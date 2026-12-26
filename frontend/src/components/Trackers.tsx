@@ -117,7 +117,7 @@ export function Trackers({ state }: { state: FleetState }) {
                 <li key={u.id}>
                   <label className="flex items-center gap-3 text-[14px]">
                     <span className="min-w-0 flex-1 truncate"><b>{u.plate || u.id}</b> <span className="text-muted-ink">{u.name}</span></span>
-                    <select className={field} value={match[u.id] ?? ''} onChange={e => setMatch(x => ({ ...x, [u.id]: e.target.value }))}>
+                    <select className={`${field} max-w-[60%] min-w-0`} value={match[u.id] ?? ''} onChange={e => setMatch(x => ({ ...x, [u.id]: e.target.value }))}>
                       <option value="">{w.notUsed}</option>{options}
                     </select>
                   </label>
@@ -160,7 +160,7 @@ export function Trackers({ state }: { state: FleetState }) {
             <label className="flex min-w-[170px] flex-1 flex-col gap-1 text-[13px] font-bold">{w.imei}
               <input inputMode="numeric" autoComplete="off" value={imei} onChange={e => setImei(e.target.value)} maxLength={24} className={field} />
             </label>
-            <label className="flex flex-col gap-1 text-[13px] font-bold">{w.vehicle}
+            <label className="flex max-w-full min-w-0 flex-col gap-1 text-[13px] font-bold">{w.vehicle}
               <select value={vid} onChange={e => setVid(e.target.value)} className={field}><option value="">{t.common.choose}</option>{options}</select>
             </label>
             <Btn type="submit" disabled={busy || !imei.trim() || !vid}>{w.add}</Btn>

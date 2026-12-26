@@ -353,13 +353,13 @@ export default function DriverApp() {
           </label>
           <div className="flex gap-2">
             <button type="button" onClick={() => setProblem(null)} className="min-h-[50px] flex-1 rounded-[14px] border border-line font-bold">{t.cancel}</button>
-            <button type="submit" disabled={busy} className="min-h-[50px] flex-1 rounded-[14px] bg-act font-extrabold text-white disabled:opacity-50">{t.send}</button>
+            <button type="submit" disabled={busy} className="min-h-[50px] flex-1 rounded-[14px] bg-act font-extrabold text-white dark:text-on-amber disabled:opacity-50">{t.send}</button>
           </div>
         </form>
       ) : (
         <div className="flex gap-2 px-4 pt-3 pb-7">
           <button onClick={() => setProblem('')} disabled={v.status === 'broken' || pending('problem')}
-            className="min-h-[50px] flex-1 rounded-[14px] border-2 border-act bg-[var(--fm-solid)] px-2 text-[15px] font-extrabold text-act-text disabled:border-line disabled:text-muted-ink">
+            className="min-h-[50px] flex-1 rounded-[14px] border-2 border-act bg-[var(--fm-solid)] px-2 py-1.5 text-[15px] font-extrabold text-act-text disabled:border-line disabled:text-muted-ink">
             {v.status === 'broken' ? t.reported : t.report}
           </button>
           <button onClick={() => act('break')} disabled={busy || !d.allowed.break || pending('break')}
@@ -395,10 +395,10 @@ const PAGE = 'mx-auto flex min-h-full max-w-[480px] flex-col bg-[color-mix(in_sr
 
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <div className={PAGE}>
+    <main className={PAGE}>
       {children}
       <Toaster position="top-center" />
-    </div>
+    </main>
   )
 }
 
@@ -521,7 +521,7 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
   const ready = receiver.trim().length > 0 && signed
   const j = d.job!
   return (
-    <div className={PAGE}>
+    <main className={PAGE}>
       <div className="flex items-center justify-between px-3">
         <button onClick={onBack} className="flex min-h-11 items-center gap-1 rounded-[12px] px-2 text-[15px] font-bold"><ChevronLeft className="size-5" />{t.back}</button>
         {langBtn}
@@ -534,12 +534,12 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
           {shots.map(s => (
             <figure key={s.url} className="relative">
               <img src={s.url} alt="" className={cn('size-24 rounded-[12px] object-cover', notSent(s) && 'opacity-40')} />
-              <figcaption className={cn('absolute right-1 bottom-1 left-1 truncate rounded-[6px] px-1 text-center text-[11px] font-bold',
+              <figcaption className={cn('absolute right-1 bottom-1 left-1 rounded-[6px] px-1 text-center text-[11px] leading-tight font-bold',
                 s.state === 'sent' ? 'bg-good-tint text-good-text' : notSent(s) ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
                 {s.state === 'sent' ? t.photoSent : notSent(s) ? t.photoFailed : s.state === 'waiting' ? t.photoWaiting : '…'}
               </figcaption>
               {(notSent(s) || s.state === 'waiting') && (
-                <button onClick={() => send(s)} className="absolute inset-0 grid place-items-center rounded-[12px] pb-5">
+                <button onClick={() => send(s)} className="absolute inset-0 grid place-items-center rounded-[12px] pb-9">
                   <span className="rounded-full bg-ink px-2 py-1 text-[11px] font-extrabold text-[var(--fm-solid)]">{t.photoRetry}</span>
                 </button>
               )}
@@ -573,7 +573,7 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
           {t.damaged}
         </label>
         {damaged && (
-          <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={300} placeholder={t.damagedPh}
+          <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={300} placeholder={t.damagedPh} aria-label={t.damaged}
             className="rounded-[12px] border border-line p-2.5 text-[16px] outline-none focus-visible:border-amber" />
         )}
       </section>
@@ -585,6 +585,6 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
         <p className="mt-2 text-center text-[13px] text-muted-ink">{ready ? t.worksOffline : t.needSign}</p>
       </div>
       <Toaster position="top-center" />
-    </div>
+    </main>
   )
 }

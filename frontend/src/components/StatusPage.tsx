@@ -109,7 +109,7 @@ function Details({ d }: { d: Status }) {
         </Box>
         <Box title={m.backup}>
           {!b ? <span>{m.unknown}</span> : <>
-            {!b.enabled && <Badge tone="watch">{m.backupOff}</Badge>}
+            {!b.enabled && <Badge tone="watch" className="rounded-[12px] whitespace-normal">{m.backupOff}</Badge>}
             <span>{m.lastBackup(when(b.last_success?.at))}{b.last_success && `, ${m.rows(b.last_success.rows, num(b.last_success.rows))}`}</span>
             {b.warning && <span className="text-watch-text">{tr(b.warning)}</span>}
             {b.last_failure && <span className="text-act-text">{m.lastFailure(when(b.last_failure.at), tr(b.last_failure.error))}</span>}

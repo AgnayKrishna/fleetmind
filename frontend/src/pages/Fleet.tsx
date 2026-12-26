@@ -164,7 +164,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
           </span>
         )}
         <div className="flex-1" />
-        <label className="flex h-[42px] w-[320px] max-w-full items-center gap-2 rounded-[12px] border border-line bg-[var(--fm-solid)] px-3.5 text-[14px]">
+        <label className="fm-field flex h-[42px] w-[320px] max-w-full items-center gap-2 rounded-[12px] border border-line bg-[var(--fm-solid)] px-3.5 text-[14px]">
           <Search className="size-4 text-muted-ink" aria-hidden="true" />
           <span className="sr-only">{t.fleet.search}</span>
           <input ref={search} value={q} onChange={e => setQ(e.target.value)} placeholder={t.fleet.search}
@@ -212,7 +212,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
                 return (
                   <span role="columnheader" key={key} aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
                     <button onClick={() => setSort(s => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : 1 }))}
-                      className={cn('inline-flex min-h-8 items-center gap-1 rounded-md hover:text-ink focus-visible:outline-2 focus-visible:outline-amber', on && 'text-ink')}>
+                      className={cn('inline-flex min-h-8 min-w-6 items-center gap-1 rounded-md hover:text-ink focus-visible:outline-2 focus-visible:outline-amber', on && 'text-ink')}>
                       {t.fleet.col[key]}{on && (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
                     </button>
                   </span>

@@ -30,7 +30,7 @@ export function Chat({ open, question, onClose }: { open: boolean; question: { t
 
   return (
     <Sheet open={open} onOpenChange={o => { if (!o) onClose() }}>
-      <SheetContent side="right" className="glass flex w-full flex-col gap-0 border-0 p-0 text-ink sm:max-w-[420px]">
+      <SheetContent side="right" className="glass flex flex-col data-[side=right]:w-full gap-0 border-0 p-0 text-ink sm:max-w-[420px]">
         <div className="border-b border-line p-5">
           <SheetTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.shell.askTeam}</SheetTitle>
           <SheetDescription className="text-[13px] text-muted-ink">{t.shell.chatHelp}</SheetDescription>

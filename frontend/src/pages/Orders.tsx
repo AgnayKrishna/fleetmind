@@ -132,7 +132,7 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
                 <h2 className="text-[15px] font-extrabold">{t.orders.col[c.id]}</h2>
                 <span className="text-[13px] font-bold text-muted-ink">{list.length}</span>
               </div>
-              <div className="scroll-thin -mx-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto px-1 pb-1">
+              <div tabIndex={0} role="group" aria-label={t.orders.col[c.id]} className="scroll-thin -mx-1 flex min-h-0 flex-col gap-2.5 overflow-y-auto px-1 pb-1">
                 {list.length === 0 && <p className="px-1 py-3 text-[13px] text-muted-ink">{c.id === 'problem' ? t.orders.noProblems : t.orders.nothing}</p>}
                 {list.map(j => (
                   <OrderCard key={j.id} j={j} col={c.id} state={state} canWrite={canWrite} busy={busy === j.id}
