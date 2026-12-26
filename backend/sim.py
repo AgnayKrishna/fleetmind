@@ -47,6 +47,10 @@ KM_MARK_DAYS = 62          # live: an odometer reading up to this old still gets
 SERVICE_SOON_KM = 1500     # simulation, without a service plan: the Maintenance Agent sends a free vehicle below this
 
 
+# the day's figures a live company doesn't have: only a simulation counts the fuel it burns
+NOT_MEASURED = ("diesel_l", "kwh", "fuel_cost", "energy_cost", "co2_kg", "penalties", "repairs", "fuel_savings", "total_cost",
+                "cost_per_km", "profit")
+
 LOCAL_TZ = ZoneInfo("Europe/Riga")
 # World.sim counts minutes. A simulation starts at 0; a live company counts real UTC minutes from this offset (a whole
 # number of days), so the two can never be mixed up.
@@ -1702,6 +1706,9 @@ class World:
             k["profit"] = round(k["revenue"] - k["total_cost"], 2)
             for key in ("km", "diesel_l", "kwh", "fuel_cost", "energy_cost", "co2_kg", "fuel_savings"):
                 k[key] = round(k[key], 1)
+            k["costs_known"] = self.SIMULATED
+            if not self.SIMULATED:         # nobody measures what real vehicles use: "not known", never 0, and no profit = revenue
+                k |= dict.fromkeys(NOT_MEASURED)
             status_counts = {}
             for v in self.vehicles.values():
                 status_counts[v["status"]] = status_counts.get(v["status"], 0) + 1
@@ -1717,7 +1724,7 @@ class World:
                 "approvals": [a for a in self.approvals.values() if a["state"] == "pending"],
                 "problems": self.problems(),
                 "log": [e for e in self.log if e["id"] > log_after][-120:],
-                "history": self.history, "prices": PRICES, "routing": dict(services.stats),
+                "history": self.history if self.SIMULATED else [h | {"cost": None} for h in self.history], "prices": PRICES, "routing": dict(services.stats),
                 "map": services.routing_info(),
             }
 

@@ -5,7 +5,7 @@
 // wait on the phone and send when there is signal. The server checks the job state again every time.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Camera, ChevronLeft, Navigation, WifiOff } from 'lucide-react'
-import { LOCALE, tr, useLang, type Lang } from '@/i18n'
+import { date, daysAfter, LOCALE, tr, useLang, type Lang } from '@/i18n'
 import { Toaster } from '@/components/ui/sonner'
 import { toast } from 'sonner'
 import { api, ApiError, logout, logoutAll, me, onLoginRequired, setLanguage } from '@/lib/api'
@@ -32,11 +32,10 @@ interface DriverView {
   hours?: DriverHours
 }
 
-/** " (+2 d)" when the weekly rest is due on a later sim day than now ("Day 3 14:00" vs "Day 1 06:20"). */
-function dayDiff(dueBy: number, clock: string, t: typeof STRINGS.en) {
-  const today = Number(/^Day (\d+)/.exec(clock)?.[1] ?? 0)
-  const due = Math.floor(dueBy / 1440) + 1
-  return due > today ? ` (+${due - today} ${t.dayUnit})` : ''
+/** When the weekly rest is due: "14:00 (+2 d)" in a simulation, "01 Jan 08:19" on a live company's real clock. */
+function restBy(rest: DriverHours['weekly_rest'], clock: string, t: typeof STRINGS.en) {
+  const days = daysAfter(clock, rest.due_by)
+  return tr(rest.due_by_str.replace(/^Day \d+ /, '')) + (days ? ` (+${days} ${t.dayUnit})` : '')
 }
 
 /** A photo on the delivery screen. waiting: no signal; failed: the server couldn't save it now; refused: it doesn't take it. */
@@ -226,7 +225,7 @@ export default function DriverApp() {
       onUnsent={(photos, job) => enqueue({ action: 'photos', at: Date.now(), job, photos })} />
   }
 
-  const date = new Date().toLocaleDateString(LOCALE[lang], { weekday: 'long', day: 'numeric', month: 'short' })
+  const today = date(new Date(), { weekday: 'long', day: 'numeric', month: 'short' })
   const h = d.hours            // EU 561/2006 co-pilot from the server (older servers don't send it)
   const left = h ? h.drive_left_today_min / 60 : Math.max(0, v.hours_left_h)
   const dayH = h ? h.daily_limit_min / 60 : DAY_H
@@ -247,7 +246,7 @@ export default function DriverApp() {
 
   return (
     <Shell>
-      <Header title={`${t.today}, ${v.id}`} sub={`${date} · ${source}`} right={langBtn} />
+      <Header title={`${t.today}, ${v.id}`} sub={`${today} · ${source}`} right={langBtn} />
       {offline && <OfflineNote t={t} queued={queue.length} />}
       {!offline && unsentPhotos(queue) > 0 && (
         <div role="status" className="mx-4 mb-3 flex items-center gap-3 rounded-[14px] bg-watch-tint px-3.5 py-2.5 text-[14px] font-bold text-watch-text">
@@ -271,8 +270,7 @@ export default function DriverApp() {
         {h && (
           <div className="flex justify-between gap-2 text-[13px] text-muted-ink">
             <span>{t.thisWeek}: <b className="text-ink">{hm(h.drive_left_week_min / 60, t)}</b> {t.left}</span>
-            <span className="text-right">{t.weeklyRestBy} {h.weekly_rest.due_by_str.replace(/^Day \d+ /, '')
-              }{dayDiff(h.weekly_rest.due_by, d.clock, t)}</span>
+            <span className="text-right">{t.weeklyRestBy} {restBy(h.weekly_rest, d.clock, t)}</span>
           </div>
         )}
         {h && h.level !== 'ok' && h.warning && (

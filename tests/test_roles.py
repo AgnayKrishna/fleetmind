@@ -183,11 +183,11 @@ def test_prices_revenue_and_costs_by_role():
     assert all("price_eur" in j for j in adm["jobs"]) and "revenue" in adm["kpi"] and "profit" in adm["kpi"]
     emp = client_for("employee").get("/api/state").json()
     assert not any("price_eur" in j for j in emp["jobs"])
-    assert "revenue" not in emp["kpi"] and "profit" not in emp["kpi"]
+    assert "revenue" not in emp["kpi"] and "profit" not in emp["kpi"] and emp["kpi"]["costs_known"] is True
     assert emp["kpi"]["fuel_cost"] is not None and emp["kpi"]["fuel_savings"] is not None   # trip costs: yes
     sup = client_for("super").get("/api/state").json()
     assert not any("price_eur" in j for j in sup["jobs"]) and "revenue" not in sup["kpi"]
-    assert sup["kpi"]["fuel_cost"] is None and sup["kpi"]["total_cost"] is None
+    assert sup["kpi"]["fuel_cost"] is None and sup["kpi"]["total_cost"] is None and "costs_known" not in sup["kpi"]
     assert all("cost" not in h for h in sup["history"])
     assert sup["me"]["can_write"] is False
 

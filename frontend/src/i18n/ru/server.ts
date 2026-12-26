@@ -960,6 +960,7 @@ export const server: ServerTexts = {
   '{n:n} positions deleted': 'удалено местоположений: {n}',
   // answers of the rules in the chat
   'Fuel EUR {f} ({l} L diesel, average EUR {avg}/L; EUR {s} saved by refuelling at cheaper stations), electricity EUR {e} ({kwh} kWh), repairs EUR {r}, penalties EUR {p}. Cost per km EUR {km}, CO2 {co} kg.': 'Топливо EUR {f} ({l} л дизеля, в среднем EUR {avg}/л; на дешёвых станциях сэкономлено EUR {s}), электричество EUR {e} ({kwh} кВт·ч), ремонт EUR {r}, штрафы EUR {p}. Расход за км EUR {km}, CO2 {co} кг.',
+  'Today\'s costs are not known: FleetMind doesn\'t measure what your vehicles use. What is in your fuel card files is on the Fuel and service page.': 'Сегодняшние расходы неизвестны: FleetMind не измеряет, сколько расходуют ваши машины. Данные из ваших файлов топливных карт есть на странице «Топливо и сервис».',
   'On-time rate {pct}% ({late} late of {all}). Jobs to watch: {ids}.': 'Вовремя {pct}% (опоздали {late} из {all}). Под наблюдением: {ids}.',
   'nothing broken and no service due that I know of.': 'насколько я знаю, ничего не сломано и сервис не нужен.',
 }

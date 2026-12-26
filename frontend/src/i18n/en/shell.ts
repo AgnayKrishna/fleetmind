@@ -16,7 +16,7 @@ export const shell = {
   },
   screens: 'Screens', newOrder: 'New order', fleetStatus: 'Fleet status', keyNumbers: 'Key numbers',
   onRoute: (n: number) => `${n} on route`, delayRisk: (n: number) => `${n} delay risk`, actNow: (n: number) => `${n} act now`,
-  onTheRoad: (all: number) => `/${all} on the road`, onTime: ' on time', fuelToday: ' fuel today', delivered: ' delivered',
+  onTheRoad: (all: number) => `/${all} on the road`, onTime: ' on time', fuelToday: ' fuel today', fuelNotKnown: ' · fuel today', delivered: ' delivered',
   guestChip: 'Guest · read only',
   liveTitle: 'Positions come from the GPS trackers in the vehicles',
   simulationTitle: 'Made-up vehicles that drive by themselves. No real positions.',
