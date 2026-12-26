@@ -598,6 +598,11 @@ export const server: ServerTexts = {
   'tracker': 'GPS ierīces',
   'skipped': 'izlaists',
   'taken up again': 'atkal atvērts',
+  // customer addresses
+  'name: 2 to 80 characters': 'nosaukums: no 2 līdz 80 rakstzīmēm',
+  'customer addresses': 'klientu adreses',
+  '{by} added {name} to the customer addresses.': '{by}: pievienota klienta adrese {name}.',
+  '{by} removed {name} from the customer addresses.': '{by}: noņemta klienta adrese {name}.',
   'sample vehicles back': 'atgriezti parauga auto',
   'lat': 'ģeogrāfiskais platums',
   'lon': 'ģeogrāfiskais garums',

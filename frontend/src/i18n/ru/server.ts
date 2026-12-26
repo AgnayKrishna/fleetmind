@@ -598,6 +598,11 @@ export const server: ServerTexts = {
   'tracker': 'GPS-трекеры',
   'skipped': 'пропущено',
   'taken up again': 'снова открыто',
+  // customer addresses
+  'name: 2 to 80 characters': 'название: от 2 до 80 символов',
+  'customer addresses': 'адреса клиентов',
+  '{by} added {name} to the customer addresses.': '{by}: добавлен адрес клиента {name}.',
+  '{by} removed {name} from the customer addresses.': '{by}: убран адрес клиента {name}.',
   'sample vehicles back': 'возвращено машин-примеров',
   'lat': 'широта',
   'lon': 'долгота',

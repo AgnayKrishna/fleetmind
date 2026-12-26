@@ -9,6 +9,7 @@ import type { FleetState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { ConfirmDialog, FormDialog, TelegramCodeDialog, TemporaryPasswordDialog, type NewPassword, type TelegramCode } from './Dialogs'
 import { Badge, Btn } from './fm'
+import { TruckPicker } from './TruckPicker'
 
 interface UserRow {
   username: string; name: string; role: string; vehicle_id: string | null; trucks: string[] | null
@@ -31,6 +32,8 @@ function UserDialog({ user, me, state, onClose, onSaved }: {
 }) {
   const [v, setV] = useState({ name: user?.name ?? '', username: '', role: user?.role ?? 'employee', vehicle_id: user?.vehicle_id ?? '' })
   const m = t.settings.user
+  const had = user?.role === 'employee' ? user.trucks ?? [] : []
+  const [trucks, setTrucks] = useState(() => had.filter(id => state.vehicles.some(x => x.id === id)))
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value })
   const ids = state.vehicles.map(x => x.id).sort()
   const leaves = user && user.role !== v.role ? { employee: m.trucksCleared, driver: m.vehicleCleared }[user.role] : null
@@ -39,7 +42,15 @@ function UserDialog({ user, me, state, onClose, onSaved }: {
       help={user ? m.signsInAs(user.username) : m.addHelp}
       onSubmit={async () => {
         const body = { name: v.name, role: v.role, vehicle_id: v.role === 'driver' ? v.vehicle_id : null }
-        onSaved(await api<Answer>(user ? `/api/users/${encodeURIComponent(user.username)}` : '/api/users', user ? body : { ...body, username: v.username }))
+        const a = await api<Answer>(user ? `/api/users/${encodeURIComponent(user.username)}` : '/api/users', user ? body : { ...body, username: v.username })
+        if (v.role === 'employee' && [...trucks].sort().join() !== [...had].sort().join()) {
+          try { await api(`/api/users/${encodeURIComponent(a.user.username)}/trucks`, { vehicle_ids: trucks }) }
+          catch (e) {           // a new account is there already, and its password must still be shown
+            if (user) throw e
+            toast.error(m.trucksNotSaved(errText(e)))
+          }
+        }
+        onSaved(a)
       }}>
       <label className={label}>{m.name}
         <input className={field} value={v.name} onChange={set('name')} maxLength={120} required autoFocus /></label>
@@ -69,6 +80,7 @@ function UserDialog({ user, me, state, onClose, onSaved }: {
               : user ? m.newCode : m.share}</span>
         </label>
       )}
+      {v.role === 'employee' && <TruckPicker vehicles={state.vehicles} value={trucks} onChange={setTrucks} />}
     </FormDialog>
   )
 }
@@ -117,6 +129,7 @@ export function Users({ state, me }: { state: FleetState; me: string }) {
               <div className="min-w-[150px] text-[13px]">
                 <b>{roleLabel(u.role)}</b>
                 <span className="text-muted-ink">{u.role === 'driver' ? ` · ${u.vehicle_id ?? m.noVehicle}` : u.trucks ? ` · ${m.trucks(u.trucks.length)}` : ''}</span>
+                {u.trucks?.length === 0 && u.status === 'active' && <span className="block text-watch-text">{m.assignHintShort}</span>}
               </div>
               <div className="flex flex-wrap gap-2">
                 <Btn className="px-3 text-[13px]" onClick={() => setEdit(u)} aria-label={m.editOf(u.name)}>{t.common.edit}</Btn>

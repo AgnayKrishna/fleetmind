@@ -31,6 +31,12 @@ export const orders: typeof EN = {
   pickup: 'Iekraušana', dropoff: 'Izkraušana', weightKg: 'Svars (kg)', priority: 'Prioritāte', normal: 'Parasts', urgent: 'Steidzams',
   cargoOptional: 'Krava (nav obligāti)', cargoExample: 'piem., 12 paletes kokmateriālu', checkImpact: 'Vispirms pārbaudīt ietekmi',
   creating: 'Izveido…', create: 'Izveidot pasūtījumu',
+  address: {
+    add: 'Jauna adrese', help: 'Noklikšķiniet uz vietas kartē vai ierakstiet koordinātas. Adrese tiek saglabāta jūsu uzņēmumam, un nākamreiz to varēs izvēlēties no saraksta.',
+    name: 'Klients vai adrese', nameHint: 'Piemēram, Baltic Wood, Ozolu iela 5, Ogre', map: 'Karte: noklikšķiniet, kur atrodas adrese',
+    useAs: 'Tagad izmantot kā', onlySave: 'Tikai saglabāt', save: 'Saglabāt adresi', saved: name => `Adrese saglabāta: ${name}`,
+    list: n => `Saglabātās adreses (${n})`, remove: 'Noņemt', removed: name => `Adrese noņemta: ${name}`,
+  },
   quoteHelp: 'Degviela vai elektrība, vadītāja laiks un ceļa nodevas mazākajam auto, kurā krava ietilpst, plus jūsu peļņa. Cenas un šīs likmes redzat tikai jūs.',
   urgentPlus: 'Steidzams (+20%)', quoteResult: 'Aprēķina rezultāts', fuel: 'Degviela', electricity: 'Elektrība', driverTime: 'Vadītāja laiks', tolls: 'Ceļa nodevas', cost: 'Izmaksas',
   profit: (pct, urgent) => `Peļņa (${pct}%${urgent ? ' + steidzams' : ''})`,

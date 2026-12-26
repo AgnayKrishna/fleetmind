@@ -10,6 +10,7 @@ import { eur, net, RATE_FIELDS } from '@/lib/fleet'
 import type { Approval, FleetState, Job, TripPlan } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Btn, SampleTag } from '@/components/fm'
+import { AddAddress, type Place } from '@/components/CustomerPlaces'
 import { OrderPhotos } from '@/components/OrderPhotos'
 
 export interface NewOrder { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string; deadline?: string; customer?: string }
@@ -33,7 +34,7 @@ export interface Economics {
   loses_money: boolean; under_margin: boolean; breakdown: CostBreakdown
 }
 interface Board {
-  places: { key: string; name: string }[]; suggestions: Record<string, Suggestion>; delivered: DeliveredJob[]
+  places: Place[]; suggestions: Record<string, Suggestion>; delivered: DeliveredJob[]
   economics?: Record<string, Economics>; target_margin_pct?: number
 }
 
@@ -76,9 +77,8 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
   const [board, setBoard] = useState<Board | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
-  const load = useCallback(() => {
-    api<Board & { ok: boolean }>('/api/orders/board').then(setBoard).catch(() => { /* keep the last board */ })
-  }, [])
+  const load = useCallback(() =>
+    api<Board & { ok: boolean }>('/api/orders/board').then(setBoard).catch(() => { /* keep the last board */ }), [])
   useEffect(() => {
     load()
     const timer = window.setInterval(load, BOARD_POLL_MS)
@@ -140,12 +140,12 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
           )
         })}
       </div>
-      {canWrite && <NewOrderDialog open={newOrder} places={board?.places ?? []} onClose={onNewOrderClose}
+      {canWrite && <NewOrderDialog open={newOrder} places={board?.places ?? []} reload={load} onClose={onNewOrderClose}
         onWhatIf={onWhatIf && (o => { onNewOrderClose(); onWhatIf(o) })}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); onNewOrderClose() } return ok }} />}
-      {canWrite && pasteOpen && <PasteOrderDialog places={board?.places ?? []} initial={pasteInitial} onClose={() => { setPasteOpen(false); setPasteInitial('') }}
+      {canWrite && pasteOpen && <PasteOrderDialog places={board?.places ?? []} reload={load} initial={pasteInitial} onClose={() => { setPasteOpen(false); setPasteInitial('') }}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); setPasteOpen(false) } return ok }} />}
-      {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} canEdit={state.me.role === 'logistics_admin'}
+      {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} reload={load} canEdit={state.me.role === 'logistics_admin'}
         onClose={() => setQuoteOpen(false)} onSaved={load} />}
     </div>
   )
@@ -259,9 +259,10 @@ function OrderCard({ j, col, state, canWrite, busy, suggestion, approval, econ, 
   )
 }
 
-function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
+function NewOrderDialog({ open, places, reload, onClose, onCreate, onWhatIf }: {
   open: boolean
-  places: { key: string; name: string }[]
+  places: Place[]
+  reload: () => Promise<void>
   onClose: () => void
   onWhatIf?: (o: { pickup: string; dropoff: string; weight: number; urgent: boolean }) => void
   onCreate: (o: { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string }) => Promise<boolean>
@@ -274,7 +275,7 @@ function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
   const field = 'min-h-11 rounded-[14px] border border-line bg-chip px-3 text-[15px] text-ink outline-none focus-visible:border-amber'
   return (
     <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
-      <DialogContent className="glass max-w-[520px] rounded-[22px] border-0 p-6 text-ink sm:max-w-[520px]">
+      <DialogContent className="glass max-h-[92vh] max-w-[520px] overflow-y-auto rounded-[22px] border-0 p-6 text-ink sm:max-w-[520px]">
         <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.orders.newOrder}</DialogTitle>
         <DialogDescription className="text-[13px] text-muted-ink">{t.orders.newOrderHelp}</DialogDescription>
         <form className="grid grid-cols-2 gap-3" onSubmit={async e => {
@@ -298,6 +299,7 @@ function NewOrderDialog({ open, places, onClose, onCreate, onWhatIf }: {
               {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
+          <AddAddress places={places} start={f.pickup ? 'dropoff' : 'pickup'} reload={reload} className="col-span-2" onUse={(end, key) => setF(x => ({ ...x, [end]: key }))} />
           <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.weightKg}
             <input type="number" min={1} max={40000} required value={f.weight} onChange={set('weight')} className={field} />
           </label>
@@ -329,9 +331,10 @@ interface QuoteResult extends CostBreakdown { margin_pct: number; urgent_surchar
 type Rates = Record<string, number>
 
 /** Quote calculator plus the company's pricing settings (company admin only; the guest view sees no money). */
-function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
+function QuoteDialog({ open, places, reload, canEdit, onClose, onSaved }: {
   open: boolean
-  places: { key: string; name: string }[]
+  places: Place[]
+  reload: () => Promise<void>
   canEdit: boolean
   onClose: () => void
   onSaved: () => void
@@ -401,6 +404,7 @@ function QuoteDialog({ open, places, canEdit, onClose, onSaved }: {
               {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
+          {canEdit && <AddAddress places={places} start="dropoff" reload={reload} className="col-span-2" onUse={(end, key) => setF(x => ({ ...x, [end]: key }))} />}
           <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.weightKg}
             <input type="number" min={1} max={40000} value={f.weight} onChange={e => setF(x => ({ ...x, weight: e.target.value }))} className={field} />
           </label>
@@ -456,8 +460,9 @@ interface Draft {
 
 /** Orders from pasted text: read an email or message (simple rules on the server; Claude only suggests what they
  *  couldn't read, if it is on), check the draft, then Create order. Nothing is created before that button. */
-function PasteOrderDialog({ places, initial, onClose, onCreate }: {
-  places: { key: string; name: string }[]
+function PasteOrderDialog({ places, reload, initial, onClose, onCreate }: {
+  places: Place[]
+  reload: () => Promise<void>
   initial?: string
   onClose: () => void
   onCreate: (o: NewOrder) => Promise<boolean>
@@ -538,6 +543,7 @@ function PasteOrderDialog({ places, initial, onClose, onCreate }: {
                 {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
               </select>
             </label>
+            <AddAddress places={places} start={f.pickup ? 'dropoff' : 'pickup'} reload={reload} className="col-span-2" onUse={(end, key) => setF(x => ({ ...x, [end]: key }))} />
             <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.weightKg}{draft.weight_estimated && <span className="font-normal text-watch-text"> {t.orders.estimated}</span>}
               <input type="number" min={1} max={40000} required value={f.weight} onChange={e => setF(x => ({ ...x, weight: e.target.value }))} className={cn(field, flag('weight'))} />
             </label>
