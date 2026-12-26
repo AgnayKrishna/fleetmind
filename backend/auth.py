@@ -110,6 +110,7 @@ PERMISSIONS = [
     ("POST", r"/api/orders/parse", DISPATCH),   # reads a pasted message into a draft; creates nothing
     ("POST", r"/api/orders", DISPATCH),
     ("POST", r"/api/orders/[^/]+/assign", DISPATCH),
+    ("POST", r"/api/places(?:/remove)?", DISPATCH),       # customer addresses (backend/places.py), never a depot
     ("POST", r"/api/vehicles/[^/]+/message", DISPATCH),
     ("POST", r"/api/vehicles/[^/]+/energy_stop", DISPATCH),   # employee: own trucks only
     # fuel cards, mileage and service plans (backend/fuel_service.py); money in them only for the company admin

@@ -8,7 +8,7 @@ import re
 import threading
 import time
 
-from . import ai, audit, auth, fuel_service, photos, quotes, setup_import, snapshot, tracking
+from . import ai, audit, auth, fuel_service, photos, places, quotes, setup_import, snapshot, tracking
 from .agents import AgentTeam
 from .data import LOCATIONS
 from .db import DEFAULT_COMPANY
@@ -235,9 +235,10 @@ class Tenant:
         return w.remove_vehicles([vid for vid in w.sample_vehicle_ids() if vid not in keep], by=by)
 
     def apply_saved_setup(self, world=None):
-        """A new world: put the company's imported depots, vehicles and drivers in (in that order), and take the
-        sample fleet off if the company replaced it."""
+        """A new world: put the company's imported depots, vehicles and drivers in (in that order) and its customer
+        addresses, and take the sample fleet off if the company replaced it."""
         w, saved = world or self.world, self.saved_setup()
+        places.apply(w, places.saved(self.store))
         for kind in setup_import.KINDS:
             if saved[SETUP_KEYS[kind]]:
                 setup_import.apply(w, kind, saved[SETUP_KEYS[kind]])

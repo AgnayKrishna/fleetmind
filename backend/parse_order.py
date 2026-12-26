@@ -20,7 +20,7 @@ import unicodedata
 
 from . import ai
 from .data import LOCATIONS
-from .untrusted import plain
+from .untrusted import MAX_ITEMS, plain
 
 PALLET_KG = 400      # estimate when only a pallet count is given
 
@@ -99,12 +99,19 @@ def _places(t, known):
     """[(start, end, key, generic)] in text order, without a generic 'Riga' inside a specific match."""
     found = []
     patterns = {k: p for k, p in PLACES.items() if k in known}
-    for key, (name, *_) in known.items():               # the company's own depots: by their full name
-        if key not in PLACES and len(name) >= 4:
-            patterns[key] = r"(?<!\w)" + re.escape(_norm(name)) + r"(?!\w)"
+    for key, (name, *_) in known.items():               # the company's own depots and customer addresses: by their full name
+        if key not in PLACES and len(name) >= 4 and (n := _norm(name)) in t:       # there can be thousands
+            patterns[key] = r"(?<!\w)" + re.escape(n) + r"(?!\w)"
     for key, pat in patterns.items():
         found += [(m.start(), m.end(), key, False) for m in re.finditer(pat, t)]
-    specific = list(found)
+    # "Baltic Wood, Ogre" is that customer's address, not also the town of Ogre
+    specific, longest = [], (0, 0)
+    for f in sorted(found, key=lambda f: (f[0], -f[1])):
+        if f[1] > longest[1]:
+            longest = f[:2]
+        if f[:2] == longest:                            # otherwise it lies inside the longer name
+            specific.append(f)
+    found = list(specific)
     for m in re.finditer(RIGA, t):
         if "RIGA_DEPOT" in known and not any(s <= m.start() < e for s, e, _, _ in specific):
             found.append((m.start(), m.end(), "RIGA_DEPOT", True))
@@ -237,7 +244,11 @@ def suggest(text, draft, places=None, company=None):
     places = LOCATIONS if places is None else places
     if not NEEDED & set(draft["open"]):
         return draft
-    got = ai.read_order(company, text, draft["open"], {k: v[0] for k, v in places.items()}).value or {}
+    # a prompt takes MAX_ITEMS places: the newest customer addresses that still fit. The rules above know all of them.
+    offer = [k for k in places if not k.startswith("C-")]
+    own = [k for k in places if k.startswith("C-")]
+    offer = {k: places[k][0] for k in (offer + own[max(0, len(offer) + len(own) - MAX_ITEMS):])[:MAX_ITEMS]}
+    got = ai.read_order(company, text, draft["open"], offer).value or {}
     ends = {r: (draft[r] or {}).get("key") or got.get(r, {}).get("value") for r in ("pickup", "dropoff")}
     if ends["pickup"] == ends["dropoff"]:                # the same place twice: one of them is wrong
         got = {f: s for f, s in got.items() if f not in ends}

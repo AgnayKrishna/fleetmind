@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend import app as app_module, auth, db, photos, telegram_bot
+from backend import app as app_module, auth, db, photos, places, telegram_bot
 from backend.app import app, tenants
 
 MARK = "BSECRET"
@@ -68,6 +68,9 @@ def make_company(tag, mark):
         "seller": {"name": mark, "address": mark, "reg_no": "1", "vat_no": "1"}, "buyer": {"name": f"{mark} customer"},
         "lines": [{"description": mark, "quantity": 1, "unit_price": 1.0, "net": 1.0}], "net": 1.0, "vat_rate": 0.21,
         "vat": 0.21, "total": 1.21, "currency": "EUR"})
+    place = {"key": "C-SHARED", "name": f"{mark} customer address", "lat": 56.8, "lon": 24.6}       # the same key in both
+    t.store.set_setting(places.PLACES_KEY, [place])
+    places.apply(w, [place])
     t.bot = telegram_bot.Bot(w, t.store, telegram_bot.FakeTransport(), users=t.store.company_user)
     return t, {"open": open_job["id"], "done": done["id"], "photo": pid, "action": aid, "invoice": inv["number"],
                "plan": f"plan-{tag}", "import": f"imp-{tag}"}
@@ -169,6 +172,7 @@ def calls(b, ids):
         ("POST /api/setup/preview", depot), ("POST /api/setup/import", depot),
         ("POST /api/setup/add", {"kind": "vehicles", "values": {"id": "NEW-1", "type": "van_diesel", "home_depot": f"{MARK}_YARD"}}),
         ("POST /api/setup/remove", {"kind": "vehicles", "id": f"{MARK}-1"}), ("POST /api/setup/skip", {"step": "users"}),
+        ("POST /api/places", {"name": "Quay 5", "lat": 56.9, "lon": 24.1}), ("POST /api/places/remove", {"key": "C-SHARED"}),
         ("POST /api/setup/finish", None), ("POST /api/setup/undo-replace", None),
         ("POST /api/users/{username}/trucks", {"vehicle_ids": ["LV-T03"]}, {"username": "b-employee"}),
         ("POST /api/users", {"username": "b-employee", "name": "Taken over", "role": "employee"}),
