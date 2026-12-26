@@ -26,12 +26,12 @@ weight of your truck, so watch the signs. Messages from the office are under **F
 5. Press **Delivered**.
 
 **Report a problem.** Use this when the truck **can't go on**. Write what is wrong and press **Send**. The office then sees the truck as
-broken down and may give your load to another truck. This needs a signal. In danger call 112 first. For small things, call the office.
+broken down and may give your load to another truck. In danger call 112 first. For small things, call the office.
 
 **Break.** Press **Start break**. FleetMind counts 45 minutes. The page also shows how long you may still drive today and this week.
 This is only a help. **Your tachograph counts, not FleetMind.**
 
-**No signal?** Keep working. The steps and photos wait on your phone and are sent later. Only **Report a problem** isn't kept: call.
+**No signal?** Keep working. Steps, photos and a problem report wait on your phone and are sent later. If a problem is urgent, call.
 
 **Telegram** (if your company uses it)
 

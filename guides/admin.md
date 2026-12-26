@@ -26,7 +26,8 @@ Later: **Settings**, **Company setup**, **Open the setup**.
 Before you track anyone, tell the drivers and ask a lawyer.
 
 **Decisions.** "Needs you" on the map shows what waits for a person. Press **Review**, choose an option, then **Approve** or
-**Reject**. In **Pricing and approvals** you set the **Dispatcher approval limit**. Bigger decisions come only to you.
+**Reject**. In **Pricing and approvals** you set the **Dispatcher approval limit**. Bigger decisions, and those
+with an unknown cost, come only to you.
 
 **Undo.** Open **AI activity** and press **Undo**. Say why. **Redo** puts it back, if that is still possible. To be asked every time,
 turn on **Ask me first**.
@@ -36,7 +37,7 @@ turn on **Ask me first**.
 - Set your rates in **Pricing and approvals** and press **Save pricing**. A new order gets its price from them.
 - **Orders**, **Quote** works out a price for a customer.
 - **Reports**, **Invoices**: press **Make invoice** for a delivered order, then **Print** or **Download PDF**. FleetMind never sends it.
-- The customer's name is on the invoice only if it was on the order. **From a message** has a field for it, **New order** doesn't.
+- The customer's name is on the invoice only if it was on the order. Both order forms have a field for it.
 
 **AI limit** (Settings, Claude for exceptions). Set **Daily limit, $** and press **Save limit**. 0 turns Claude off. The rules then
 decide everything.

@@ -28,7 +28,8 @@ Vēlāk: **Iestatījumi**, **Uzņēmuma iestatīšana**, **Atvērt iestatīšanu
 Pirms sākat kādam sekot, informējiet vadītājus un jautājiet juristam.
 
 **Lēmumi.** Kartē sadaļa “Jāizlemj jums” rāda, kas gaida cilvēku. Spiediet **Izskatīt**, izvēlieties iespēju, tad **Apstiprināt** vai
-**Noraidīt**. Sadaļā **Cenas un apstiprināšana** ir **Dispečera apstiprināšanas limits**. Lielāki lēmumi nonāk tikai pie jums.
+**Noraidīt**. Sadaļā **Cenas un apstiprināšana** ir **Dispečera apstiprināšanas limits**. Lielāki lēmumi un lēmumi,
+kuru izmaksas nav zināmas, nonāk tikai pie jums.
 
 **Atsaukšana.** Atveriet **MI darbības** un spiediet **Atsaukt**. Norādiet iemeslu. **Atjaunot** to atgriež, ja tas vēl iespējams. Lai
 jums vienmēr jautā, ieslēdziet **Vispirms jautāt man**.
@@ -39,7 +40,7 @@ jums vienmēr jautā, ieslēdziet **Vispirms jautāt man**.
 - **Pasūtījumi**, **Cenas aprēķins**: cena klientam.
 - **Atskaites**, **Rēķini**: piegādātam pasūtījumam spiediet **Sagatavot rēķinu**, tad **Drukāt** vai **Lejupielādēt PDF**. FleetMind to
   nekad nenosūta.
-- Klienta vārds rēķinā ir tikai tad, ja tas bija pasūtījumā. Formā **No ziņas** tam ir lauks, formā **Jauns pasūtījums** nav.
+- Klienta vārds rēķinā ir tikai tad, ja tas bija pasūtījumā. Abās pasūtījuma formās tam ir lauks.
 
 **MI limits** (Iestatījumi, Claude izņēmuma gadījumiem). Ierakstiet **Dienas limits, $** un spiediet **Saglabāt limitu**. 0 izslēdz
 Claude. Tad visu izlemj noteikumi.

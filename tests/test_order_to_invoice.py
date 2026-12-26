@@ -26,6 +26,7 @@ def bundle(page):
 def ready(live, trucks=1):  # noqa: F811
     """The company set up by hand like its admin does it: (tenant, admin, tag, its depot)."""
     t, tag = live
+    t.world._routine_dispatch = lambda: None      # a live company's loop also runs while paused: it would assign the orders first
     c = client(f"{tag}-logistics_admin")
     home = yard(c)
     for n in range(1, trucks + 1):
