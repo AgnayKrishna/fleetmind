@@ -58,7 +58,8 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
    the last 4 minutes. Find out whether that levels off or is a leak (a longer run if needed), look at the slowest answers,
    decide what is worst and fix it with a test. Then run `scripts/load_test.py --minutes 10` again with no subagent, test
    or build running on this PC. Record speed and memory before and after in NIGHTLY_REPORT.md. Then tick it.
-3. The owner's list (the last task in Block 5). Then tick it.
+3. README redesign (Block 5), after the load test's numbers and fixes are in `nightly`, so its counts and text are current.
+4. The owner's list (the last task in Block 5). Then tick it.
 - Tick a task only when its work is merged: the loop ends by itself when nothing is unticked in Blocks 0-5. Then stop.
   Do not look for more work and do not fill the rest of the window.
 - Every screen made or changed includes EN, LV and RU.
@@ -133,6 +134,19 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Undo for "Replace the sample fleet".
 - [x] Full walkthrough in the headless browser as super admin, admin, dispatcher, driver and guest, for a brand new company from setup to PDF invoice. Fix what breaks.
 - [x] README, DEPLOY.md and a one-page guide each for admin, dispatcher and driver.
+- [ ] Redesign README.md so it looks professional on GitHub. Plain, natural writing. No claim the code doesn't support.
+  - Top: the FleetMind logo (if there is no logo file, make an SVG in the Baltic Amber style, `design/DESIGN.md`, readable on
+    GitHub's light and dark pages), one line saying what it does, and a few badges. Badges only for things that are true and
+    checked; no "build passing" badge without a real build on GitHub.
+  - Fresh screenshots of the dashboard, the map, the driver phone page and an invoice, from a throwaway database with made-up
+    data. No real company names, people, keys or passwords in them; look at every picture before committing it. Keep the files
+    small, give each an alt text, and put them in `.github/readme/`, not in `docs/` (that is the built app).
+  - What it does and how to use it, for each role.
+  - How complex it is: an architecture diagram (Mermaid), how a decision is made (rules, approvals, Claude), tech stack,
+    security and company separation, and real counts of tests, screens and languages. Count them from the code and say how.
+  - Keep the "What is not proven yet" section, the setup steps and the links to all the guides, DEPLOY.md and DEMO.md.
+  - After the push, check the page as GitHub shows it on the `nightly` branch, light and dark, desktop and phone width: every
+    image loads, the diagrams draw, every link works. If GitHub can't be opened, say so in NIGHTLY_REPORT.md.
 - [ ] `OWNER_CHECKLIST.md`, last of all: a short list, in plain words and in order, of what the owner must do before release.
   From "What only the owner can do" below, DEPLOY.md and the open "For the owner" questions in NIGHTLY_REPORT.md. No keys.
 
