@@ -46,23 +46,23 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - Commits small steps, so nothing is lost if the run stops. Ends with: what is done, what is not, what the lead must connect.
 
 **Use the whole window**
-- Runs happen only from 25 December 03:30 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
+- Runs happen only from 26 December 03:30 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
 - Keep all 3 subagents busy. When one finishes, give it the next task straight away, also while you review or merge.
 - Merge and commit each task as soon as the build and tests pass. Do not collect several tasks for one merge.
 - Spend tokens on the tasks. Report entries: a few lines per task. Do not read or review finished work again.
 
-**Order** (set by the owner on 24 December). Take the first task that can run next to the ones already running.
-1. Half-done work, all of it with uncommitted files: the worktrees `i18n` (LV / RU / EN), `status` (error logging, health
-   check, status page) and `retention` (retention, export, delete). Give each to a subagent to check, finish and commit, then
-   merge it. For modules already merged, connect what is missing, then tick.
-   Small fix on the way: `test_assignment_records_the_empty_drive` fails now and then, when earlier tests leave no idle vehicle.
-2. Telegram bot, then its safety.
-3. Security review, by a new subagent that wrote none of the code. It can review while others build; fixes go in a branch of
-   its own. At the very end, a short second look at only what was merged after it.
-4. LV / RU / EN on every screen. Every screen made or changed after that includes all three languages.
-5. The rest: photo storage; Claude for exceptions; hostile text; AI call log with cost; audit log; backup and restore; error
-   logging with health check and status page; retention with export and delete; first-run setup; undo "Replace the sample
-   fleet"; phone and accessibility check; load test, with nothing else running on this PC; full walkthrough; documents.
+**Order** (set by the owner on 26 December). Take the first task that can run next to the ones already running.
+1. Half-done work first: the worktrees `load` (load test, committed), `phone` (phone, tablet and accessibility, with
+   uncommitted files) and `gaps` (assigning trucks to a dispatcher, with uncommitted files). Give each to a subagent to
+   check, finish and commit, then merge it.
+2. Then what is left of the 5 open tasks in Blocks 4 and 5:
+   - Security review: the second look is merged (up to 04301bd, see NIGHTLY_REPORT.md). Check that nothing of
+     it is open, then tick it. At the very end, a short look at only what was merged after it.
+   - Load test: the 10-minute run itself with nothing else running on this PC.
+   - Phone, tablet and accessibility check.
+   - Full walkthrough as every role, after the half-done work is merged.
+   - README, DEPLOY.md and the guides for admin, dispatcher and driver.
+- Every screen made or changed includes EN, LV and RU.
 - Still only one running piece at a time may change database models or add a migration.
 - Block 6 is never started. The owner says when.
 
@@ -119,9 +119,9 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Audit log of who did what, for logins, users, settings, money, approvals, AI actions and exports.
 - [x] Daily backup, and a tested restore into an empty database with the steps written down.
 - [x] Data retention job, plus export and delete for one company and for one driver.
-- [ ] Security review by a fresh session that did not write the code: logins, roles, separation, uploads, CSRF, headers, outdated packages, secrets. Fix what it finds and add tests.
+- [x] Security review by a fresh session that did not write the code: logins, roles, separation, uploads, CSRF, headers, outdated packages, secrets. Fix what it finds and add tests.
   First review done and fixed (24 Dec). Python package audit done (24 Dec, against osv.dev): nothing the app
-  can reach. Left: a second look at what was merged after the first review.
+  can reach. Second look done and fixed (25 Dec). At the end of the 26 Dec run: a short look at what was merged after it.
 - [x] Error logging without personal data, a health check that tests the database, and an admin status page.
 - [ ] Load test: 5 companies with 100 vehicles each for 10 minutes. Record speed and memory, fix the worst problem.
 - [x] Drafts of a privacy notice, driver information sheet and data processing agreement, marked "Draft, needs a lawyer".
