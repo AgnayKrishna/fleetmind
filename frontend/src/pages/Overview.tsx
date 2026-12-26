@@ -110,7 +110,7 @@ export function OverviewPage({ state }: { state: FleetState }) {
       <section aria-label={m.totals} className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:col-span-2 xl:grid-cols-6">
         {tiles.map(x => (
           <Panel key={x.label} className="rounded-[14px] bg-[var(--fm-solid)] px-4 py-3.5">
-            <div className="flex items-center justify-between gap-2 text-[13px] font-bold text-muted-ink">{x.label}{x.sample && <SampleTag />}</div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[13px] font-bold text-muted-ink">{x.label}{x.sample && <SampleTag />}</div>
             <div className="num mt-1 text-[24px]">{x.value}</div>
             <div className={cn('mt-0.5 text-[12px] font-bold', x.tone === 'good' ? 'text-good-text' : x.tone === 'watch' ? 'text-watch-text' : 'text-[var(--fm-park-text)]')}>{x.note}</div>
           </Panel>

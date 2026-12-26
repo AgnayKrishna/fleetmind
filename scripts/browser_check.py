@@ -647,7 +647,11 @@ def run(args):
                         found += [f | where for f in got + w.problems]
                     except Exception as e:  # noqa: BLE001 - go on with the next one, and say so at the end
                         failed.append(where | {"check": "not opened", "what": str(e).split("Call log")[0].strip()[:200], "cls": ""})
-                        w.page.screenshot(path=str(out / f"FAILED-{name}-{role or 'nobody'}-{width}-{lang}.png"))
+                        try:
+                            w.page.screenshot(path=str(out / f"FAILED-{name}-{role or 'nobody'}-{width}-{lang}.png"))
+                        except Exception:  # noqa: BLE001 - a page that hangs: go on in a new window
+                            w.close()
+                            w = Walk(site, browser, role, lang, width, theme)
                         w.dirty = True
                     if name in RELOAD_AFTER:
                         w.dirty = True
@@ -664,6 +668,7 @@ def run(args):
                         pass
                     w.dirty = True
                 w.close()
+            (out / "report.json").write_text(json.dumps(found + failed, ensure_ascii=False, indent=1), encoding="utf-8")     # so far
             print(f"{role or 'nobody'}: {len(states)} pages and dialogs", flush=True)
     return found + failed, opened
 

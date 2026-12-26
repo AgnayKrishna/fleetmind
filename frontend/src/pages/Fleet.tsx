@@ -212,7 +212,7 @@ export function FleetPage({ state, log, onSelect, lastOk }: {
                 return (
                   <span role="columnheader" key={key} aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
                     <button onClick={() => setSort(s => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : 1 }))}
-                      className={cn('inline-flex min-h-8 items-center gap-1 rounded-md hover:text-ink focus-visible:outline-2 focus-visible:outline-amber', on && 'text-ink')}>
+                      className={cn('inline-flex min-h-8 min-w-6 items-center gap-1 rounded-md hover:text-ink focus-visible:outline-2 focus-visible:outline-amber', on && 'text-ink')}>
                       {t.fleet.col[key]}{on && (sort.dir === 1 ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
                     </button>
                   </span>

@@ -77,7 +77,7 @@ export function NeedsYou({ state, canWrite, compact, onAction, extra, className,
               <div className="min-w-0 flex-1">
                 <div className={cn('font-bold leading-snug', compact ? 'text-[14px]' : 'text-[15px]',
                   compact && it.tone === 'act' && 'font-extrabold text-act-text')}>{it.title}</div>
-                <div className={cn('mt-0.5 line-clamp-2 leading-[1.45] text-muted-ink', compact ? 'text-[12px]' : 'text-[13px]')}>{it.detail}</div>
+                <div className={cn('mt-0.5 lg:line-clamp-2 leading-[1.45] text-muted-ink', compact ? 'text-[12px]' : 'text-[13px]')}>{it.detail}</div>
                 <ProblemDetails it={it} compact={compact} />
                 {it.sample && <div className="mt-1"><SampleTag /></div>}
               </div>

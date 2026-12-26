@@ -344,7 +344,7 @@ export default function DriverApp() {
           </label>
           <div className="flex gap-2">
             <button type="button" onClick={() => setProblem(null)} className="min-h-[50px] flex-1 rounded-[14px] border border-line font-bold">{t.cancel}</button>
-            <button type="submit" disabled={busy} className="min-h-[50px] flex-1 rounded-[14px] bg-act font-extrabold text-white disabled:opacity-50">{t.send}</button>
+            <button type="submit" disabled={busy} className="min-h-[50px] flex-1 rounded-[14px] bg-act font-extrabold text-white dark:text-on-amber disabled:opacity-50">{t.send}</button>
           </div>
         </form>
       ) : (
@@ -525,12 +525,12 @@ function Delivery({ d, t, busy, offline, onBack, onDelivered, onUnsent, langBtn 
           {shots.map(s => (
             <figure key={s.url} className="relative">
               <img src={s.url} alt="" className={cn('size-24 rounded-[12px] object-cover', notSent(s) && 'opacity-40')} />
-              <figcaption className={cn('absolute right-1 bottom-1 left-1 truncate rounded-[6px] px-1 text-center text-[11px] font-bold',
+              <figcaption className={cn('absolute right-1 bottom-1 left-1 rounded-[6px] px-1 text-center text-[11px] leading-tight font-bold',
                 s.state === 'sent' ? 'bg-good-tint text-good-text' : notSent(s) ? 'bg-act-tint text-act-text' : 'bg-watch-tint text-watch-text')}>
                 {s.state === 'sent' ? t.photoSent : notSent(s) ? t.photoFailed : s.state === 'waiting' ? t.photoWaiting : '…'}
               </figcaption>
               {(notSent(s) || s.state === 'waiting') && (
-                <button onClick={() => send(s)} className="absolute inset-0 grid place-items-center rounded-[12px] pb-5">
+                <button onClick={() => send(s)} className="absolute inset-0 grid place-items-center rounded-[12px] pb-9">
                   <span className="rounded-full bg-ink px-2 py-1 text-[11px] font-extrabold text-[var(--fm-solid)]">{t.photoRetry}</span>
                 </button>
               )}

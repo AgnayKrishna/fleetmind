@@ -98,13 +98,13 @@ export function DataPrivacy({ onDeleted }: { onDeleted?: () => void }) {
                 <li key={p.what} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line py-2 last:border-0">
                   <span>{pick(t.privacy.what, p.what) ?? p.what}</span>
                   {p.what === 'locations' ? (
-                    <form className="flex items-center gap-2" onSubmit={e => {
+                    <form className="flex flex-wrap items-center gap-2" onSubmit={e => {
                       e.preventDefault()
                       void run('days', async () => { await api('/api/settings', { location_days: Number(days) }); toast.success(t.privacy.daysSaved); await load() })
                     }}>
                       <input type="number" min={1} max={365} required aria-label={t.privacy.locationDays} value={days}
                         onChange={e => setDays(e.target.value)} className={`${field} w-24`} />
-                      <Btn type="submit" disabled={busy !== null || !days || Number(days) === now}>{t.common.save}</Btn>
+                      <Btn type="submit" className="shrink-0" disabled={busy !== null || !days || Number(days) === now}>{t.common.save}</Btn>
                     </form>
                   ) : <span className="text-muted-ink">{p.days === null ? t.privacy.noLimit : p.days ? t.privacy.days(p.days) : t.privacy.soon}</span>}
                 </li>
