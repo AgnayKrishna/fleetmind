@@ -19,6 +19,8 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.exc import OperationalError
+
 from . import sealed
 from .services import haversine
 from .trackers.base import AccountProblem, RateLimited, Reading, TrackerError, WrongKey
@@ -182,7 +184,8 @@ class Tracking:
         return mine["ok"]
 
     def _take_inbox(self):
-        """Call under self.lock. Every request gets its own answer; if storing failed, all of them get the error."""
+        """Call under self.lock. Every request gets its own answer. If storing them together failed, each vehicle is
+        tried alone, so one device with bad data never holds up the others; not if the database itself is away."""
         with self.inbox_lock:
             waiting, self.inbox = self.inbox, []
         try:
@@ -192,8 +195,20 @@ class Tracking:
                 m["ok"] = vid is not None and vid in self.world.vehicles
                 if m["ok"]:
                     by_vehicle.setdefault(vid, []).extend(m["readings"])
-            if by_vehicle:
-                self.take(by_vehicle, "teltonika")
+                    m["vid"] = vid
+            try:
+                if by_vehicle:
+                    self.take(by_vehicle, "teltonika")
+            except OperationalError:
+                raise
+            except Exception:  # noqa: BLE001 - see above
+                for vid, readings in by_vehicle.items():
+                    try:
+                        self.take({vid: readings}, "teltonika")
+                    except Exception as e:  # noqa: BLE001 - raised again in the requests of this vehicle
+                        for m in waiting:
+                            if m.get("vid") == vid:
+                                m["error"] = e
         except Exception as e:  # noqa: BLE001 - raised again in each request
             for m in waiting:
                 m["error"] = e

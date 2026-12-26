@@ -1,4 +1,4 @@
-"""Load test: the real app under a realistic day's work, on a throwaway database. How to run it: DEPLOY.md, "Load test".
+"""Load test: the real app under a realistic day's work, on a throwaway database. Give it 5 minutes more than --minutes.
 
     python scripts/load_test.py --minutes 10
 
@@ -13,6 +13,7 @@ one a simulation) and then plays, per company:
 Nothing leaves this PC: a local stand-in answers for the map and weather services, and the child refuses every other address.
 The child gets a clean environment, so no .env, key or real database can reach it. It stops when this script stops, also when
 that is killed: it watches a pipe to it.
+Exit code 0: no failed request, no error in the server log, and the test itself did not fail. Speed and memory are for you to judge.
 """
 import argparse
 import asyncio
@@ -413,7 +414,7 @@ def office(c):
 
 async def play(companies, http, numbers, secret, seconds):
     end, jobs = time.monotonic() + seconds, []
-    scale = min(1, seconds / 60)              # a very short run (the test) still does everything once
+    scale = min(1, seconds / 60)              # a very short run still does everything once
 
     def add(period, step):
         jobs.append(asyncio.create_task(every(period, end, step)))
@@ -592,6 +593,9 @@ def free_port():
 def run(a):
     if a.database_url:
         check_database(a.database_url)
+    if a.out:                                # a path that can't be written fails now, not after the run
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        open(a.out, "a", encoding="utf-8").close()
     folder = Path(tempfile.mkdtemp(prefix="fleetmind-load-"))
     url = a.database_url or f"sqlite:///{(folder / 'load.db').as_posix()}"
     secret, port = secrets.token_urlsafe(48), free_port()
@@ -656,7 +660,7 @@ def main(argv=None):
         return serve(a.serve, a.fake, a.probe)
     a.drivers = min(a.drivers, a.vehicles)
     result = run(a)
-    return 1 if result["errors"] or result["failures"] else 0
+    return 1 if result["errors"] or result["failures"] or result["server_errors"] else 0
 
 
 if __name__ == "__main__":

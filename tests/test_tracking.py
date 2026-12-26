@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from test_restart import _offline, clock, empty_db, start, url  # noqa: F401 - fixtures
 
 from backend import auth, sim, tracking
@@ -191,6 +192,32 @@ def test_devices_that_send_together_are_stored_together_and_each_gets_its_own_an
     assert [type(x) for x in together(t, again)] == [ZeroDivisionError] * 2, "nobody is told it was kept"
     monkeypatch.setattr(t.store, "save_locations", save)
     assert together(t, again) == [True, True] and shown(t)["lat"] == RIGA[0]
+
+
+def test_one_device_that_cannot_be_stored_does_not_hold_up_the_others(url, clock, monkeypatch):  # noqa: F811
+    t = live(url, clock)
+    t.tracking.add_device(IMEI, "TR-0", "Eva")
+    t.tracking.add_device(IMEI2, "TR-1", "Eva")
+    save, calls = t.store.save_locations, []
+
+    def picky(points):
+        calls.append(len(points))
+        if any(vid == "TR-0" for vid, _ in points):
+            raise ValueError("bad data")
+        save(points)
+    monkeypatch.setattr(t.store, "save_locations", picky)
+    bad, good = together(t, [(IMEI, [at(t, RIGA)]), (IMEI2, [at(t, NEAR)])])
+    assert isinstance(bad, ValueError) and good is True
+    assert shown(t, "TR-1")["lat"] == NEAR[0] and len(t.store.locations("TR-1", 0, 1e12)) == 1
+
+    def away(points):
+        calls.append(len(points))
+        raise OperationalError("insert", {}, Exception("away"))
+    go(t, clock, 5)
+    calls.clear()
+    monkeypatch.setattr(t.store, "save_locations", away)
+    answers = together(t, [(IMEI, [at(t, RIGA)]), (IMEI2, [at(t, RIGA)])])
+    assert [type(x) for x in answers] == [OperationalError] * 2 and len(calls) == 1, "no waiting for the database once per device"
 
 
 def test_the_driver_confirms_the_arrival_and_gps_only_hints(url, clock):  # noqa: F811
