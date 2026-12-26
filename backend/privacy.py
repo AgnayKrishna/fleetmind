@@ -7,17 +7,22 @@ Who may do what:
 Every export and deletion is in the audit log. Deleted data stays in the backups for about 8 weeks (backup.py).
 
 Deleting a driver (delete_driver) is for good and keeps the history without the person: the account, name, phone, licence,
-Telegram link, sessions, messages and location history go; orders, their delivery photos and invoices stay. The name is replaced in every text
-of every company table, taken from the metadata, so a new table is included by itself. What it can't find: a nickname, a
-misspelled name or another grammatical form that somebody typed. And if another person has exactly the same name, old texts
-lose that name too.
+Telegram link, sessions, messages and location history go; orders, their delivery photos and invoices stay. The name is replaced
+only where a person or free text stands (CLEAN, PERSON, TEXT), never in an id, a status, a kind or an amount. What it can't
+find: a nickname, a misspelled name or another grammatical form that somebody typed. And if another account or a vehicle is
+called exactly the same, the name stays in shared texts, and the admin is told.
+
+In the audit log the account becomes "deleted driver #12345678", the same in all its entries, so what one person did still
+belongs together. What they did in another role, before they were a driver, stays under their username.
 
 A vehicle's driver name belongs to the account that is linked to the vehicle, unless more accounts are linked to it.
 """
 import csv
+import hashlib
 import io
 import json
 import re
+import threading
 import time
 import zipfile
 from datetime import UTC, datetime
@@ -25,7 +30,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import JSON, delete, func, select, tuple_, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from . import audit, auth, db, photos, retention, storage, telegram_bot
@@ -139,9 +144,57 @@ def _csv(cells):
     return s.getvalue().encode("utf-8", "replace")
 
 
-def _download(parts, name):
-    return StreamingResponse(parts, media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="{name}-{datetime.now(UTC):%Y-%m-%d}.zip"', "Cache-Control": "no-store"})
+# An export reads everything a company has, so there is one at a time for a company and a few on the server.
+MAX_EXPORTS, EXPORT_S = 3, 1800             # one that takes longer (nobody reads it any more?) doesn't count
+_exports, _exports_lock = {}, threading.Lock()                # {company: when it began}
+
+
+def _begin_export(cid):
+    """A function to call when the export is over. Refused: not now."""
+    with _exports_lock:
+        now = time.monotonic()
+        for c in [c for c, began in _exports.items() if now - began > EXPORT_S]:
+            del _exports[c]
+        if cid in _exports:
+            raise Refused("an export of your company is already being made: wait until it is finished")
+        if len(_exports) >= MAX_EXPORTS:
+            raise Refused("the server is busy with other exports: try again in a few minutes")
+        _exports[cid] = now
+
+    def over():
+        with _exports_lock:
+            if _exports.get(cid) == now:
+                del _exports[cid]
+    return over
+
+
+class _Download(StreamingResponse):
+    def __init__(self, parts, name, over):
+        super().__init__(parts, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{name}-{datetime.now(UTC):%Y-%m-%d}.zip"', "Cache-Control": "no-store"})
+        self.over = over
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:                                              # also when it broke off, or nobody waited for it
+            self.over()
+
+
+def _export(request, parts, name, note):
+    """parts: a function that gives the bytes. note: for the audit log; without it no export."""
+    t = request.state.tenant
+    try:
+        over = _begin_export(t.id)
+    except Refused as e:
+        return _no(429, str(e))
+    try:
+        t.store.sync(t.world)
+        t.store.add_audit(note)
+        return _Download(parts(), name, over)
+    except BaseException:
+        over()
+        raise
 
 
 # ---------------- all data of one company ----------------
@@ -160,9 +213,15 @@ def _clean(x):
     return x
 
 
-def _own_row(table, row, user):
-    """What the company admin gets of a row, or None."""
+def _people(store, company):
+    return {u["username"] for u in store.people().get(company, [])}
+
+
+def _own_row(table, row, user, people):
+    """What the company admin gets of a row, or None. people: the usernames of the company."""
     r = {k: _clean(v) for k, v in row.items() if k not in SECRET.get(table, ())}
+    if table == "settings" and r["key"] == telegram_bot.LANGS_KEY:         # the first company's has FleetMind's staff in it
+        r |= {"value": {"v": {u: x for u, x in ((r["value"] or {}).get("v") or {}).items() if u in people}}, "updated_by": None}
     if table == "settings" and (r["key"] in SECRET_SETTINGS or audit._SECRET.search(r["key"])) or r.get("agent") == SALES:
         return None
     if table == "audit_log":
@@ -187,7 +246,7 @@ PHOTO_COLUMNS = ("order_id", "photo_id", "kind", "bytes", "at", "by", "file")
 
 def company_zip(store, company, user, with_photos=True):
     """The bytes of the ZIP, a bit at a time."""
-    z = _Zip()
+    z, people = _Zip(), _people(store, company)
     with Session(store.engine) as s:
         yield from z.json("company.json", store._company_dict(s.get(db.Company, company)))
     for t in Base.metadata.sorted_tables:
@@ -195,7 +254,7 @@ def company_zip(store, company, user, with_photos=True):
             continue
 
         def rows(t=t):
-            return filter(None, (_own_row(t.name, r, user) for r in _rows(store, t, company)))
+            return filter(None, (_own_row(t.name, r, user, people) for r in _rows(store, t, company)))
         yield from z.table(f"data/{t.name}", [c.name for c in t.c if c.name not in SECRET.get(t.name, ())], rows,
                            as_csv=t.name != "world_parts")
     found, broken = [], 0
@@ -227,14 +286,14 @@ def _readme(title, counts, lines):
 
 
 # ---------------- which vehicle a driver had, and when ----------------
-def linked_periods(store, u):
-    """[(vehicle, from, until, sure)] in seconds since 1970, from the audit log. Before the log begins nobody knows: then
+def linked_periods(store, u, alias=None):
+    """alias: what a deletion that stopped halfway already wrote for the username. [(vehicle, from, until, sure)] in seconds since 1970, from the audit log. Before the log begins nobody knows: then
     the first vehicle we know of, sure=False."""
     a, now = AuditEntry, time.time()
     with Session(store.engine) as s:
         begin = s.scalar(select(func.min(a.at)).where(a.company == store.company))
         said = s.execute(select(a.at, a.action, a.details).where(
-            a.company == store.company, a.target == u["username"],
+            a.company == store.company, a.target.in_((u["username"], alias or u["username"])),
             a.action.in_(("user.create", "user.change", "user.disable", "user.enable"))).order_by(a.id)).all()
         made = datetime.fromisoformat(s.get(User, u["username"]).created_at).timestamp()
     steps, first, on = [], None, True                     # (at, vehicle or None, is the account active)
@@ -276,8 +335,6 @@ def _setting(store, key, default):
 
 def driver_names(t, u):
     """(names that are theirs, names on their vehicle that are not certainly theirs)."""
-    def same(a, b):
-        return " ".join(str(a or "").split()).casefold() == " ".join(str(b or "").split()).casefold()
     vid, others = u["vehicle_id"], [x for x in t.store.list_users() if x["username"] != u["username"]]
     shared = any(x["role"] == "driver" and x["vehicle_id"] == vid for x in others)
     with t.world.lock:
@@ -286,9 +343,9 @@ def driver_names(t, u):
     on_it += [r.get("driver") for r in _setting(t.store, VEHICLES, []) if vid and r.get("id") == vid]
     mine, unsure = [u["name"]], []
     for name in on_it:
-        if not name or name == NOBODY_DRIVES or any(same(name, x) for x in mine + unsure):
+        if not name or name == NOBODY_DRIVES or any(_same(name, x) for x in mine + unsure):
             continue
-        if any(same(name, x["name"]) for x in others):
+        if any(_same(name, x["name"]) for x in others):
             continue                                       # somebody else's, by name
         (unsure if shared else mine).append(name)
     return mine, unsure
@@ -321,7 +378,7 @@ def driver_zip(t, u, user):
     sure = [p[:3] for p in periods if p[3]]
     langs, links = _setting(st, telegram_bot.LANGS_KEY, {}), _setting(st, "telegram_links", {})
     contact = [{k: r.get(k) for k in ("name", "vehicle_id", "phone", "licence")} for r in _setting(st, DRIVERS, [])
-               if _is_theirs(r, names, vid)]
+               if _is_theirs(r, names)]
     kept = json.loads(st.part(UNDO_PART) or "{}").get("vehicles", [])       # what the undo of "Replace the sample fleet" has of them
     contact += [{"name": v["driver"], "vehicle_id": v["id"], **(v.get("driver_info") or {}), "kept_for": "undo of the replaced sample fleet"}
                 for v in kept if who.is_name(v.get("driver"))]
@@ -388,156 +445,229 @@ def driver_zip(t, u, user):
 
 # ---------------- taking a person out of the history ----------------
 _GENERIC = {"driver", "admin", "dispatcher", "employee", "user", "test", "vaditajs", "vadītājs", "водитель"}
-_PERSON = {"by", "from", "name", "driver", "username", "target"}            # fields that hold a person and nothing else
-_NOT_THEM = {"customer", "receiver", "pickup", "dropoff", "places", "locations", "buyer", "seller"}   # other people and places
+# The fields a person can be in, inside JSON and in the running world. Nothing else is ever changed: a driver called "idle"
+# or "LV-T02" must not change a status or an id. A person and nothing else:
+PERSON = {"by", "from", "driver", "created_by", "undone_by", "redone_by", "updated_by", "decided_by"}
+# what somebody, or an agent, wrote:
+TEXT = {"text", "title", "summary", "label", "detail", "notes", "note", "cargo", "instead", "undo_reason", "redone", "redo_blocked"}
+_SKIP = {"customer", "receiver", "pickup", "dropoff", "transfer_from", "apply", "undo", "redo"}      # other people, places, the app's tasks
+
+# The same for the columns of every table: a test asks for a decision about each new one.
+CLEAN = {
+    "orders": {"cargo", "data"}, "approvals": {"title", "summary", "decided_by", "data"}, "decisions": {"text"},
+    "company_memory": {"action", "reason", "by"}, "invoices": {"created_by"}, "settings": {"updated_by"},
+    "service_plans": {"name", "updated_by"}, "trackers": {"connected_by"}, "gps_devices": {"added_by"},
+    "file_imports": {"filename", "created_by", "undone_by"}, "world_parts": {"data"},
+    "audit_log": {"username", "target", "details", "ip"}}                                              # see _erase_entry
+KEEP = {
+    "orders": {"id", "run", "pickup", "dropoff", "priority", "status", "vehicle", "updated_at"},
+    "approvals": {"id", "run", "event", "state", "recommended", "decision", "created_sim", "decided_sim", "updated_at"},
+    "decisions": {"run", "sim_time", "agent", "kind", "model", "created_at"},
+    "company_memory": {"kind", "agent", "created_at"},
+    "invoices": {"number", "order_id", "data", "created_at"},                                          # as it was issued
+    "settings": {"key", "value", "updated_at"},                                # delete_driver does the values that matter
+    "service_plans": {"id", "vehicle", "due_date", "last_date", "updated_at"},
+    "trackers": {"provider", "sealed_key", "units", "connected_at"}, "gps_devices": {"imei", "vehicle", "added_at"},
+    "file_imports": {"id", "kind", "created_at", "undone_at"}, "world_parts": {"part"}, "world_runs": {"run", "saved_at"},
+    "audit_log": {"role", "kind", "action"},
+    "autonomy_events": {"run", "week", "kind", "outcome", "ref", "sim_time", "created_at"},
+    "report_events": {"run", "week", "metric", "detail", "sim_time", "created_at"},                    # figures
+    "fuel_transactions": {"key", "import_id", "vehicle", "date", "time", "category", "product", "unit", "currency", "station",
+                          "card_last4", "receipt"},
+    "odometer_readings": {"key", "import_id", "vehicle", "date", "time"}, "locations": {"vehicle"},
+    "ai_calls": {"day", "reason", "model", "outcome", "why"}, "ai_days": {"day"}}
+OWN_STEP = {"users", "sessions", "truck_assignments"}           # their rows are deleted, or belong to other people
+
+
+def _same(a, b):
+    return " ".join(str(a or "").split()).casefold() == " ".join(str(b or "").split()).casefold()
 
 
 class Eraser:
     """Replaces a driver's names and username in texts. protect: other people's names, customers and places. A longer one
-    of those that has the driver's name in it stays as it is ("Anna" the driver, "Anna Ozola" the dispatcher)."""
-    def __init__(self, names, username, protect=()):
-        self.names, self.username = {" ".join(n.split()).casefold() for n in names if n and n.strip()}, username
-        free = [n for n in self.names if n not in _GENERIC and len(n) > 1]           # a name like "Driver" is in every sentence
-        real = [" ".join(n.split()) for n in names if n and " ".join(n.split()).casefold() in free]
+    of those that has the driver's name in it stays as it is ("Anna" the driver, "Anna Ozola" the dispatcher).
+    shared: those of the names that somebody or something else has too: they stay, except where it is certainly this account.
+    alias: what stands for the username. owns(vehicle): could a driver of this name on that vehicle be this one?"""
+    def __init__(self, names, username, protect=(), shared=(), alias=DELETED_USER, owns=lambda vid: True):
+        def norm(n):
+            return " ".join(str(n).split())
+        self.names, self.username, self.alias, self.owns = {norm(n).casefold() for n in names if n and n.strip()}, username, alias, owns
+        self.shared = {norm(n).casefold() for n in shared}
+        real = {norm(n) for n in names if n and norm(n).casefold() not in _GENERIC and len(norm(n)) > 1}    # "Driver" is in every sentence
 
         def part(n):
             words = r"\s+".join(map(re.escape, n.split()))
             return rf"(?i:{words})" if " " in n else words       # one word: "Max" the driver, not "max"
-        mine = "|".join(map(part, sorted(set(real), key=len, reverse=True)))
+
+        def either(some):
+            return "|".join(map(part, sorted(some, key=len, reverse=True)))
+        mine = either(n for n in real if n.casefold() not in self.shared)
         text = mine and re.compile(rf"(?<!\w)(?:{mine})(?!\w)")
-        longer = sorted({" ".join(str(p).split()) for p in protect if p and mine and text.search(str(p))
-                         and " ".join(str(p).split()).casefold() not in self.names}, key=len, reverse=True)
-        keep = "|".join(part(p) for p in longer)
+        keep = either({norm(p) for p in protect if p and mine and text.search(str(p)) and norm(p).casefold() not in self.names})
         self.text = mine and re.compile(rf"(?<!\w)(?:(?P<keep>{keep or '(?!)'})|(?:{mine}))(?!\w)")
+        self.any = re.compile(rf"(?<!\w)(?:{either(real) or '(?!)'})(?!\w)")
         un = re.escape(username)
+        self.pair = re.compile(rf"(?<!\w)(?:{either(real | set(names)) or '(?!)'})(?= \({un}[,)])")          # "Name (username, role)"
         # a username like "driver" only where it can't be the word: "Name (driver, role)", "person: driver"
-        self.user = re.compile(rf"(?<![\w.@-]){un}(?![\w@-]|\.\w)" if re.search(r"[^a-z]", username)
+        self.user = re.compile(rf"(?<![\w.@-]){un}(?![\w@-]|\.\w)" if re.search(r"[^a-z]", username) and username not in self.shared
                                else rf"(?<=\(){un}(?=[,)])|(?<=person: ){un}(?!\w)")
 
     def is_name(self, x):
         return isinstance(x, str) and " ".join(x.split()).casefold() in self.names
 
+    def drives(self, vid, name):
+        """Is this name on this vehicle theirs?"""
+        return self.is_name(name) and self.owns(vid)
+
     def sub(self, s, field=None):
-        if field in _PERSON or field and field.endswith("_by"):
-            if self.is_name(s):
+        """A text, or a field with a person in it (PERSON)."""
+        if field in PERSON or field and field.endswith("_by"):
+            if self.is_name(s) and " ".join(s.split()).casefold() not in self.shared:
                 return DELETED
             if s == self.username:
-                return DELETED_USER
+                return self.alias
+        s = self.pair.sub(DELETED, s)
         if self.text:
             s = self.text.sub(lambda m: m[0] if m["keep"] else DELETED, s)
-        return self.user.sub(DELETED_USER, s)
+        return self.user.sub(self.alias, s)
 
-    def walk(self, x, field=None):
-        """x without the person; the same object if they aren't in it."""
-        if field in _NOT_THEM:
+    def about(self, s):
+        """A text that is about them and nobody else: also a shared name goes."""
+        return self.user.sub(self.alias, self.any.sub(DELETED, s))
+
+    def walk(self, x, field=None, texts=TEXT):
+        """x without the person in its fields of PERSON and texts; the same object if they aren't in it."""
+        if field in _SKIP:
             return x
         if isinstance(x, str):
-            new = self.sub(x, field)
+            new = self.sub(x, field) if field in PERSON or field in texts else x
             return x if new == x else new
-        if isinstance(x, dict):
-            new = {k: self.walk(v, k) for k, v in x.items()}
+        if isinstance(x, dict):                     # the keys of "notes" are the names of the agents
+            new = {k: self.walk(v, field if field == "notes" else k, texts) for k, v in x.items()}
             return x if all(new[k] is x[k] for k in x) else new
         if isinstance(x, (list, tuple)):
-            new = [self.walk(v, field) for v in x]
+            new = [self.walk(v, field, texts) for v in x]
             return x if all(a is b for a, b in zip(new, x)) else type(x)(new)
         return x
 
 
-def _is_theirs(row, names, vid):
+def _is_theirs(row, names):
     """A row of the drivers' file. names has the name on their vehicle only if it is theirs."""
-    return " ".join(str(row.get("name") or "").split()).casefold() in {" ".join(n.split()).casefold() for n in names}
+    return any(_same(row.get("name"), n) for n in names)
 
 
-def _quotes(text, name_pattern, vid):
-    """What a dispatcher wrote to the driver, and what the driver wrote about a problem, in a line of the log."""
+def _quotes(text, eraser, vid):
+    """A line of the log without what a dispatcher wrote to the driver, and what the driver wrote about a problem."""
     if vid:
         text = re.sub(rf'(messaged the driver of {re.escape(vid)}): ".*"', r"\1.", text)
-    return re.sub(rf'(Driver {name_pattern} reported a problem on \S+(?: \(Telegram\))?): ".*"', r"\1.", text)
+        text = re.sub(rf'(Driver {eraser.any.pattern} reported a problem on {re.escape(vid)}(?: \(Telegram\))?): ".*"', r"\1.", text)
+    return re.sub(rf'(Driver {re.escape(DELETED)} reported a problem on \S+(?: \(Telegram\))?): ".*"', r"\1.", text)
 
 
-def _erase_from_world(t, eraser, vids, vid):
-    """The running world, under its lock. vid: the vehicle they have now. vids: vehicles of other accounts keep their name."""
+def _erase_plan(p, eraser):
+    """A service plan: only here "name" is something a person typed."""
+    return p | {"name": eraser.sub(p["name"]), "updated_by": p["updated_by"] and eraser.sub(p["updated_by"], "updated_by")}
+
+
+def _erase_entry(e, eraser):
+    """What changes in an entry of the audit log. It has to stay true: only what this account did as a driver, what was done to
+    it, and what an agent or a person wrote. Never the money, the settings, or what somebody did in another role."""
+    kind, new = e["action"].split(".")[0], {}
+    if e["username"] == eraser.username:
+        if e["role"] != "driver":
+            return new
+        new |= {"username": eraser.alias, "ip": None}
+    if e["target"] == eraser.username and (kind in ("user", "telegram") or e["action"] == "export.driver"):
+        said = re.sub(r"(^|; )name: .* -> .*?(?=; role: |; vehicle_id: |$)", rf"\1name: {DELETED} -> {DELETED}", e["details"])
+        new |= {"target": eraser.alias, "details": eraser.about(said)}
+    elif kind in ("ai", "approval"):
+        new["details"] = eraser.sub(e["details"])
+    elif e["action"] in ("import.add", "import.remove"):
+        if e["details"] == "drivers":
+            new["target"] = eraser.sub(e["target"], "driver")
+    elif kind == "import":                                          # the name of a file
+        new["target"] = eraser.sub(e["target"])
+    return {k: x for k, x in new.items() if x != e[k]}
+
+
+def _erase_from_world(t, eraser, vid):
+    """The running world, under its lock. vid: the vehicle they have now."""
     w = t.world
-    pattern = re.escape(DELETED)
     with w.lock:
         for v in w.vehicles.values():
-            if v["id"] not in vids and eraser.is_name(v["driver"]):
+            if eraser.drives(v["id"], v["driver"]):
                 v["driver"] = NOBODY_DRIVES
                 v.pop("driver_info", None)
-            for k, x in v.items():
-                if k not in ("driver", "route", "cum") and isinstance(x, (str, dict, list)):
-                    v[k] = eraser.walk(x, k)
-        for d in [*w.jobs.values(), *w.approvals.values(), *w.actions.values(), *w.service_plans.values(), *w.log, *w.memory,
-                  *w.audit_events, *w.report_events, *w.history, *w.zones]:
+            if v["fault"]:                                          # in the driver's own words
+                v["fault"] = eraser.sub(v["fault"])
+        for d in [*w.jobs.values(), *w.approvals.values(), *w.actions.values(), *w.log]:
             for k, x in d.items():
                 d[k] = eraser.walk(x, k)
+        for p in w.service_plans.values():
+            p.update(_erase_plan(p, eraser))
+        for m in w.memory:
+            m.update({k: m[k] and eraser.sub(m[k], k) for k in ("action", "reason", "by") if k in m})
+        for e in w.audit_events:
+            e.update(_erase_entry(e, eraser))
         for e in w.log:
-            e["text"] = _quotes(e["text"], pattern, vid)
+            e["text"] = _quotes(e["text"], eraser, vid)
         for m in [m for m in w.messages if m["vehicle"] == vid]:
             w.messages.remove(m)
         for m in w.messages:
             m["text"], m["from"] = eraser.sub(m["text"]), eraser.sub(m["from"], "from")
 
 
-# text columns that hold something else (places, a station, an issued invoice), or a secret
-KEEP_COLUMNS = {"orders": {"pickup", "dropoff"}, "invoices": {"data"}, "fuel_transactions": {"station"}, "trackers": {"sealed_key"}}
-OWN_STEP = {"users", "sessions", "truck_assignments"}           # their rows are deleted, or belong to other people
-
-
-def _texts(table):
-    return [c for c in table.c if isinstance(c.type, (db.String, db.Text, JSON)) and not c.primary_key and c.name != "company"
-            and c.name not in KEEP_COLUMNS.get(table.name, ())]
-
-
 def _erase_row(table, row, eraser, vid):
     """{column: new value} of what changes."""
+    if table.name == "audit_log":
+        return _erase_entry(row, eraser)
     new = {}
-    for c in _texts(table):
-        old = row[c.name]
-        if table.name == "settings" and c.name == "value":
-            if row["key"] in (DRIVERS, VEHICLES) or row["key"].startswith(("company_", "telegram_")):
-                continue                                         # the last step does those that matter
+    for c in CLEAN[table.name]:
+        old = row[c]
         if table.name == "world_parts":
             x = _erase_part(row["part"], old, eraser, vid)
+        elif isinstance(old, str):
+            x = eraser.sub(old, c)
         else:
-            x = eraser.walk(old, c.name)
-            if table.name == "decisions" and c.name == "text":
-                x = _quotes(x, re.escape(DELETED), vid)
+            x = eraser.walk(old)
+        if table.name == "decisions":
+            x = _quotes(x, eraser, vid)
         if x != old:
-            new[c.name] = x
-    if table.name == "audit_log" and row["username"] == eraser.username:
-        new["ip"] = None
+            new[c] = x
     return new
 
 
 def _erase_part(part, text, eraser, vid):
     """A saved part of the running day that the app doesn't write any more ("unread..."), or not yet again."""
+    name = part.rpartition(":")[2] if part.startswith("unread") else part
     try:
         data = json.loads(text)
     except ValueError:                                           # damaged: nobody can tell what is in it
         return "" if eraser.sub(text) != text or any(json.dumps(n)[1:-1].casefold() in text.casefold() for n in eraser.names) else text
-    name = part.rpartition(":")[2] if part.startswith("unread") else part
-    if name == "messages" and isinstance(data, list):
-        data = [m for m in data if m.get("vehicle") != vid]
 
-    def nobody(vehicles):
-        return [{k: x for k, x in v.items() if k != "driver_info"} | {"driver": NOBODY_DRIVES} if eraser.is_name(v.get("driver")) else v
-                for v in vehicles]
+    def vehicles(them):
+        them = [v | {"fault": eraser.sub(v["fault"])} if v.get("fault") else v for v in them]
+        return [{k: x for k, x in v.items() if k != "driver_info"} | {"driver": NOBODY_DRIVES} if eraser.drives(v.get("id"), v.get("driver"))
+                else v for v in them]
     if name == "vehicles" and isinstance(data, list):
-        data = nobody(data)
-    if name == UNDO_PART and isinstance(data, dict):              # what "Replace the sample fleet" can still bring back
-        data |= {"vehicles": nobody(data["vehicles"]), "rows": [
-            {k: x for k, x in r.items() if k != "driver"} if eraser.is_name(r.get("driver")) else r for r in data["rows"]]}
-    data = eraser.walk(data)
-    if name == "log" and isinstance(data, list):
-        data = [e | {"text": _quotes(e.get("text", ""), re.escape(DELETED), vid)} for e in data]
+        data = vehicles(data)
+    elif name == UNDO_PART and isinstance(data, dict):            # what "Replace the sample fleet" can still bring back
+        data |= {"by": data.get("by") and eraser.sub(data["by"], "by"), "vehicles": vehicles(data["vehicles"]),
+                 "plans": [_erase_plan(p, eraser) for p in data["plans"]], "rows": [
+            {k: x for k, x in r.items() if k != "driver"} if eraser.drives(r.get("id"), r.get("driver")) else r for r in data["rows"]]}
+    elif name == "messages" and isinstance(data, list):
+        data = eraser.walk([m for m in data if m.get("vehicle") != vid])
+    elif name == "log" and isinstance(data, list):
+        data = [e | {"text": _quotes(e.get("text", ""), eraser, vid)} for e in eraser.walk(data)]
+    elif name == "actions":
+        data = eraser.walk(data)
     return text if data == json.loads(text) else json.dumps(data)
 
 
 def _erase_from_tables(store, eraser, vid, own_part=False):
     """Every company table, a page at a time. own_part: also the parts of the running day that Store.sync writes."""
     for t in Base.metadata.sorted_tables:
-        if "company" not in t.c or t.name in OWN_STEP or not _texts(t):
+        if t.name not in CLEAN:
             continue
         key, last = _key(t), None
         while True:
@@ -554,20 +684,46 @@ def _erase_from_tables(store, eraser, vid, own_part=False):
             time.sleep(0.005)                                    # others write in between
 
 
+def _shared(t, u, names):
+    """Those of the names that another account or a vehicle has too, and the username if a vehicle is called like that."""
+    with t.world.lock:
+        taken = list(t.world.vehicles)
+    taken += [x["name"] for x in t.store.list_users() if x["username"] != u["username"]]
+    return [n for n in [*names, u["username"]] if any(_same(n, x) for x in taken)]
+
+
 def driver_check(t, u):
-    """What deleting would do, for the screen: {"names", "other_names", "on_job"}."""
+    """What deleting would do, for the screen: {"names", "other_names" (they stay), "on_job"}."""
     mine, unsure = driver_names(t, u)
+    stay = [n for n in _shared(t, u, mine) if n in mine]
     with t.world.lock:
         v = t.world.vehicles.get(u["vehicle_id"])
-        return {"names": mine, "other_names": unsure, "vehicle": u["vehicle_id"], "on_job": v["job_id"] if v else None}
+        return {"names": [n for n in mine if n not in stay], "other_names": unsure + stay, "vehicle": u["vehicle_id"],
+                "on_job": v["job_id"] if v else None}
+
+
+def _alias(user):
+    """What stands for a deleted account in the audit log. The same when the deletion is tried again; nobody can work out the
+    username from it, because the password's hash, which has a random part, is deleted with the account."""
+    return f"{DELETED_USER} #{int(hashlib.sha256(user['password_hash'].encode()).hexdigest(), 16) % 10 ** 8:08d}"
 
 
 def delete_driver(t, u, by):
     """Take a driver out for good. by: the company admin. Every step can be repeated: if one fails, the account is still
-    there (disabled), and deleting it again finishes the work. Returns {"locations": rows deleted}."""
-    st, w, username, vid = t.store, t.world, u["username"], u["vehicle_id"]
-    if t.id == db.DEFAULT_COMPANY and username in {x["username"] for x in auth.DEMO_USERS}:
+    there (disabled), and deleting it again finishes the work. Returns {"locations": rows deleted}, and "warning" if the name
+    stays somewhere."""
+    if t.id == db.DEFAULT_COMPANY and u["username"] in {x["username"] for x in auth.DEMO_USERS}:
         raise Refused("this is a demo account: it can't be deleted")          # the next start would make it again
+    with t.setup_lock:                         # a file or a driver typed in at this moment would save the old list again
+        return _delete_driver(t, u, by)
+
+
+def _delete_driver(t, u, by):
+    st, w, username, vid = t.store, t.world, u["username"], u["vehicle_id"]
+    account = st.company_user(username)
+    if not account:
+        raise Refused("no such user in your company")                         # somebody else was faster
+    alias = _alias(account)
     with w.lock:                                                # nobody gives them a job in between
         v = w.vehicles.get(vid)
         if v and v["job_id"]:
@@ -578,16 +734,16 @@ def delete_driver(t, u, by):
     if t.bot:
         t.bot._phones.pop(vid, None)
     names, _ = driver_names(t, u)
-    others = [x for x in st.list_users() if x["username"] != username]
-    n = sum(st.delete_locations_before(b, vehicle=v, since=a) for v, a, b, _ in linked_periods(st, u))    # needs the audit log
+    others, shared = [x for x in st.list_users() if x["username"] != username], _shared(t, u, names)
+    n = sum(st.delete_locations_before(b, vehicle=v, since=a) for v, a, b, _ in linked_periods(st, u, alias))    # needs the audit log
     with w.lock:
         protect = [x["name"] for x in others] + [v["driver"] for v in w.vehicles.values()] + [p[0] for p in w.locations.values()] \
             + [j.get("customer") for j in w.jobs.values()] + [t.settings()["company_name"]]
-    eraser = Eraser(names, username, protect)
-    # vehicles whose driver has the same name but is somebody else, by their own account
-    theirs = {x["vehicle_id"] for x in others if x["role"] == "driver" and eraser.is_name(x["name"])}
+    # vehicles of other drivers with the same name. If there are any, only their own vehicle is certainly theirs
+    theirs = {x["vehicle_id"] for x in others if x["role"] == "driver" and any(_same(x["name"], n) for n in names)}
+    eraser = Eraser(names, username, protect, shared, alias, owns=lambda x: x not in theirs and (not theirs or x == vid))
     _erase_from_tables(st, eraser, vid)
-    _erase_from_world(t, eraser, theirs, vid)
+    _erase_from_world(t, eraser, vid)
     st.sync(w)
     if st.replaced:
         raise Refused("FleetMind is being updated: try again in a moment")
@@ -599,10 +755,9 @@ def delete_driver(t, u, by):
             if not old:
                 continue
             if key == DRIVERS:
-                new = [r for r in old if not _is_theirs(r, names, vid)]
+                new = [r for r in old if not eraser.drives(r.get("vehicle_id"), r.get("name"))]
             elif key == VEHICLES:
-                new = [{k: x for k, x in r.items() if k != "driver"} if eraser.is_name(r.get("driver")) and r.get("id") not in theirs
-                       else r for r in old]
+                new = [{k: x for k, x in r.items() if k != "driver"} if eraser.drives(r.get("id"), r.get("driver")) else r for r in old]
             else:
                 new = {k: x for k, x in old.items() if k != username}
             if new != old:
@@ -610,10 +765,12 @@ def delete_driver(t, u, by):
         s.execute(delete(Login).where(Login.username == username))
         s.execute(delete(TruckAssignment).where(TruckAssignment.company == st.company, TruckAssignment.username == username))
         s.execute(delete(User).where(User.company == st.company, User.username == username))
-        st._note(s, audit.note(by, "user.delete", "a driver", f"{n} positions deleted"))
+        st._note(s, audit.note(by, "user.delete", alias, f"{n} positions deleted"))
     st.logins_changed()
     w.add_log("Fleet manager", f"{by['name']} deleted a driver's account and personal data.", "approval")
-    return {"locations": n}
+    stay = next((x for x in names if x in shared), None)
+    return {"locations": n} | ({} if stay is None else {"warning": f"The account and its own data are deleted, but the name \"{stay}\" stays in "
+                               "older texts: another account or a vehicle is called the same"})
 
 
 # ---------------- the routes ----------------
@@ -632,10 +789,9 @@ def periods(request: Request):
 @router.get("/api/privacy/export")
 def company_export(request: Request, photos: bool = True):
     """All data of the admin's own company, as a ZIP."""
-    t = request.state.tenant
-    t.store.sync(t.world)
-    t.store.add_audit(audit.note(request.state.user, "export.company", t.id, "all data" + (", with photos" if photos else "")))
-    return _download(company_zip(t.store, t.id, request.state.user, photos), f"fleetmind-{t.id}")
+    t, user = request.state.tenant, request.state.user
+    return _export(request, lambda: company_zip(t.store, t.id, user, photos), f"fleetmind-{t.id}",
+                   audit.note(user, "export.company", t.id, "all data" + (", with photos" if photos else "")))
 
 
 @router.get("/api/privacy/drivers/{username}/export")
@@ -646,9 +802,8 @@ def driver_export(username: str, request: Request):
         u = _driver(t, username)
     except Refused as e:
         return _no(404, str(e))
-    t.store.sync(t.world)
-    t.store.add_audit(audit.note(request.state.user, "export.driver", u["username"], "all data of this driver"))
-    return _download(driver_zip(t, u, request.state.user), "fleetmind-driver")
+    return _export(request, lambda: driver_zip(t, u, request.state.user), "fleetmind-driver",
+                   audit.note(request.state.user, "export.driver", u["username"], "all data of this driver"))
 
 
 @router.get("/api/privacy/drivers/{username}")

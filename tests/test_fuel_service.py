@@ -102,6 +102,7 @@ def test_two_people_import_the_same_file_at_the_same_moment(both_urls):  # noqa:
     assert s.save_import("i2", "fuel", "a.csv", fuel[:2], km[:2], 0, 0, False) is None
     late = s.save_import("i3", "fuel", "a.csv", fuel, km, 0, 0, False)
     assert (late["rows"], late["duplicates"]) == (1, 2) and len(s.fuel("", "9999")) == 3
+    s.add_company("other", "Other", "live")
     other = s.for_company("other")
     assert other.save_import("i1", "fuel", "a.csv", fuel, km, 0, 0, False)["rows"] == 3, "another company has its own rows"
     assert s.undo_import("i1")[1] == {"V"} and len(s.fuel("", "9999")) == 1 and len(other.fuel("", "9999")) == 3
