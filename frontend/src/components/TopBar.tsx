@@ -123,7 +123,7 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
     <Panel className={cn('pointer-events-auto flex flex-wrap items-center gap-2 lg:gap-3',
       lite ? 'min-h-14 rounded-none border-x-0 border-t-0 px-4 py-1.5' : 'py-2.5 pr-3 pl-4', user.role === 'superadmin' && 'dark')}
       style={user.role === 'superadmin' ? { background: '#18191C', borderColor: 'rgba(255,255,255,0.08)' } : undefined}>
-      <div className="flex items-center gap-2.5">
+      <div className="flex max-w-full flex-wrap items-center gap-x-2.5 gap-y-1">
         <Logo />
         <span className="text-[18px] font-extrabold tracking-[-0.3px]">FleetMind</span>
         {user.role === 'superadmin' && <span className="rounded-full bg-amber px-2.5 py-0.5 text-[12px] font-extrabold text-on-amber">{t.common.role.superadmin}</span>}

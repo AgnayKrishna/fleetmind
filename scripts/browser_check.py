@@ -20,11 +20,13 @@ import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import zlib
 from collections import defaultdict
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -149,7 +151,9 @@ class Site:
         with w.lock:
             v["status"], v["job_id"] = "unloading", job["id"]
             job["status"], job["vehicle"] = "in_transit", "LV-T01"
-        self.call("admin", "/api/vehicles/LV-T01/message", {"text": "Use gate 4 at the Freeport, ramp 3 is closed."})
+        for grey in (90, 170):
+            self.call("driver", "/api/driver/photo", {"content_b64": base64.b64encode(_png(grey)).decode()})
+        self.call("admin", "/api/vehicles/LV-T01/message",{"text": "Use gate 4 at the Freeport, ramp 3 is closed."})
         # a live company halfway through its setup; "new" is its dispatcher, who still has the temporary password
         self._company("live", "Ziemeļvidzemes Kravu Pārvadājumi", "live", "Kristīne Bērziņa-Kalniņa")
         for kind, values in (("depots", {"name": "Valmieras noliktava un autostāvvieta", "lat": "57.54", "lon": "25.42"}),
@@ -169,6 +173,8 @@ class Site:
         self.call("swapped", "/api/setup/import", {"kind": "vehicles", "filename": "fleet.csv", "replace_sample": True,
                                                    "content_b64": base64.b64encode(fleet.encode()).decode()})
         self.call("superadmin", "/api/companies", {"name": "Empty Haulage", "mode": "live"})        # still without an admin
+        gone = self.call("superadmin", "/api/companies", {"name": "Slēgtais Pārvadātājs", "mode": "live"})["company"]["id"]
+        self.call("superadmin", f"/api/companies/{gone}/disable", {})
 
     def _own_password(self, role, username, temporary):
         self.sign_in(role, username, temporary)
@@ -188,6 +194,14 @@ class Site:
                 yield b
             finally:
                 b.close()
+
+
+def _png(grey, w=80, h=60):
+    """A one-colour picture, as a delivery photo."""
+    def part(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) \
+        + part(b"IDAT", zlib.compress((b"\0" + bytes([grey]) * w) * h)) + part(b"IEND", b"")
 
 
 def _texts():
@@ -386,6 +400,7 @@ STATES = [
     ("company-first-admin", ("superadmin",), after("companies", "platform.firstAdmin")),
     ("company-reset", ("superadmin",), after("companies", "platform.resetOf")),
     ("company-disable", ("superadmin",), after("companies", "privacy.disableOf")),
+    ("company-delete", ("superadmin",), after("companies", "privacy.deleteOf")),
     ("gtm", ("superadmin",), page("gtm")),
     ("gtm-lead", ("superadmin",), after("gtm", "gtm.view")),
     ("shift", ("dispatcher",), page("shift")),
@@ -406,6 +421,7 @@ STATES = [
     ("order-new", WRITE, after("orders", "shell.newOrder")),
     ("order-paste", ("admin",), after("orders", "orders.fromMessage", paste)),
     ("quote", ("admin",), after("orders", "orders.quote")),
+    ("photos", WRITE, after("orders", "orders.photosN")),
     ("fuel", STAFF + ("live",), page("fuel")),
     ("fuel-purchases", ("admin",), after("fuel", "fuel.tab.purchases")),
     ("fuel-files", ("admin",), after("fuel", "fuel.tab.files")),
@@ -474,6 +490,9 @@ GEOMETRY = r"""(touch) => {
     const r = e.getBoundingClientRect(), c = e.getAttribute('class') || ''
     if (/overflow-y-auto/.test(c) && !wide.test(c) && e.scrollWidth > e.clientWidth + 1) say('overflow', e, `scrolls sideways: ${e.scrollWidth} px in ${e.clientWidth}: ${words(e)}`)
     if (r.width && (r.right > W + 1 || r.left < -1) && !scroller(e) && styleOf(e).position !== 'fixed' && !e.querySelector(':scope > *')) say('overflow', e, `off the screen (${Math.round(r.left)} to ${Math.round(r.right)}): ${words(e)}`)
+    const card = e.parentElement?.closest('[class*="rounded-["]'), q = card && root.contains(card) && card.getBoundingClientRect()
+    if (q && r.width && r.right > q.right + 1 && !scroller(e) && !e.querySelector(':scope > *') && !/absolute|fixed/.test(styleOf(e).position)
+        && !/hidden|clip/.test(styleOf(card).overflowX)) say('overflow', e, `sticks out of its card by ${Math.round(r.right - q.right)} px: ${words(e)}`)
   }
   // 2. text cut off, or outside its button
   const texts = []
