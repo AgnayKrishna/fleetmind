@@ -35,6 +35,19 @@ import time
 
 log = logging.getLogger(__name__)
 ROLES = ("superadmin", "logistics_admin", "employee", "driver", "guest")
+ROLE_NAMES = {"superadmin": "super admin", "logistics_admin": "company admin", "employee": "dispatcher"}
+
+
+def role_name(role):
+    """The role as people call it, for the log and messages: "dispatcher", not "employee"."""
+    return ROLE_NAMES.get(role, role)
+
+
+def signature(user):
+    """Who did it, for the log: "Eva Dispatcher (employee, dispatcher)" is name, username and role."""
+    return f"{user['name']} ({user['username']}, {role_name(user['role'])})"
+
+
 # guest: "View as guest" on the login page. Sees what a company admin sees, changes nothing
 # (it is in no write rule below). Not in the users table: its session has no username.
 OPEN = None                                   # no login needed

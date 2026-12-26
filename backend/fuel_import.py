@@ -24,6 +24,7 @@ from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
 
 from .setup_import import MAX_BYTES, _col_index
+from .words import count
 
 KINDS = ("fuel", "mileage")
 MAX_ROWS = 5000                  # a month of card transactions of a big fleet
@@ -664,9 +665,9 @@ def _finish(out):
     out["refused"] = len({e["row"] for e in out["errors"]})        # rows left out: one row can have several errors
     out["errors"], out["warnings"] = out["errors"][:MAX_MESSAGES], out["warnings"][:MAX_MESSAGES]
     what = "fuel purchase" if out["kind"] == "fuel" else "odometer reading"
-    out["summary"] = (f"{c['rows']} {what}{'' if c['rows'] == 1 else 's'} ready, "
-                      + (f"{c['other']} other purchase(s), " if out["kind"] == "fuel" else "")
-                      + f"{c['duplicates']} already there, {c['errors']} error(s), {c['warnings']} warning(s)")
+    out["summary"] = (f"{count(c['rows'], what)} ready, "
+                      + (f"{count(c['other'], 'other purchase')}, " if out["kind"] == "fuel" else "")
+                      + f"{c['duplicates']} already there, {count(c['errors'], 'error')}, {count(c['warnings'], 'warning')}")
     return out
 
 

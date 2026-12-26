@@ -16,6 +16,7 @@ from .data import LOCATIONS
 from .invoices import NEEDED
 from .tenants import GUIDE_KEY, REPLACE_KEY, SETUP_KEYS, UNDO_PART
 from .untrusted import plain
+from .words import count
 
 router = APIRouter()
 ID = {"depots": "key", "vehicles": "id", "drivers": "name"}
@@ -47,7 +48,7 @@ def save_file(t, user, kind, rows, filename, replace):
             changed = setup_import.apply(t.world, kind, rows)
             t.world.audit(user, f"import.{kind}", filename[:120], f"{len(changed['added'])} new, "
                           f"{len(changed['updated'])} updated" + (", replaces the sample fleet" if replace else ""))
-            t.world.add_log("Fleet manager", f"{who} imported {len(rows)} {kind} from {filename[:60] or 'a file'}: "
+            t.world.add_log("Fleet manager", f"{who} imported {count(len(rows), kind[:-1])} from {filename[:60] or 'a file'}: "
                             f"{len(changed['added'])} new, {len(changed['updated'])} updated.", "approval")
             if replace:
                 removed = t.remove_sample_fleet(set(merged), by=who)

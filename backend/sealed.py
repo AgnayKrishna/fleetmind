@@ -2,13 +2,24 @@
 
 The server secret is TRACKER_KEY_SECRET: 32 random bytes in base64. Two secrets with a comma between them: the first one
 encrypts, both can read (to change the secret). Without it, or without the `cryptography` package, connecting a tracker
-account is off and problem() says what to do. Docs: https://cryptography.io/en/latest/fernet/
+account is off: the company admin is told to ask FleetMind, and the server's log says what is missing (once). How to make
+the secret: DEPLOY.md, GPS trackers. Docs: https://cryptography.io/en/latest/fernet/
 """
 import json
+import logging
 import os
 
 SETTING = "TRACKER_KEY_SECRET"
-HOW = "python -c \"import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())\""
+ASK = "The server isn't ready to keep a key safely, so a GPS account can't be connected yet. Ask FleetMind support."
+log = logging.getLogger(__name__)
+_logged = set()
+
+
+def _not_ready(why):
+    if why not in _logged:
+        _logged.add(why)
+        log.error("GPS accounts can't be connected: %s (see GPS trackers in DEPLOY.md)", why)
+    return ValueError(ASK)
 
 
 class CantOpen(Exception):
@@ -16,19 +27,18 @@ class CantOpen(Exception):
 
 
 def _box():
-    """The cipher, or ValueError with what is missing. Never says what the secret is."""
+    """The cipher, or ValueError with what to tell a company admin."""
     secrets = [s.strip().replace("+", "-").replace("/", "_") for s in os.getenv(SETTING, "").split(",") if s.strip()]
     if not secrets:
-        raise ValueError(f"The server has no {SETTING} yet, so a key can't be stored safely. Whoever runs the server "
-                         f"makes one with: {HOW}  and adds it to the server's settings.")
+        raise _not_ready(f"{SETTING} is not set")
     try:
         from cryptography.fernet import Fernet, MultiFernet
     except ImportError:
-        raise ValueError("The server is missing the Python package \"cryptography\", so a key can't be stored safely.") from None
+        raise _not_ready("the Python package cryptography is not installed") from None
     try:
         return MultiFernet([Fernet(s) for s in secrets])
     except ValueError:
-        raise ValueError(f"{SETTING} on the server is not a valid secret. Make a new one with: {HOW}") from None
+        raise _not_ready(f"{SETTING} is not a valid secret") from None
 
 
 def problem():
