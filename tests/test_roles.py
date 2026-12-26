@@ -112,6 +112,21 @@ def test_superadmin_cannot_decide_or_undo():
     assert sup.post("/api/settings", json={"approval_limit_eur": 1}).status_code == 403
 
 
+def test_support_sees_no_amounts_in_log_actions_or_decisions():
+    text = "Trip energy cost about EUR 123.45."
+    app_world.add_log("Fuel & Cost Agent", text, "decision")
+    aid = app_world.record_action("Fuel & Cost Agent", text, [], undo=lambda w: "back")
+    for user, sees in (("admin", True), ("super", False)):
+        c = client_for(user)
+        state = c.get("/api/state").json()
+        texts = {"log": state["log"], "actions": state["actions"], "list": c.get("/api/actions").json()["actions"],
+                 "decisions": c.get("/api/history/decisions").json()["decisions"]}
+        for name, rows in texts.items():
+            assert "Trip energy cost about" in str(rows), name
+            assert ("123.45" in str(rows)) is sees, (user, name)
+        assert any(a["id"] == aid for a in texts["list"])
+
+
 def test_the_live_feed_reads_a_dispatchers_trucks_a_fixed_number_of_times(monkeypatch):
     emp, asked, real = client_for("employee"), [], store.trucks_for
     monkeypatch.setattr(store, "trucks_for", lambda name: asked.append(name) or real(name))
