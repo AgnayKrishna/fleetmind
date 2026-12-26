@@ -1137,7 +1137,14 @@ Newest at the bottom.
   support could still read amounts in the activity log, the AI actions and the decision history.
   Left as they are: if the server dies in the second after a driver reports a problem, the truck isn't marked broken (the
   log may still show the report).
+- Phone and tablet check (`scripts/browser_check.py`): 390 and 768 px, every role, light and dark, EN/LV/RU. The full run's
+  30 findings came from the check itself; the affected screens were run again without a problem. Not covered: real phones,
+  contrast on the real map, and keyboard focus beyond 390 px in English.
+- Walkthrough (`scripts/walkthrough.py`): a new live company from setup to the PDF invoice, all roles, EN/LV/RU. It found and
+  fixed: Undo offered when it was too late, English text on LV and RU screens, browser time instead of Riga time, plurals.
+  Dates are DD.MM.YYYY. The guides matched the app; DEPLOY.md's hosting steps were read, not tried.
 
 **For the owner**
+- The invoice PDF is in English, also for LV and RU companies. Should it follow the company's language?
 - On a breakdown card, a dispatcher may pick "Wait for repair" (cost unknown) when the known costs are within their limit.
   Say so if only the admin should.

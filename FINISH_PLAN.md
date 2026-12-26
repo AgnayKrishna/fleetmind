@@ -121,7 +121,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Data retention job, plus export and delete for one company and for one driver.
 - [x] Security review by a fresh session that did not write the code: logins, roles, separation, uploads, CSRF, headers, outdated packages, secrets. Fix what it finds and add tests.
   First review done and fixed (24 Dec). Python package audit done (24 Dec, against osv.dev): nothing the app
-  can reach. Second look done and fixed (25 Dec). At the end of the 26 Dec run: a short look at what was merged after it.
+  can reach. Second look done and fixed (25 Dec). Short look at what was merged after it done (26 Dec): one finding, fixed.
 - [x] Error logging without personal data, a health check that tests the database, and an admin status page.
 - [ ] Load test: 5 companies with 100 vehicles each for 10 minutes. Record speed and memory, fix the worst problem.
 - [x] Drafts of a privacy notice, driver information sheet and data processing agreement, marked "Draft, needs a lawyer".
@@ -130,10 +130,10 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 
 - [x] First-run setup for a new company: details, depots, vehicles, drivers, users, tracker, done.
 - [x] LV / RU / EN on every screen.
-- [ ] Phone, tablet and accessibility check at 390 px and 768 px for every role.
+- [x] Phone, tablet and accessibility check at 390 px and 768 px for every role.
 - [x] Undo for "Replace the sample fleet".
 - [ ] Full walkthrough in the headless browser as super admin, admin, dispatcher, driver and guest, for a brand new company from setup to PDF invoice. Fix what breaks.
-- [ ] README, DEPLOY.md and a one-page guide each for admin, dispatcher and driver.
+- [x] README, DEPLOY.md and a one-page guide each for admin, dispatcher and driver.
 
 ## Block 6: release (only after the owner has checked the screens and says yes)
 
