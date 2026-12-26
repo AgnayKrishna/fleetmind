@@ -112,7 +112,8 @@ export function TopBar({ state, user, page, onPage, onSelectVehicle, onAsk, onEv
   const stats: [string, string][] = state && k ? [
     [`${onRoad}`, t.shell.onTheRoad(state.vehicles.length)],
     [`${k.on_time_pct}%`, t.shell.onTime],
-    ...(k.fuel_cost != null ? [[eur((k.fuel_cost ?? 0) + (k.energy_cost ?? 0)), t.shell.fuelToday] as [string, string]] : []),
+    ...(k.costs_known === false ? [[t.map.notKnown, t.shell.fuelNotKnown] as [string, string]]
+      : k.fuel_cost != null ? [[eur(k.fuel_cost + (k.energy_cost ?? 0)), t.shell.fuelToday] as [string, string]] : []),
     [`${k.delivered}`, t.shell.delivered],
   ] : []
   const live = state?.company.mode === 'live'        // its own trucks on the real clock: nothing to simulate or speed up

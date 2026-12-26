@@ -22,12 +22,15 @@ export function ReportsPage({ state, onSettings }: { state: FleetState; onSettin
       .catch(e => setErr(e instanceof Error ? e.message : String(e)))
   }, [what])
   const k = state.kpi, m = t.reports, c = m.col, vat = t.common.exclVat
+  // what your role may not see has no tile; what nobody measures (a live company's costs) says so, and is never 0
+  const known = (v: number | null | undefined, show: (v: number) => string) => v == null ? t.map.notKnown : show(v)
+  const costs = k.costs_known != null, eur0 = (v: number) => eur(v)
   const tiles: [string, string][] = [
     [String(k.delivered), m.tile.delivered], [`${num(k.on_time_pct)}%`, m.tile.onTime], [num(Math.round(k.km)), m.tile.km],
-    ...(k.fuel_cost != null ? [[eur((k.fuel_cost ?? 0) + (k.energy_cost ?? 0)), m.tile.fuel] as [string, string],
-      [eur(k.fuel_savings), m.tile.saved] as [string, string], [euro(k.cost_per_km ?? 0, 2), m.tile.perKm] as [string, string]] : []),
-    ...(k.revenue != null ? [[eur(k.revenue), m.tile.revenue(vat)] as [string, string], [eur(k.profit), m.tile.profit(vat)] as [string, string]] : []),
-    [num(Math.round(k.co2_kg)), m.tile.co2], [`${k.auto_decisions} / ${k.approvals_done}`, m.tile.decisions],
+    ...(costs ? [[known(k.fuel_cost, v => eur(v + (k.energy_cost ?? 0))), m.tile.fuel] as [string, string],
+      [known(k.fuel_savings, eur0), m.tile.saved] as [string, string], [known(k.cost_per_km, v => euro(v, 2)), m.tile.perKm] as [string, string]] : []),
+    ...(k.revenue != null ? [[eur(k.revenue), m.tile.revenue(vat)] as [string, string], [known(k.profit, eur0), m.tile.profit(vat)] as [string, string]] : []),
+    [known(k.co2_kg, v => num(Math.round(v))), m.tile.co2], [`${k.auto_decisions} / ${k.approvals_done}`, m.tile.decisions],
   ]
   const cols: Record<What, [string, (r: Row) => string][]> = {
     orders: [[c.order, r => String(r.id)], [c.route, r => `${r.pickup} → ${r.dropoff}`], [c.load, r => `${num(Number(r.weight))} ${t.common.kg} ${tr(String(r.cargo))}`],

@@ -15,7 +15,7 @@ export const shell: typeof EN = {
   },
   screens: 'Разделы', newOrder: 'Новый заказ', fleetStatus: 'Состояние автопарка', keyNumbers: 'Главные цифры',
   onRoute: n => `${n} в пути`, delayRisk: n => `${n} могут опоздать`, actNow: n => `${n} срочно`,
-  onTheRoad: all => `/${all} в пути`, onTime: ' вовремя', fuelToday: ' на топливо сегодня', delivered: ' доставлено',
+  onTheRoad: all => `/${all} в пути`, onTime: ' вовремя', fuelToday: ' на топливо сегодня', fuelNotKnown: ' · топливо сегодня', delivered: ' доставлено',
   guestChip: 'Гость · только просмотр',
   liveTitle: 'Позиции приходят с GPS-трекеров в машинах',
   simulationTitle: 'Вымышленные машины, которые ездят сами. Настоящих позиций нет.',

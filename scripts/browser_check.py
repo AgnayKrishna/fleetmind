@@ -534,7 +534,7 @@ STATES = [
     ("activity", STAFF, page("activity")),
     ("autonomy", ("admin",), after("activity", lambda w: w.click("section button[aria-expanded]"))),
     ("undo", ("admin",), after("activity", "common.undo")),
-    ("reports", STAFF, page("reports")),
+    ("reports", STAFF + ("trouble",), page("reports")),
     ("settings", ("admin", "live"), page("settings")),
     ("user-new", ("admin",), after("settings", "settings.user.add")),
     ("user-edit", ("admin",), after("settings", "settings.user.editOf")),

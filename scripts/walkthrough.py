@@ -402,6 +402,7 @@ def driver_drives(s):
         w.page.wait_for_selector("article")
         s.see(w, s.know["order"])
         s.see(w, "Use gate 4")
+        assert "(+" not in w.page.locator("main").inner_text(), "days until the weekly rest, counted from a real date"
 
     def pickup():
         s.site.gps(s.know["imei"], PICKUP)
@@ -542,6 +543,8 @@ def admin_looks_after(s):
     def report():
         w.press("shell.nav.reports")
         s.see(w, w.text("reports.savings"))
+        unknown = w.page.locator("main").inner_text().count(s.site.texts[w.lang]["map.notKnown"])
+        assert unknown >= 5, f"only {unknown} of fuel, saved, per km, profit and CO2 say that a live company's costs aren't known"
         with w.page.expect_download() as got:
             w.press("reports.exportCsv")
         assert COMPANY in Path(got.value.path()).read_text(encoding="utf-8-sig"), "the company isn't in the CSV"

@@ -3,7 +3,7 @@
 // page); the server hides amounts from them. No route changes an entry; backend/retention.py deletes old ones.
 import { useEffect, useRef, useState } from 'react'
 import { Download } from 'lucide-react'
-import { lang, LOCALE, pick, t, tr } from '@/i18n'
+import { dateTime, pick, t, tr } from '@/i18n'
 import { API, api, authHeaders } from '@/lib/api'
 import { Badge, Btn, Panel } from '@/components/fm'
 
@@ -80,7 +80,6 @@ export function AuditLog({ companies }: { companies?: { id: string; name: string
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value })
   const names = Object.fromEntries((d?.people ?? []).map(p => [p.username, p.name]))
   const who = (e: Entry) => e.role === 'ai' ? m.ai : e.role === 'superadmin' ? m.support : e.username ? names[e.username] ?? personOf(e.username) : m.unknown
-  const when = new Intl.DateTimeFormat(LOCALE[lang], { timeZone: 'Europe/Riga', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
   return (
     <Panel aria-label={m.title} className="flex flex-col gap-4 rounded-[18px] bg-[var(--fm-solid)] p-5 lg:col-span-2">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -124,7 +123,7 @@ export function AuditLog({ companies }: { companies?: { id: string; name: string
             <tbody>
               {d.entries.map(e => (
                 <tr key={e.id}>
-                  <td className={`${cell} num whitespace-nowrap`}>{when.format(e.at * 1000)}</td>
+                  <td className={`${cell} num whitespace-nowrap`}>{dateTime(e.at * 1000, true)}</td>
                   <td className={cell}><b className="break-words">{who(e)}</b>{e.username && <div className="break-all text-muted-ink">{personOf(e.username)}</div>}</td>
                   <td className={cell}>{e.action === 'login.failed' ? <Badge tone="watch">{m.actions[e.action]}</Badge> : pick(m.actions, e.action) ?? e.action}</td>
                   <td className={`${cell} [overflow-wrap:anywhere]`}>{isSetting(e) ? settingName(e.target) : e.action.startsWith('user.') ? personOf(e.target) : e.target}</td>

@@ -148,7 +148,11 @@ def test_what_the_server_writes_now_is_translated(texts):
 
 
 def test_dates_look_the_same_in_every_language_and_are_riga_time(texts):
-    assert texts["times"] == [["31.12.2026", "01.01.2027, 01:30", "25.06.2026, 00:05"]] * 3
+    assert texts["times"] == [["31.12.2026", "01.01.2027, 01:30", "25.06.2026, 00:05", "01.01.2027, 01:30:09"]] * 3
+
+
+def test_days_until_the_weekly_rest(texts):
+    assert texts["later"] == [2, 0, 0, 0], "a live company's clock has the date itself, not a number of days"
 
 
 def test_plurals_dates_and_money_follow_the_language(texts):

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from backend import auth, services  # noqa: E402
+from backend import ai, auth, llm, services  # noqa: E402
 
 services.get_routes = lambda a, b, alternatives=False, **kw: [services._straight_route(a, b)] * (2 if alternatives else 1)
 
@@ -183,13 +183,36 @@ def test_prices_revenue_and_costs_by_role():
     assert all("price_eur" in j for j in adm["jobs"]) and "revenue" in adm["kpi"] and "profit" in adm["kpi"]
     emp = client_for("employee").get("/api/state").json()
     assert not any("price_eur" in j for j in emp["jobs"])
-    assert "revenue" not in emp["kpi"] and "profit" not in emp["kpi"]
+    assert "revenue" not in emp["kpi"] and "profit" not in emp["kpi"] and emp["kpi"]["costs_known"] is True
     assert emp["kpi"]["fuel_cost"] is not None and emp["kpi"]["fuel_savings"] is not None   # trip costs: yes
     sup = client_for("super").get("/api/state").json()
     assert not any("price_eur" in j for j in sup["jobs"]) and "revenue" not in sup["kpi"]
-    assert sup["kpi"]["fuel_cost"] is None and sup["kpi"]["total_cost"] is None
+    assert sup["kpi"]["fuel_cost"] is None and sup["kpi"]["total_cost"] is None and "costs_known" not in sup["kpi"]
     assert all("cost" not in h for h in sup["history"])
     assert sup["me"]["can_write"] is False
+
+
+def test_the_chat_gives_claude_no_revenue_profit_or_customer_prices(monkeypatch):
+    prompts = []
+
+    def fake_model(company, reason, prompt, check, **kw):
+        prompts.append(prompt)
+        return ai.Answer(check("All good."), "test model", None)
+    monkeypatch.setattr(llm, "enabled", lambda: True)
+    monkeypatch.setattr(ai, "wanted", lambda company: True)
+    monkeypatch.setattr(ai, "ask_free", fake_model)
+    monkeypatch.setitem(app_world.kpi, "revenue", 987654.32)
+    with app_world.lock:
+        job = next(j for j in app_world.jobs.values() if j["status"] != "delivered")
+    monkeypatch.setitem(job, "price_eur", 765432)
+    profit = app_world.snapshot()["kpi"]["profit"]
+    for who in ("employee", "admin"):
+        assert client_for(who).post("/api/chat", json={"message": "How much did we earn?"}).json()["answer"] == "All good."
+    assert len(prompts) == 2
+    for p in prompts:
+        assert job["id"] in p and "fuel_cost" in p, "the live data is in it"
+        for secret in (*auth.REVENUE_KPIS, *auth.PRICE_FIELDS, "987654", str(profit), "765432"):
+            assert secret not in p.split("<company_data>", 1)[1], secret
 
 
 def test_employee_creates_and_assigns_an_order():

@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { FileUp } from 'lucide-react'
 import { toast } from 'sonner'
-import { num, t, tr } from '@/i18n'
+import { date, num, t, tr } from '@/i18n'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -158,7 +158,7 @@ export function FuelImportDialog({ open, onClose, onSaved }: { open: boolean; on
                   {rows.slice(0, SHOWN).map(r => (
                     <tr key={r._row} className="border-t border-line">
                       <td className="px-2 py-1.5 text-muted-ink">{r._row}</td>
-                      <td className="px-2 py-1.5 whitespace-nowrap">{r.date} {r.time?.slice(0, 5)}</td>
+                      <td className="px-2 py-1.5 whitespace-nowrap">{date(r.date)} {r.time?.slice(0, 5)}</td>
                       <td className="px-2 py-1.5 font-bold">{r.vehicle_id}</td>
                       {kind === 'fuel' && <>
                         <td className="px-2 py-1.5">{r.product ?? '—'}</td>

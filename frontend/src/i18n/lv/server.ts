@@ -960,6 +960,7 @@ export const server: ServerTexts = {
   '{n:n} positions deleted': 'izdzēstas atrašanās vietas: {n}',
   // answers of the rules in the chat
   'Fuel EUR {f} ({l} L diesel, average EUR {avg}/L; EUR {s} saved by refuelling at cheaper stations), electricity EUR {e} ({kwh} kWh), repairs EUR {r}, penalties EUR {p}. Cost per km EUR {km}, CO2 {co} kg.': 'Degviela EUR {f} ({l} l dīzeļdegvielas, vidēji EUR {avg}/l; lētākās stacijās ietaupīts EUR {s}), elektrība EUR {e} ({kwh} kWh), remonts EUR {r}, sodi EUR {p}. Izmaksas par km EUR {km}, CO2 {co} kg.',
+  'Today\'s costs are not known: FleetMind doesn\'t measure what your vehicles use. What is in your fuel card files is on the Fuel and service page.': 'Šodienas izmaksas nav zināmas: FleetMind nemēra, cik jūsu auto patērē. Tas, kas ir jūsu degvielas karšu failos, redzams lapā “Degviela un serviss”.',
   'On-time rate {pct}% ({late} late of {all}). Jobs to watch: {ids}.': 'Laikā piegādāti {pct}% (kavējās {late} no {all}). Jāpieskata: {ids}.',
   'nothing broken and no service due that I know of.': 'cik man zināms, nekas nav salūzis un serviss nav jāveic.',
 }

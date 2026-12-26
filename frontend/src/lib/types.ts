@@ -247,11 +247,11 @@ export interface Kpi {
   delivered: number
   late: number
   km: number
-  diesel_l: number
-  kwh: number
+  diesel_l: number | null
+  kwh: number | null
   fuel_cost: number | null
   energy_cost: number | null
-  co2_kg: number
+  co2_kg: number | null
   penalties: number | null
   repairs: number | null
   fuel_savings: number | null
@@ -262,7 +262,8 @@ export interface Kpi {
   total_cost: number | null
   cost_per_km: number | null
   revenue?: number
-  profit?: number
+  profit?: number | null
+  costs_known?: boolean          // false: a live company, nobody measures its costs. Missing: hidden from this role
 }
 
 export interface AgentStatus {
@@ -306,7 +307,7 @@ export interface FleetState {
   approvals: Approval[]
   problems?: Problem[]
   log: LogEntry[]
-  history: { t: string; cost?: number; delivered: number; late: number }[]
+  history: { t: string; cost?: number | null; delivered: number; late: number }[]
   prices: Record<string, number | string>
   routing: Record<string, number>
   map: { tomtom_tiles: boolean; attribution: string; provider: string; chain?: string[]

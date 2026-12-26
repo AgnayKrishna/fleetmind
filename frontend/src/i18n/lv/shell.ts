@@ -15,7 +15,7 @@ export const shell: typeof EN = {
   },
   screens: 'Sadaļas', newOrder: 'Jauns pasūtījums', fleetStatus: 'Autoparka stāvoklis', keyNumbers: 'Galvenie skaitļi',
   onRoute: n => `${n} ceļā`, delayRisk: n => `${n} var nokavēt`, actNow: n => `${n} steidzami`,
-  onTheRoad: all => `/${all} ceļā`, onTime: ' laikā', fuelToday: ' degvielai šodien', delivered: ' piegādāti',
+  onTheRoad: all => `/${all} ceļā`, onTime: ' laikā', fuelToday: ' degvielai šodien', fuelNotKnown: ' · degviela šodien', delivered: ' piegādāti',
   guestChip: 'Viesis · tikai skatīšana',
   liveTitle: 'Pozīcijas nāk no GPS ierīcēm transportlīdzekļos',
   simulationTitle: 'Izdomāti transportlīdzekļi, kas brauc paši. Nav īstu pozīciju.',

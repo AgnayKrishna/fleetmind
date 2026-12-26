@@ -637,6 +637,7 @@ def state(request: Request, since: int = 0):
     if role == "superadmin" or role in auth.NO_MONEY:    # support and guest view: no trip costs or savings
         for k in auth.COST_KPIS:
             s["kpi"][k] = None
+        s["kpi"].pop("costs_known")        # hidden isn't the same as "not known"
         s["history"] = [{k: v for k, v in h.items() if k != "cost"} for h in s["history"]]
         s["approvals"], s["log"] = auth.hide_money(s["approvals"]), auth.hide_money(s["log"])
         for v in s["vehicles"]:

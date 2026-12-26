@@ -96,6 +96,19 @@ def test_a_mistyped_imei_is_caught():
 
 
 # ---------------- a live vehicle ----------------
+def test_what_nobody_measures_is_not_known(url, clock):  # noqa: F811
+    t = live(url, clock)
+    w = t.world
+    w.kpi["revenue"], w.kpi["delivered"] = 500.0, 1
+    w.history = [{"t": "10:00", "cost": 0.0, "delivered": 1, "late": 0}]
+    s = w.snapshot()
+    k = s["kpi"]
+    assert k["revenue"] == 500 and k["costs_known"] is False and s["history"][0]["cost"] is None
+    assert {k[x] for x in sim.NOT_MEASURED} == {None}, "never 0, and no profit = revenue"
+    said = t.team.chat("What did fuel cost today?")["answer"]
+    assert "not known" in said and "None" not in said
+
+
 def test_only_gps_moves_a_live_vehicle_and_it_survives_a_restart(url, clock, request):  # noqa: F811
     for address in (url, request.getfixturevalue("pg_url")):
         t = live(address, clock)
