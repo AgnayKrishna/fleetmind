@@ -84,6 +84,17 @@ def a_task(fn):
     return fn
 
 
+STILL = {}        # undo task name -> check(world, same arguments): would this Undo still change anything?
+
+
+def undo_while(check):
+    """For an undo task: `check` says whether it is still in time. The Undo button and the task both use it."""
+    def mark(fn):
+        STILL[fn.__name__] = check
+        return fn
+    return mark
+
+
 def task(name, **args):
     return {"do": name, "args": args}
 
@@ -630,9 +641,16 @@ class World:
                      "approval")
         return {"ok": True, "id": aid, "done": text}
 
+    def in_time_to_undo(self, a):
+        """False once the vehicle has moved on (e.g. the order is loaded): then no Undo is offered."""
+        undo = a.get("undo")
+        check = STILL.get(undo["do"]) if is_task(undo) else None
+        return a["state"] != "done" or check is None or bool(check(self, **undo["args"]))
+
     def actions_view(self):
         with self.lock:
-            return [{k: v for k, v in a.items() if k not in ("undo", "redo")} | {"redoable": bool(a.get("redo"))}
+            return [{k: v for k, v in a.items() if k not in ("undo", "redo")}
+                    | {"redoable": bool(a.get("redo")), "reversible": a["reversible"] and self.in_time_to_undo(a)}
                     for a in reversed(self.actions.values())]
 
     def record_assignment(self, text, vid, jid):
@@ -1765,14 +1783,19 @@ def apply_assignment(w, choice, jid, vid):
         w.record_assignment(text, pick["vehicle"], jid)
 
 
+def before_pickup(w, vid, jid):
+    v, job = w.vehicles.get(vid), w.jobs.get(jid)
+    return bool(v and job and job["status"] == "assigned" and job["vehicle"] == vid and v["job_id"] == jid
+                and not v.get("fuel_stop"))
+
+
 @a_task
+@undo_while(before_pickup)
 def undo_assignment(w, vid, jid):
     """Only while the vehicle is still on its way to the pickup."""
-    v, job = w.vehicles.get(vid), w.jobs.get(jid)
-    if not v or not job or job["status"] != "assigned" or job["vehicle"] != vid or v["job_id"] != jid:
+    if not before_pickup(w, vid, jid):
         return None
-    if v.get("fuel_stop"):
-        return None
+    v, job = w.vehicles[vid], w.jobs[jid]
     job["status"], job["vehicle"] = "pending", None
     job.setdefault("exclude", []).append(vid)
     v["job_id"], v["status"], v["after_route"] = None, "idle", None
