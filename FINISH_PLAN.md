@@ -46,22 +46,21 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - Commits small steps, so nothing is lost if the run stops. Ends with: what is done, what is not, what the lead must connect.
 
 **Use the whole window**
-- Runs happen only from 26 December 03:30 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
+- Runs happen only from 27 December 03:00 to 12:00 Riga time. The loop ends everything at 12:00; commit small steps.
 - Keep all 3 subagents busy. When one finishes, give it the next task straight away, also while you review or merge.
 - Merge and commit each task as soon as the build and tests pass. Do not collect several tasks for one merge.
 - Spend tokens on the tasks. Report entries: a few lines per task. Do not read or review finished work again.
 
-**Order** (set by the owner on 26 December). Take the first task that can run next to the ones already running.
-1. Half-done work first: the worktrees `load` (load test, committed), `phone` (phone, tablet and accessibility, with
-   uncommitted files) and `gaps` (assigning trucks to a dispatcher, with uncommitted files). Give each to a subagent to
-   check, finish and commit, then merge it.
-2. Then what is left of the 5 open tasks in Blocks 4 and 5:
-   - Security review: the second look is merged (up to 04301bd, see NIGHTLY_REPORT.md). Check that nothing of
-     it is open, then tick it. At the very end, a short look at only what was merged after it.
-   - Load test: the 10-minute run itself with nothing else running on this PC.
-   - Phone, tablet and accessibility check.
-   - Full walkthrough as every role, after the half-done work is merged.
-   - README, DEPLOY.md and the guides for admin, dispatcher and driver.
+**Order** (set by the owner on 26 December for the last window)
+1. Half-done work first: whatever `wt.py list` shows with commits or files that are not in `nightly`. Finish and merge it.
+2. Load test. The 10-minute run of 26 December finished, but nobody has written it up or acted on it:
+   `.tmp/load/load-20261226-134538.json`. Start from it. No errors; memory went from 147 to 321 MB and climbed steadily in
+   the last 4 minutes. Find out whether that levels off or is a leak (a longer run if needed), look at the slowest answers,
+   decide what is worst and fix it with a test. Then run `scripts/load_test.py --minutes 10` again with no subagent, test
+   or build running on this PC. Record speed and memory before and after in NIGHTLY_REPORT.md. Then tick it.
+3. The owner's list (the last task in Block 5). Then tick it.
+- Tick a task only when its work is merged: the loop ends by itself when nothing is unticked in Blocks 0-5. Then stop.
+  Do not look for more work and do not fill the rest of the window.
 - Every screen made or changed includes EN, LV and RU.
 - Still only one running piece at a time may change database models or add a migration.
 - Block 6 is never started. The owner says when.
@@ -132,8 +131,10 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] LV / RU / EN on every screen.
 - [x] Phone, tablet and accessibility check at 390 px and 768 px for every role.
 - [x] Undo for "Replace the sample fleet".
-- [ ] Full walkthrough in the headless browser as super admin, admin, dispatcher, driver and guest, for a brand new company from setup to PDF invoice. Fix what breaks.
+- [x] Full walkthrough in the headless browser as super admin, admin, dispatcher, driver and guest, for a brand new company from setup to PDF invoice. Fix what breaks.
 - [x] README, DEPLOY.md and a one-page guide each for admin, dispatcher and driver.
+- [ ] `OWNER_CHECKLIST.md`, last of all: a short list, in plain words and in order, of what the owner must do before release.
+  From "What only the owner can do" below, DEPLOY.md and the open "For the owner" questions in NIGHTLY_REPORT.md. No keys.
 
 ## Block 6: release (only after the owner has checked the screens and says yes)
 

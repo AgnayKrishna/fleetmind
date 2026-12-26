@@ -54,8 +54,8 @@ def test_stops_when_the_plan_is_done():
 def test_stop_file_and_end_time(tmp_path, monkeypatch):
     monkeypatch.setattr(fl, "STOP_FILE", tmp_path / "STOP_FINISH")
     riga, india = timezone(timedelta(hours=2)), timezone(timedelta(hours=5, minutes=30))
-    assert fl.START == datetime(2026, 12, 26, 3, 30, tzinfo=riga) == datetime(2026, 12, 26, 7, 0, tzinfo=india)
-    assert fl.END == datetime(2026, 12, 26, 12, 0, tzinfo=riga) == datetime(2026, 12, 26, 15, 30, tzinfo=india)
+    assert fl.START == datetime(2026, 12, 27, 3, 0, tzinfo=riga) == datetime(2026, 12, 27, 6, 30, tzinfo=india)
+    assert fl.END == datetime(2026, 12, 27, 12, 0, tzinfo=riga) == datetime(2026, 12, 27, 15, 30, tzinfo=india)
     before = fl.END - timedelta(seconds=1)
     assert "not opened" in fl.stop_reason(fl.START - timedelta(seconds=1)) and fl.stop_reason(fl.START) is None
     assert fl.stop_reason(before) is None and "closed" in fl.stop_reason(fl.END)
