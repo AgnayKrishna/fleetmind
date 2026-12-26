@@ -163,6 +163,7 @@ class Site:
             self.call("live", "/api/setup/add", {"kind": kind, "values": values})
         b = self.call("live", "/api/users", {"username": "new.dispatcher", "name": "Jānis Ozols", "role": "employee"})
         self.sign_in("new", "new.dispatcher", b["temporary_password"])
+        self._trouble()
         # a brand new one with nothing in it, and its dispatcher who has to wait
         self._company("fresh", "Jaunais Pārvadātājs", "live", "Anna Liepa")
         b = self.call("fresh", "/api/users", {"username": "wait.dispatcher", "name": "Pēteris Kalns", "role": "employee"})
@@ -175,6 +176,39 @@ class Site:
         self.call("superadmin", "/api/companies", {"name": "Empty Haulage", "mode": "live"})        # still without an admin
         gone = self.call("superadmin", "/api/companies", {"name": "Slēgtais Pārvadātājs", "mode": "live"})["company"]["id"]
         self.call("superadmin", f"/api/companies/{gone}/disable", {})
+
+    def _trouble(self):
+        """A live company that is set up: saved customer addresses, an order on them, and its truck broke down with the load on
+        board. It never sent a position, so the cost is unknown and only the admin ("trouble") decides, not the dispatcher."""
+        self._company("trouble", "Kurzemes Kravas", "live", "Līga Zariņa")
+        home = "Liepājas noliktava"
+        add = lambda kind, **values: self.call("trouble", "/api/setup/add", {"kind": kind, "values": values})      # noqa: E731
+        add("depots", name=home, lat="56.51", lon="21.01")
+        add("vehicles", id="KK-1001", type="truck_diesel", home_depot=home)
+        add("drivers", name="Aleksandrs Konstantinovs-Bērziņš", vehicle_id="KK-1001", phone="+371 20000000", licence="CE")
+        self.call("trouble", "/api/setup/finish", {})
+        keys = [self.call("trouble", "/api/places", {"name": name, "lat": lat, "lon": lon})["place"]["key"] for name, lat, lon in
+                (("Ziemeļkurzemes Kokapstrādes Uzņēmums SIA, Rūpniecības iela 125, Ventspils", 57.39, 21.57), ("Baltic Wood, Ozolu iela 5, Ogre", 56.82, 24.6))]
+        u = self.call("trouble", "/api/users", {"username": "trouble.dispatcher", "name": "Mārtiņš Krūmiņš", "role": "employee"})
+        self._own_password("trouble-dispatcher", "trouble.dispatcher", u["temporary_password"])
+        u = self.call("trouble", "/api/users", {"username": "trouble.driver", "name": "Aleksandrs", "role": "driver", "vehicle_id": "KK-1001"})
+        self._own_password("trouble-driver", "trouble.driver", u["temporary_password"])
+        order = self.call("trouble", "/api/orders", {"pickup": keys[0], "dropoff": keys[1], "weight": 9000, "deadline": "23:30",
+                                                     "customer": "Ziemeļkurzemes Kokapstrādes Uzņēmums SIA"})["job"]
+        try:
+            self.call("trouble", f"/api/orders/{order['id']}/assign", {"vehicle_id": "KK-1001"})
+        except RuntimeError as e:           # the company's own loop was first: it has only this truck
+            if "409" not in str(e):
+                raise
+        for step in ("arrived", "loaded"):
+            self.call("trouble-driver", "/api/driver/action", {"action": step})
+        add("vehicles", id="KK-1002", type="truck_diesel", home_depot=home)
+        self.call("trouble-driver", "/api/driver/problem", {"note": "Smoke from the engine", "id": "check-1", "vehicle": "KK-1001"})
+        end = time.time() + 30
+        while not self.call("trouble", "/api/state")["approvals"]:
+            if time.time() > end:
+                raise RuntimeError("no decision after the breakdown")
+            time.sleep(0.3)
 
     def _own_password(self, role, username, temporary):
         self.sign_in(role, username, temporary)
@@ -230,7 +264,7 @@ class Walk:
 
     def __init__(self, site, browser, role, lang="en", width=390, theme="light", motion="no-preference"):
         self.site, self.role, self.lang, self.width, self.theme = site, role, lang, width, theme
-        self.problems, self.dirty, self.stays_open = [], True, False
+        self.problems, self.dirty, self.stays_open, self.offline = [], True, False, False
         self.ctx = browser.new_context(viewport={"width": width, "height": HEIGHT.get(width, 844)}, reduced_motion=motion,
                                        has_touch=width < 1024, locale="en-GB")
         self.ctx.route(lambda url: not url.startswith(site.url) and not url.startswith(("blob:", "data:")), self._outside)
@@ -253,6 +287,8 @@ class Walk:
         self.ctx.close()
 
     def _note(self, check, what):
+        if self.offline and "ERR_INTERNET_DISCONNECTED" in what:
+            return
         if not self.role and "401" in what:          # "who am I?" before signing in
             return
         self.problems.append({"check": check, "what": what.replace(self.site.url, "/")[:240], "cls": ""})
@@ -270,7 +306,17 @@ class Walk:
         parts = self.site.texts[self.lang][key].split("\u0001")
         return re.compile(r"^\s*" + ".*".join(re.escape(x.strip()) for x in parts))
 
+    def no_signal(self):
+        """Until the next `go`, which also forgets what waits on the phone, so nothing of it is sent."""
+        self.offline = True
+        self.ctx.set_offline(True)
+
     def go(self, page="", file=""):
+        if self.offline:
+            self.page.evaluate("localStorage.removeItem('fmDriverQueue')")
+            self.page.goto("about:blank")
+            self.ctx.set_offline(False)
+            self.offline, self.dirty = False, True
         url = f"{self.site.url}{file}{f'#/{page}' if page else ''}"
         if self.dirty or file:
             self.page.goto("about:blank")
@@ -360,6 +406,48 @@ def what_if_result(w):
     w.settle(1200)
 
 
+def new_order_filled(w):
+    """With a customer, and a deadline that isn't a time."""
+    d = w.dialog()
+    for i in (0, 1):
+        d.locator("select").nth(i).select_option(index=1)
+    d.locator("input").nth(-2).fill("Ziemeļkurzemes Kokapstrādes Uzņēmums SIA")
+    d.locator("input").last.fill("9 pm")
+    w.settle()
+
+
+def quote_result(w):
+    d = w.dialog()
+    if not d.locator("select").nth(1).input_value():
+        d.locator("select").nth(1).select_option(index=1)
+    w.page.wait_for_selector("[role=dialog] section span.font-extrabold")
+    w.settle()
+
+
+def saved_addresses(w):
+    w.dialog().locator("summary:not(.maplibregl-map *)").click()
+    w.settle()
+
+
+def edit_user(username):
+    def run(w):
+        row = w.page.locator("main li").filter(has=w.page.get_by_text(username, exact=True))
+        w.press("settings.user.editOf", within=row)
+        w.page.wait_for_selector("[role=dialog] fieldset")
+    return run
+
+
+def problem_waits(w):
+    """A problem reported without a signal: it waits on the phone."""
+    driver("article ~ div.flex.gap-2 button")(w)
+    w.no_signal()
+    w.page.fill("form textarea", "Flat tyre, front left")
+    w.click("form button[type=submit]")
+    w.page.wait_for_selector("main > p[role=status]")
+    w.page.wait_for_selector("header + div[role=status]")      # the page asks every 3 s and notices
+    w.settle()
+
+
 def delete_driver(w):
     w.page.get_by_label(w.text("privacy.driver")).last.select_option("driver")
     w.press("privacy.deleteDriver")
@@ -404,7 +492,7 @@ STATES = [
     ("gtm", ("superadmin",), page("gtm")),
     ("gtm-lead", ("superadmin",), after("gtm", "gtm.view")),
     ("shift", ("dispatcher",), page("shift")),
-    ("map", STAFF + ("live",), page("map")),
+    ("map", STAFF + ("live", "trouble"), page("map")),
     ("simulate-menu", ("admin",), after("map", simulate)),
     ("account-menu", STAFF, after("map", menu("shell.account"))),
     ("vehicle", STAFF, vehicle),
@@ -412,15 +500,22 @@ STATES = [
     ("what-if", ("admin",), after("map", menu("shell.simulateMenu", "shell.whatIf"))),
     ("what-if-result", ("admin",), after("map", menu("shell.simulateMenu", "shell.whatIf"), what_if_result)),
     ("decision", ("admin",), lambda w: (w.go("map"), w.press("map.review"))),
+    ("decision-unknown", ("trouble",), lambda w: (w.go("map"), w.press("map.review"))),
+    ("decision-not-mine", ("trouble-dispatcher",), lambda w: (w.go("map"), w.press("map.view"))),
     ("chat", ("admin",), after("map", ask)),
     ("password", ("admin",), after("map", menu("shell.account", "shell.changePassword"))),
     ("logout-all", ("admin",), after("map", menu("shell.account", "shell.logoutAll"))),
     ("fleet", STAFF + ("live",), page("fleet")),
     ("fleet-import", ("admin",), after("fleet", "fleet.importFile")),
-    ("orders", STAFF + ("live",), page("orders")),
-    ("order-new", WRITE, after("orders", "shell.newOrder")),
+    ("orders", STAFF + ("live", "trouble", "trouble-dispatcher"), page("orders")),
+    ("order-new", WRITE + ("trouble", "trouble-dispatcher"), after("orders", "shell.newOrder")),
+    ("order-filled", ("admin", "trouble-dispatcher"), after("orders", "shell.newOrder", new_order_filled)),
+    ("address-new", WRITE + ("live",), after("orders", "shell.newOrder", "orders.address.add")),
+    ("address-saved", ("trouble", "trouble-dispatcher"), after("orders", "shell.newOrder", "orders.address.add", saved_addresses)),
+    ("address-paste", ("admin",), after("orders", "orders.fromMessage", paste, "orders.address.add")),
+    ("address-quote", ("trouble",), after("orders", "orders.quote", "orders.address.add")),
     ("order-paste", ("admin",), after("orders", "orders.fromMessage", paste)),
-    ("quote", ("admin",), after("orders", "orders.quote")),
+    ("quote", ("admin", "live", "trouble"), after("orders", "orders.quote", quote_result)),
     ("photos", WRITE, after("orders", "orders.photosN")),
     ("fuel", STAFF + ("live",), page("fuel")),
     ("fuel-purchases", ("admin",), after("fuel", "fuel.tab.purchases")),
@@ -436,6 +531,9 @@ STATES = [
     ("settings", ("admin", "live"), page("settings")),
     ("user-new", ("admin",), after("settings", "settings.user.add")),
     ("user-edit", ("admin",), after("settings", "settings.user.editOf")),
+    ("user-trucks", ("admin",), after("settings", edit_user("employee"))),
+    ("user-no-trucks", ("trouble",), after("settings", edit_user("trouble.dispatcher"))),
+    ("user-no-fleet", ("fresh",), after("settings", edit_user("wait.dispatcher"))),
     ("user-reset", ("admin",), after("settings", "settings.user.resetOf")),
     ("user-disable", ("admin",), after("settings", "settings.user.disableOf")),
     ("user-password", ("live",), after("settings", "settings.user.resetOf", lambda w: w.click("[role=dialog] button[type=submit]"))),
@@ -462,13 +560,16 @@ STATES = [
     ("setup-undo", ("swapped",), after("settings", "setup.undo")),
     ("today", ("driver",), driver()),
     ("problem", ("driver",), driver("article ~ div.flex.gap-2 button")),
+    ("problem-waits", ("driver",), problem_waits),
+    ("problem-reported", ("trouble-driver",), driver()),
     ("telegram", ("driver",), driver("div.flex-wrap.justify-center button")),
     ("driver-password", ("driver",), lambda w: (driver()(w), w.click("div.flex-wrap.justify-center button", 2))),
     ("driver-logout-all", ("driver",), lambda w: (driver()(w), w.click("div.flex-wrap.justify-center button", 3))),
     ("delivery", ("driver",), delivery),
 ]
-ROLES = ["", "new", "superadmin", "admin", "dispatcher", "guest", "driver", "live", "fresh", "waiting", "swapped"]
-RELOAD_AFTER = {"tour", "user-password", "chat", "what-if-result"}
+ROLES = ["", "new", "superadmin", "admin", "dispatcher", "guest", "driver", "live", "trouble", "trouble-dispatcher", "trouble-driver",
+         "fresh", "waiting", "swapped"]
+RELOAD_AFTER = {"tour", "user-password", "chat", "what-if-result", "problem-waits"}
 KNOWN_MISSING = {("dispatcher", "message")}
 
 
@@ -549,7 +650,7 @@ RING_BEFORE = """(sel) => { window.__ring = new Map(); const look = e => { const
 RING_AFTER = """() => { const e = document.activeElement; if (!e || e === document.body) return null
   const was = window.__ring.get(e), seen = e.dataset.fmSeen; e.dataset.fmSeen = '1'
   return { seen: !!seen, ok: was === undefined || was !== window.__look(e), what: (e.getAttribute('aria-label') || e.innerText || e.placeholder || e.type || '').trim().slice(0, 60),
-    cls: e.tagName.toLowerCase() + ' ' + (e.getAttribute('class') || '').slice(0, 150), inside: !!e.closest('[role=dialog],[role=menu],[data-radix-focus-guard]') } }"""
+    cls: e.tagName.toLowerCase() + ' ' + (e.getAttribute('class') || '').slice(0, 150), inside: e.closest('[role=dialog],[role=menu]') === [...document.querySelectorAll('[role=dialog],[role=menu]')].at(-1) || !!e.closest('[data-radix-focus-guard]') } }"""
 MOVING = """() => document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().duration > 50)
   .map(a => ({ check: 'motion', what: a.animationName || a.transitionProperty || 'script', cls: (a.effect.target?.tagName || '').toLowerCase() + ' ' + (a.effect.target?.getAttribute?.('class') || '').slice(0, 120) }))"""
 AXE_RUN = """async () => { const r = await axe.run(document, { preload: false, resultTypes: ['violations'],runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] })
@@ -579,7 +680,8 @@ def check(w, keyboard=False):
 def keys(w):
     """With the keyboard: every control shows where the focus is; a dialog keeps the focus and gives it back."""
     p, found = w.page, []
-    is_open = p.locator("[role=dialog][data-slot], [role=menu]").count() > 0
+    layers = p.locator("[role=dialog][data-slot], [role=menu]").count()          # 2 = a dialog on top of another
+    is_open = layers > 0
     if is_open:
         if not p.evaluate("!!document.activeElement?.closest('[role=dialog],[role=menu]')"):
             found.append({"check": "focus", "what": "the focus isn't in the dialog when it opens", "cls": ""})
@@ -606,7 +708,11 @@ def keys(w):
     if is_open:
         p.keyboard.press("Escape")
         p.wait_for_timeout(350)
-        if p.locator("[role=dialog][data-slot], [role=menu]").count():
+        left = p.locator("[role=dialog][data-slot], [role=menu]").count()
+        if left and left < layers:
+            if not p.evaluate("document.activeElement?.tagName === 'BUTTON' && !!document.activeElement.closest('[role=dialog]')"):
+                found.append({"check": "focus", "what": "the focus isn't back on the button in the dialog below", "cls": ""})
+        elif left:
             if not w.stays_open:
                 found.append({"check": "focus", "what": "Escape doesn't close it", "cls": ""})
         elif p.evaluate("!document.activeElement || document.activeElement === document.body"):
