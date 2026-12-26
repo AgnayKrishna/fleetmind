@@ -1124,3 +1124,20 @@ Newest at the bottom.
   fixed with tests. The main one: deleting a driver could change ids, statuses or other people's audit entries when the
   driver's name was the same as a plate or a colleague. Exports: one at a time per company, three on the server.
   The secret scan allows one more made-up value, `browser-check-1`, by exact match: a password for throwaway test accounts.
+
+## 2026-12-26, finish plan: eighth run
+
+**Done and in `nightly`**
+- Customer addresses, trucks assigned to a dispatcher, customer and deadline on a new order, quotes from the company's own
+  depot. A live breakdown's cost is estimated from the company's own rates or marked unknown. A problem report waits on
+  the driver's phone without signal and counts once.
+- README, DEPLOY.md and the one-page guides for admin, dispatcher and driver, in EN, LV and RU.
+- SQLite: saving no longer makes reading wait. "Last seen" is written in the background.
+- Security look at what was merged after the second review, by reading the code. One finding fixed with a test: FleetMind
+  support could still read amounts in the activity log, the AI actions and the decision history.
+  Left as they are: if the server dies in the second after a driver reports a problem, the truck isn't marked broken (the
+  log may still show the report).
+
+**For the owner**
+- On a breakdown card, a dispatcher may pick "Wait for repair" (cost unknown) when the known costs are within their limit.
+  Say so if only the admin should.

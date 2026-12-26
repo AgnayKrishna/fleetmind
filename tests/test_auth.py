@@ -128,7 +128,7 @@ def test_approval_records_who_decided():
                                        "apply": lambda o: None, "fallback": None}
     r = client_for("admin").post("/api/approvals/A900", json={"option_id": "x", "approve": True})
     assert r.json()["ok"] and "Alex Logistics" in r.json()["decided_by"]
-    assert app_world.approvals["A900"]["decided_by"].startswith("Alex Logistics (admin, logistics_admin)")
+    assert app_world.approvals["A900"]["decided_by"].startswith("Alex Logistics (admin, company admin)")
     assert any("Approved by Alex Logistics" in e["text"] for e in app_world.log)
     store.sync(app_world)
     row = next(a for a in store.history("approvals", limit=1000) if a["id"] == "A900")

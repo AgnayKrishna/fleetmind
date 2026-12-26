@@ -84,7 +84,7 @@ def test_pdf_is_a_real_pdf_with_the_same_content_as_the_printed_invoice():
     assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF") and len(pdf) > 1000
     # Built-in font and no compression, so the text can be read straight from the file
     raw = invoices.to_pdf(inv, fonts=(), compress=False).decode("latin-1")
-    for needle in ("Invoice", "FM-2026-0007", "Date 2026-12-02", "Payment due 2026-12-16", "Test Freight SIA",
+    for needle in ("Invoice", "FM-2026-0007", "Date 02.12.2026", "Payment due 16.12.2026", "Test Freight SIA",
                    "Brivibas iela 1, Riga", "Reg. no. 40003012345", "VAT no. LV40003012345", "Kekavas Buvnieks SIA",
                    "Riga depot to Jelgava, 5,000 kg", "J9001", "Total before VAT", "123.45 EUR", "VAT \\(PVN\\) 21%",
                    "25.92 EUR", "Total to pay", "149.37 EUR", "Sample order from the FleetMind demo"):

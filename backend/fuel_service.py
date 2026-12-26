@@ -26,6 +26,7 @@ from . import audit, auth, fuel_import, service_due
 from .services import haversine
 from .setup_import import decode_upload
 from .sim import LIVE_BASE, LOCAL_TZ, local_time
+from .words import count
 
 router = APIRouter()
 SHOW_ROWS = 200                # rows of a file shown before importing it (all of them are checked and counted)
@@ -168,13 +169,13 @@ def fuel_save(f: FuelFileIn, request: Request):
     name = fuel_import.safe_text(f.filename, 120) or "a file"
     done = t.store.save_import(secrets.token_hex(6), f.kind, name, fuel, readings, counts["duplicates"], r["refused"],
                                t.world.SIMULATED, by=who, note=lambda x: audit.note(
-                                   request.state.user, f"import.{x['kind']}", x["filename"], f"{x['rows']} rows"))
+                                   request.state.user, f"import.{x['kind']}", x["filename"], count(x["rows"], "row")))
     if not done:
         return _no(409, "everything in this file is already imported")
     changed = apply_readings(t, {x["vehicle"] for x in readings})
-    what = "fuel card rows" if f.kind == "fuel" else "odometer readings"
-    t.world.add_log("Fleet manager", f"{who} imported {done['rows']} {what} from {name[:60]}"
-                    + (f"; new odometer for {len(changed)} vehicle(s)" if changed else "")
+    what = "fuel card row" if f.kind == "fuel" else "odometer reading"
+    t.world.add_log("Fleet manager", f"{who} imported {count(done['rows'], what)} from {name[:60]}"
+                    + (f"; new odometer for {count(len(changed), 'vehicle')}" if changed else "")
                     + (" [Sample data]" if done["sample"] else "") + ".", "approval")
     return {"ok": True, "import": done, "odometers": changed, "errors": r["errors"]}
 
@@ -190,12 +191,12 @@ def fuel_undo(iid: str, request: Request):
     """Take the rows of this one file out again."""
     t, who = request.state.tenant, request.state.user["name"]
     undone = t.store.undo_import(iid[:16], by=who, note=lambda x: audit.note(
-        request.state.user, "import.undo", x["filename"], f"{x['rows']} {x['kind']} rows"))
+        request.state.user, "import.undo", x["filename"], count(x["rows"], f"{x['kind']} row")))
     if undone is None:
         return _no(404, "there is no such import, or it is undone already")
     done, vehicles = undone
     changed = apply_readings(t, vehicles)
-    t.world.add_log("Fleet manager", f"{who} undid the import of {done['filename'][:60]}: {done['rows']} rows are gone.", "approval")
+    t.world.add_log("Fleet manager", f"{who} undid the import of {done['filename'][:60]}: {count(done['rows'], 'row is', 'rows are')} gone.", "approval")
     return {"ok": True, "import": done, "odometers": changed}
 
 

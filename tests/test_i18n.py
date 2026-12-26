@@ -1,5 +1,6 @@
 """LV / RU / EN: one language per account, for every role, on every page and in Telegram."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -8,9 +9,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import app as app_module, auth, telegram_bot
+from backend import app as app_module, auth, fuel_import, report, sealed, setup_import, telegram_bot
 from backend.app import app
+from backend.sim import World
 from backend.telegram_texts import EN, LV, RU
+from backend.words import count
 
 PW = {u["username"]: u["password"] for u in auth.DEMO_USERS}
 
@@ -31,7 +34,7 @@ def _no_languages():
 # ---------------- the texts (i18n_check.mts reads them in Node) ----------------
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 I18N = FRONTEND / "src" / "i18n"
-PARTS = re.compile(r"\{(\w+)(?::[tn])?\}")
+PARTS = re.compile(r"\{(\w+)(?::[tnw])?\}")
 # what English left in a screen looks like, one of each kind: the check must find all of them
 EXAMPLE = """
 const TITLES = ['Orders of today']
@@ -54,13 +57,26 @@ SAY = [
     "Jan Mar", "Something the list doesn't know. Not even this.",
 ]
 
+WEEK = {"week": "2026-W49", "label": "30 Nov – 6 Dec", "from": "2026-11-30", "to": "2026-12-06"}
+ERRORS = {"rows": [1], "errors": [], "warnings": [1]}
+MADE = [       # made by the server's own code, so that a changed sentence there is noticed here
+    next(f["basis"] for f in report.build(WEEK, [], {"assign": {"auto": 2}}, World.ACTION_KINDS, "X")["figures"] if f["id"] == "auto_decisions"),
+    "Send ZK-1002 (Diesel truck). ZK-1002 is closest that fits 5,000 kg with enough driver hours and range.",
+    sealed.ASK,
+    f"Approved by {auth.signature({'name': 'Eva', 'username': 'eva', 'role': 'employee'})}: Order J1 -> Skip",
+    fuel_import._finish({"kind": "fuel", "rows": [1], "other": [], "errors": [], "warnings": [], "duplicates": []})["summary"],
+    setup_import.summary_of("vehicles", ERRORS) + f"; replaces the {count(30, 'sample vehicle')}",
+    count(1, "row"), count(2, "fuel row"),
+]
+
 
 @pytest.fixture(scope="module")
 def texts():
     if not shutil.which("node") or not (FRONTEND / "node_modules" / "vite").is_dir():
         pytest.skip("needs Node and the frontend's packages")
     r = subprocess.run(["node", "--experimental-strip-types", str(Path(__file__).with_name("i18n_check.mts")), str(FRONTEND)],
-                       input=json.dumps({"example": EXAMPLE, "say": SAY}), capture_output=True, text=True, encoding="utf-8", timeout=120)
+                       input=json.dumps({"example": EXAMPLE, "say": SAY + MADE}), capture_output=True, text=True, encoding="utf-8", timeout=120,
+                       env=os.environ | {"TZ": "America/New_York"})           # a computer that isn't set to Riga time
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
@@ -114,15 +130,33 @@ def test_sentences_from_the_server_are_translated(texts):
                         "jauni: 3, atjaunināti: 0, aizstāj parauga autoparku", "atbildē bija nederīgs lauks: krava"]
     assert ru[8] == "роль: водитель; машина: LV-T02" and ru[10] == "8000 кг, Riga -> Ventspils"
     assert (lv[13], ru[13]) == ("izdzēsts vadītājs Nr. 01234567", "удалённый водитель № 01234567")
-    assert lv[14:] == ru[14:] == SAY[14:], "a name or an unknown sentence isn't touched"
+    assert lv[14:len(SAY)] == ru[14:len(SAY)] == SAY[14:], "a name or an unknown sentence isn't touched"
+
+
+def test_what_the_server_writes_now_is_translated(texts):
+    lv, ru = texts["said"]["lv"][len(SAY):], texts["said"]["ru"][len(SAY):]
+    assert lv[0] == ("pasūtījumu piešķiršana transportlīdzekļiem 2, maršruta maiņa satiksmes dēļ 0, "
+                     "transportlīdzekļu sūtīšana uz servisu 0, klientu brīdināšana par kavējumiem 0")
+    assert lv[1] == ("Sūtīt ZK-1002 (Dīzeļa kravas auto). ZK-1002 ir tuvākais, kas var vest 5,000 kg un kam pietiek "
+                     "vadītāja stundu un sniedzamības.")
+    assert lv[3].startswith("Apstiprināja Eva (eva, dispečers): ") and ru[3].startswith("Утверждено, Eva (eva, диспетчер): ")
+    assert lv[4] == "gatavi degvielas pirkumi: 1, citi pirkumi: 0, jau bija: 0, kļūdas: 0, brīdinājumi: 0"
+    assert ru[5] == "готово машин: 1, ошибок: 0, предупреждений: 1; заменит: машины-примеры (30)"
+    assert (lv[6], ru[6], lv[7]) == ("rindas: 1", "строк: 1", "degvielas karšu rindas: 2")
+    for i, x in enumerate(MADE):
+        assert not re.search(r"[A-Za-z]{4,}", ru[i].replace("FleetMind", "").replace("Order J1", "").replace("Skip", "")), (x, ru[i])
+
+
+def test_dates_look_the_same_in_every_language_and_are_riga_time(texts):
+    assert texts["times"] == [["31.12.2026", "01.01.2027, 01:30", "25.06.2026, 00:05"]] * 3
 
 
 def test_plurals_dates_and_money_follow_the_language(texts):
     assert texts["plurals"]["lv"] == ["0 pasūtījumu", "1 pasūtījums", "2 pasūtījumi", "11 pasūtījumu", "21 pasūtījums"]
     assert texts["plurals"]["ru"] == ["0 заказов", "1 заказ", "2 заказа", "5 заказов", "11 заказов", "21 заказ", "22 заказа"]
     plain = [[x.replace("\u00a0", " ").replace("\u202f", " ") for x in d] for d in texts["dates"]]
-    assert plain[1] == ["31.12.2026", "1 234,50 €"] and plain[2] == ["31/12/2026", "€1,234.50"]
-    assert plain[0][0].startswith("31.12.2026") and re.fullmatch(r"1 ?234,50 €", plain[0][1])
+    assert plain[1] == ["31.12.2026", "1 234,50 €"] and plain[2] == ["31.12.2026", "€1,234.50"]
+    assert plain[0][0] == "31.12.2026" and re.fullmatch(r"1 ?234,50 €", plain[0][1])
 
 
 # ---------------- the language of an account ----------------

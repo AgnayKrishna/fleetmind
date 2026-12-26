@@ -24,10 +24,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import JSON, Boolean, Float, Index, Integer, TypeDecorator, create_engine, delete, func, select, update
+from sqlalchemy import JSON, Boolean, Float, Index, Integer, TypeDecorator, create_engine, delete, event, func, select, update
 from sqlalchemy import String as _String
 from sqlalchemy import Text as _Text
 from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 from . import ai, migrate, snapshot
@@ -73,10 +74,28 @@ class Base(DeclarativeBase):
 def make_engine(url=None):
     url = migrate.normal_url(url or os.getenv("DATABASE_URL") or DEFAULT_URL)
     if url.startswith("sqlite"):
-        return create_engine(url, json_serializer=_to_json, connect_args={"check_same_thread": False, "timeout": 15})
+        engine = create_engine(url, json_serializer=_to_json, connect_args={"check_same_thread": False, "timeout": 15})
+        # every commit is on the disk before it returns, also in WAL mode, whatever this build of SQLite does by default
+        event.listen(engine, "connect", lambda con, _: con.execute("PRAGMA synchronous=FULL").close())
+        return engine
     # pre_ping and recycle: hosts close idle connections, and a database restart must not break the app
     return create_engine(url, json_serializer=_to_json, pool_pre_ping=True, pool_recycle=300, pool_size=10,
                          max_overflow=10, connect_args={"connect_timeout": 10})
+
+
+def _use_wal(engine):
+    """SQLite: reading goes on while someone saves. In its default mode every commit makes all readers wait, and they it.
+    The mode stays in the file. What was saved last can be in <file>-wal: copy a running database only with sqlite3's
+    backup (migrate.py, backup.py), never the file alone. Where it can't be used, everything works as before, slower."""
+    if engine.dialect.name != "sqlite":
+        return
+    try:
+        with engine.connect() as con:
+            mode = con.exec_driver_sql("PRAGMA journal_mode=WAL").scalar()
+    except OperationalError:              # another process is using the file right now
+        mode = "locked"
+    if mode not in ("wal", "memory"):
+        log.warning("SQLite's WAL mode could not be switched on (%s): saving will make reading wait", mode)
 
 
 class Company(Base):
@@ -471,6 +490,7 @@ class Store:
         if shared is None:
             self.engine = make_engine(url)
             migrate.upgrade(self.engine)
+            _use_wal(self.engine)
             self.wlock = threading.Lock()    # one writer at a time
             self.logins = {"version": object()}    # see logins_changed()
         else:
@@ -757,6 +777,12 @@ class Store:
             if s.execute(update(Login).where(Login.token_hash == token_hash).values(**fields)).rowcount:
                 self._note(s, note)
 
+    def logins_seen(self, hashes, now):
+        """These sessions were just used. One that has ended meanwhile stays ended."""
+        with self.wlock, Session(self.engine) as s, s.begin():
+            s.execute(update(Login).where(Login.token_hash.in_(list(hashes))).values(seen_at=now)
+                      .execution_options(synchronize_session=False))
+
     def end_session(self, token_hash, note=None):
         with self.wlock, Session(self.engine) as s, s.begin():
             if s.execute(delete(Login).where(Login.token_hash == token_hash)).rowcount:
@@ -1015,8 +1041,10 @@ class Store:
                 if not s.execute(update(WorldRun).where(*mine).values(run=self.run, format=snapshot.FORMAT, sim=sim,
                                                                       saved_at=now)).rowcount:
                     raise Replaced
-                for k, t in parts.items():
-                    s.merge(WorldPart(company=self.company, part=k, data=t))
+                if parts:              # not merge(): it reads every long text back first, while everyone waits for wlock
+                    put = (sqlite if self.engine.dialect.name == "sqlite" else postgresql).insert(WorldPart.__table__)
+                    s.execute(put.on_conflict_do_update(index_elements=["company", "part"], set_={"data": put.excluded.data}),
+                              [{"company": self.company, "part": k, "data": t} for k, t in parts.items()])
                 if old_routes:
                     s.execute(delete(WorldPart).where(WorldPart.company == self.company, WorldPart.part.in_(old_routes)))
             if forget:

@@ -288,7 +288,7 @@ def test_an_invoice_shows_markup_as_text():
 
 
 def test_a_company_name_is_no_formula_in_the_report():
-    week = {"week": "2026-W50", "label": "", "from": "a", "to": "b"}
+    week = {"week": "2026-W50", "label": "", "from": "2026-12-07", "to": "2026-12-13"}
     r = report.build(week, [], {}, {"assign": "=1+1"}, "X")
     rows = list(csv.reader(io.StringIO(report.to_csv(r))))
     assert rows[-1][0] == "'=1+1" and rows[-1][1] == "0"

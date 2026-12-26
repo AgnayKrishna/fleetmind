@@ -12,6 +12,7 @@ from html import escape
 from pathlib import Path
 
 from .untrusted import plain
+from .words import day
 
 VAT_RATE = 0.21               # Latvian standard VAT (PVN) rate
 PAYMENT_DAYS = 14
@@ -85,7 +86,7 @@ def to_html(inv):
   {sample}
   <div class=top>
     <div class=box><h1>Invoice</h1><div class=muted>No. <b>{e(inv['number'])}</b></div>
-      <div class=muted>Date {e(inv['issued'])} · Payment due {e(inv['due'])}</div></div>
+      <div class=muted>Date {day(inv['issued'])} · Payment due {day(inv['due'])}</div></div>
     <div class=box style="text-align:right"><h2>From</h2><b>{e(s['name'])}</b><br>{e(s['address'])}<br>
       Reg. no. {e(s['reg_no'])}<br>VAT no. {e(s['vat_no'])}</div>
   </div>
@@ -171,7 +172,7 @@ def to_pdf(inv, fonts=FONT_FILES, compress=True):
     style(10, bold=True)
     pdf.write(5.5, t(inv["number"]))
     pdf.ln(5.5)
-    line(f"Date {inv['issued']} · Payment due {inv['due']}", color=MUTED)
+    line(f"Date {day(inv['issued'])} · Payment due {day(inv['due'])}", color=MUTED)
     below_left = pdf.get_y()
 
     pdf.set_xy(left + width / 2, top)                   # right: the seller

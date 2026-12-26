@@ -17,10 +17,11 @@ import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import ai, llm, quotes, services
+from . import ai, auth, llm, quotes, services
 from .data import PRICES
-from .sim import LOAD_MIN, MOVING, a_task, clock_str, run_task, task
+from .sim import LOAD_MIN, MOVING, a_task, clock_str, run_task, task, undo_while
 from .untrusted import data_block, for_prompt, has_link, plain
+from .words import count
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class AgentTeam:
 
     def _resolve(self, appr_id, option_id, approved, by):
         w = self.w
-        who = f"{by['name']} ({by['username']}, {by['role']})" if by else "Fleet manager"
+        who = auth.signature(by) if by else "Fleet manager"
         a = w.approvals.get(appr_id)
         if not a or a["state"] != "pending":
             return {"ok": False, "error": "approval not found or already handled"}
@@ -252,7 +253,7 @@ class AgentTeam:
                                      "urgent": bool(job and job["priority"] == "urgent"),
                                      "delay_min_if_wait": 22, "extra_km_if_reroute": round(rem * 0.12, 1)})
         w.add_log("Route Agent", f"Traffic incident: {zone['label']} (speed -70% for 90 min). "
-                  f"{len(affected)} vehicle(s) heading into it.", "alert")
+                  f"{count(len(affected), 'vehicle')} heading into it.", "alert")
         if not affected:
             return
         extra_km = sum(a["extra_km_if_reroute"] for a in affected)
@@ -306,10 +307,10 @@ class AgentTeam:
             long_haul = [j["id"] for j in w.jobs.values() if j["status"] == "pending" and j["est_km"] > 150]
             evs = [v["id"] for v in w.vehicles.values() if v["energy_type"] == "electric"]
         w.add_log("Route Agent", f"Live Riga weather: {real['text']}, {real['temp_c']}°C, wind {real['wind_kmh']} km/h "
-                  f"({real['source']}). Storm escalation simulated: speeds -35% for 3 h. {len(at_risk)} job(s) at risk.", "alert")
+                  f"({real['source']}). Storm escalation simulated: speeds -35% for 3 h. {count(len(at_risk), 'job')} at risk.", "alert")
         options = [
-            {"id": "notify_extend", "label": "Notify customers and extend time windows", "detail": f"{len(at_risk)} jobs, +60 min each"},
-            {"id": "hold_long_haul", "label": "Also hold long-haul jobs until the storm passes", "detail": f"{len(long_haul)} pending jobs over 150 km"},
+            {"id": "notify_extend", "label": "Notify customers and extend time windows", "detail": f"{count(len(at_risk), 'job')}, +60 min each"},
+            {"id": "hold_long_haul", "label": "Also hold long-haul jobs until the storm passes", "detail": f"{count(len(long_haul), 'pending job')} over 150 km"},
             {"id": "continue", "label": "Continue as planned", "detail": "accept possible late penalties"},
         ]
         pen = PRICES["late_penalty_eur"]
@@ -319,7 +320,7 @@ class AgentTeam:
         situation = {"weather_live": real, "storm": w.storm["label"], "jobs_at_risk": at_risk,
                      "pending_long_haul": long_haul, "electric_vehicles": evs}
         rule = {"id": "notify_extend" if at_risk else "continue",
-                "why": f"{len(at_risk)} deliveries would miss their window; telling customers early avoids penalties."}
+                "why": f"{count(len(at_risk), 'delivery', 'deliveries')} would miss the agreed time; telling customers early avoids penalties."}
 
         self._decide("weather", "Severe weather warning for Latvia", situation, "Route Agent", options, rule,
                      [("Maintenance Agent", f"Cold weather: check tyres and brakes on trucks; {len(evs)} EVs lose about 20% range below 0°C."),
@@ -693,14 +694,19 @@ def apply_reroute(w, choice, affected, zone_id, labels):
             w.request_route(x, t["lat"], t["lon"], x["status"], alternatives=True, pick=1)
             moved.append(x["id"])
         w.add_log("Route Agent", f"Applied '{labels.get(choice, choice)}' for "
-                  f"{len(affected) if choice == 'wait' else len(moved)} vehicle(s).", "decision")
+                  f"{count(len(affected) if choice == 'wait' else len(moved), 'vehicle')}.", "decision")
         if moved:
             w.record_action("Route Agent", f"Rerouted {', '.join(moved)} around {zone['label']}.", moved, kind="reroute",
                             undo=task("undo_reroute", vids=moved, zone_id=zone_id),
                             redo=task("redo_reroute", vids=moved, zone_id=zone_id))
 
 
+def still_avoiding(w, vids, zone_id):
+    return any(zone_id in w.vehicles[vid]["avoid_zones"] for vid in vids if vid in w.vehicles)
+
+
 @a_task
+@undo_while(still_avoiding)
 def undo_reroute(w, vids, zone_id):
     """Back to the fastest route, straight through the incident."""
     done = []
@@ -759,7 +765,7 @@ def apply_weather(w, choice, at_risk, long_haul, labels):
         note = " The storm is over, so no order was held." if choice == "hold_long_haul" and not w.storm else ""
         w.add_log("Dispatch Agent", f"Applied '{labels.get(choice, choice)}'.{note}", "decision")
         if told:         # a message already sent can't be taken back: no undo
-            w.record_action("Dispatch Agent", f"Told {len(told)} customer(s) about weather delays and "
+            w.record_action("Dispatch Agent", f"Told {count(len(told), 'customer')} about weather delays and "
                             "extended their time windows by 60 min.", sorted({r["vehicle"] for r in told}),
                             kind="customer_notice")
 
@@ -822,12 +828,18 @@ def apply_service(w, choice, vid):
             w.team._send_for_service(x, w.team._km_left(x), approved=True)
 
 
-@a_task
-def undo_service_trip(w, vid):
+def on_the_way_to_service(w, vid):
     v = w.vehicles.get(vid)
     heading = v and (v["status"] == "to_depot" or (v["status"] == "routing" and v["after_route"] == "to_depot"))
-    if not heading or not v.get("service_pending") or v["job_id"]:
+    return bool(heading and v.get("service_pending") and not v["job_id"])
+
+
+@a_task
+@undo_while(on_the_way_to_service)
+def undo_service_trip(w, vid):
+    if not on_the_way_to_service(w, vid):
         return None
+    v = w.vehicles[vid]
     v["service_pending"] = False
     v["status"], v["after_route"] = "idle", None
     v["route"], v["cum"], v["route_km"], v["pos_km"] = [], [], 0.0, 0.0

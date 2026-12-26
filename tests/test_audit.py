@@ -118,11 +118,11 @@ def test_users(two):
     c = client("auda-logistics_admin")
     new = {"username": "auda-new", "name": "New Person", "role": "employee"}
     _, e = did(a, lambda: c.post("/api/users", json=new), "user.create", status=201)
-    assert (e["username"], e["target"], e["details"]) == ("auda-logistics_admin", "auda-new", "role: employee")
+    assert (e["username"], e["target"], e["details"]) == ("auda-logistics_admin", "auda-new", "role: dispatcher")
     _, e = did(a, lambda: c.post("/api/users/auda-new/trucks", json={"vehicle_ids": ["LV-T02"]}), "user.trucks")
     assert e["details"] == "trucks: nothing -> LV-T02"
     _, e = did(a, lambda: c.post("/api/users/auda-new", json={"role": "driver", "vehicle_id": "LV-T02"}), "user.change")
-    assert e["details"] == "role: employee -> driver; vehicle_id: nothing -> LV-T02"
+    assert e["details"] == "role: dispatcher -> driver; vehicle_id: nothing -> LV-T02"
     did(a, lambda: c.post("/api/users/auda-new", json={"role": "driver"}))      # nothing changed
     did(a, lambda: c.post("/api/users/auda-new/disable"), "user.disable")
     did(a, lambda: c.post("/api/users/auda-new/disable"))
@@ -227,7 +227,7 @@ def test_imports(two):
     _, e = did(a, send("/api/setup/import", "depots", depot), "import.depots")
     assert (e["target"], e["details"]) == ("depots.csv", "1 new, 0 updated")
     r, e = did(a, send("/api/fuel/import", "mileage", km), "import.mileage")
-    assert (e["target"], e["details"]) == ("mileage.csv", "1 rows")
+    assert (e["target"], e["details"]) == ("mileage.csv", "1 row")
     did(a, send("/api/fuel/import", "mileage", km), status=409)
     did(a, lambda: c.post(f"/api/fuel/imports/{r.json()['import']['id']}/undo"), "import.undo")
     did(a, lambda: c.post(f"/api/fuel/imports/{r.json()['import']['id']}/undo"), status=404)

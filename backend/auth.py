@@ -26,13 +26,28 @@ Every /api route must be listed in PERMISSIONS; anything not listed is refused (
 """
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
 import threading
 import time
 
+log = logging.getLogger(__name__)
 ROLES = ("superadmin", "logistics_admin", "employee", "driver", "guest")
+ROLE_NAMES = {"superadmin": "super admin", "logistics_admin": "company admin", "employee": "dispatcher"}
+
+
+def role_name(role):
+    """The role as people call it, for the log and messages: "dispatcher", not "employee"."""
+    return ROLE_NAMES.get(role, role)
+
+
+def signature(user):
+    """Who did it, for the log: "Eva Dispatcher (employee, dispatcher)" is name, username and role."""
+    return f"{user['name']} ({user['username']}, {role_name(user['role'])})"
+
+
 # guest: "View as guest" on the login page. Sees what a company admin sees, changes nothing
 # (it is in no write rule below). Not in the users table: its session has no username.
 OPEN = None                                   # no login needed
@@ -287,6 +302,7 @@ class LoginLimiter:
 SESSION_TTL_S = 12 * 3600
 SESSION_CACHE_S = 5         # how long a session check is reused; only another server process can be this much behind
 SESSION_SEEN_S = 300        # "last seen" is written at most this often
+SESSION_SEEN_WAIT_S = 2     # ... and this much later, together with everyone else's
 COOKIE = "fm_session"
 _ITER = 200_000
 
@@ -392,6 +408,7 @@ class Sessions:
     dropped as soon as anything calls Store.logins_changed() in this process."""
     def __init__(self, store):
         self.store, self._cache = store, {}      # token hash -> (logins version, read at, expires at, user)
+        self._seen, self._seen_lock, self._seen_writer = set(), threading.Lock(), None
 
     def create(self, user, note=None):
         """A new session's token, or None if the account was disabled or got another password in the meantime.
@@ -419,11 +436,29 @@ class Sessions:
             if user["role"] == "superadmin":
                 user["company"] = row["company"]
             if now - row["seen_at"] > SESSION_SEEN_S and now < row["expires_at"]:
-                self.store.update_login(h, seen_at=now)
+                self._note_seen(h)
             if len(self._cache) > 5000:
                 self._cache.clear()
             hit = self._cache[h] = (version, now, row["expires_at"], user)
         return dict(hit[3]) if now < hit[2] else None
+
+    def _note_seen(self, h):
+        """"Last seen" is written in the background, for everyone at once: people who signed in together all come up for it
+        in the same seconds, and no request should wait for that. Lost in a crash or a failure: the next request tries again."""
+        with self._seen_lock:
+            self._seen.add(h)
+            if self._seen_writer is None:
+                self._seen_writer = threading.Thread(target=self._write_seen, daemon=True, name="last-seen")
+                self._seen_writer.start()
+
+    def _write_seen(self):
+        time.sleep(SESSION_SEEN_WAIT_S)
+        with self._seen_lock:
+            hashes, self._seen, self._seen_writer = self._seen, set(), None
+        try:
+            self.store.logins_seen(hashes, time.time())
+        except Exception as e:  # noqa: BLE001 - see _note_seen
+            log.warning("last seen could not be written (%s)", type(e).__name__)
 
     def set_company(self, token, company, note=None):
         """The company a superadmin is looking at (it changes nothing for anyone else)."""

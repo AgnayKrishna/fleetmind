@@ -54,6 +54,8 @@ def _value(key, v):
         return "nothing"
     if isinstance(v, bool):
         return "on" if v else "off"
+    if key == "role":
+        return auth.role_name(v)
     if isinstance(v, (list, tuple)):
         return ", ".join(map(str, v))
     if isinstance(v, float):
@@ -74,7 +76,7 @@ def setting(user, key, new, default=None):
 
 
 def changes(before, after):
-    """"role: employee -> driver; vehicle: nothing -> LV-T02", or "" if nothing changed."""
+    """"role: dispatcher -> driver; vehicle: nothing -> LV-T02", or "" if nothing changed."""
     return "; ".join(f"{k}: {_value(k, before[k])} -> {_value(k, after[k])}" for k in after if before[k] != after[k])
 
 
@@ -156,7 +158,7 @@ def audit_csv(request: Request, company: str | None = None, person: str | None =
     w.writerow(["Time (Riga)", "Company", "User", "Role", "Action", "Target", "Details", "Network address"])
     for r in rows[:MAX_CSV]:
         when = datetime.fromtimestamp(r["at"], RIGA).strftime("%Y-%m-%d %H:%M:%S")
-        w.writerow([csv_cell(x) for x in (when, r["company"], r["username"] or "", r["role"], r["action"], r["target"],
+        w.writerow([csv_cell(x) for x in (when, r["company"], r["username"] or "", auth.role_name(r["role"]), r["action"], r["target"],
                                           r["details"], r["ip"] or "")])
     if len(rows) > MAX_CSV:
         w.writerow([f"Only the newest {MAX_CSV} entries are in this file. Choose a shorter period for the rest."])

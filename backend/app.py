@@ -33,6 +33,7 @@ from .trackers import inbox
 from .trackers.base import TrackerError
 from .untrusted import plain
 from .web_security import BodyLimit, Requests, SecurityHeaders, client_ip, content_policy
+from .words import count
 
 log = logging.getLogger(__name__)
 Text = Annotated[str, AfterValidator(plain)]      # one line that people typed: no control or invisible characters
@@ -90,7 +91,7 @@ sessions = auth.Sessions(demo.store)
 login_limiter = auth.LoginLimiter()
 for _t in tenants.all():
     _t.start()
-    _t.world.add_log("Orchestrator", f"FleetMind online with {len(_t.world.vehicles)} vehicles. Agent mode: "
+    _t.world.add_log("Orchestrator", f"FleetMind online with {count(len(_t.world.vehicles), 'vehicle')}. Agent mode: "
                      f"{ {'claude': 'Claude (subscription via Claude Code)', 'api': 'rules engine, Claude API for exceptions'}.get(llm.status()['mode'], 'rules engine')}.")
 gtm.start()   # drafts only leads that have no saved draft yet
 
@@ -151,7 +152,7 @@ async def require_role(request: Request, call_next):
         return JSONResponse({"ok": False, "error": "choose your own password first", "code": auth.PASSWORD_CHANGE_REQUIRED},
                             status_code=403)
     if user["role"] not in roles:
-        return JSONResponse({"ok": False, "error": f"your role ({user['role']}) can't do this"}, status_code=403)
+        return JSONResponse({"ok": False, "error": f"your role ({auth.role_name(user['role'])}) can't do this"}, status_code=403)
     request.state.tenant = tenants.get(user["company"])       # the only company this request can reach
     if request.state.tenant is None:
         return JSONResponse({"ok": False, "error": "this company isn't active"}, status_code=403)
@@ -273,7 +274,7 @@ def login(body: LoginIn, request: Request):
     if token is None:                      # disabled or reset in this very moment
         return JSONResponse(WRONG_LOGIN, status_code=401)
     login_limiter.succeeded(ip, name)
-    t.world.add_log("Orchestrator", f"{u['name']} signed in ({u['role']}).", "info")
+    t.world.add_log("Orchestrator", f"{u['name']} signed in ({auth.role_name(u['role'])}).", "info")
     return _signed_in(request, token)
 
 
@@ -600,7 +601,7 @@ def actions_for(t, user):
     for a in out:
         a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(t, user, a, mine)
         a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(t, user, a, mine)
-    return out
+    return auth.hide_money(out) if user["role"] == "superadmin" else out        # guests: see the middleware
 
 
 @app.get("/api/state")
@@ -637,7 +638,7 @@ def state(request: Request, since: int = 0):
         for k in auth.COST_KPIS:
             s["kpi"][k] = None
         s["history"] = [{k: v for k, v in h.items() if k != "cost"} for h in s["history"]]
-        s["approvals"] = auth.hide_money(s["approvals"])
+        s["approvals"], s["log"] = auth.hide_money(s["approvals"]), auth.hide_money(s["log"])
         for v in s["vehicles"]:
             if v.get("energy_stop"):
                 v["energy_stop"] = None
@@ -677,7 +678,7 @@ def undo_action(aid: str, request: Request, body: UndoIn | None = None):
     if body.ask_first and a.get("kind") not in t.world.ACTION_KINDS:
         return JSONResponse({"ok": False, "error": "Ask me first isn't available for this kind of action"}, status_code=422)
     reason = (body.reason or "").strip()[:300] or None
-    who = f"{user['name']} ({user['username']}, {user['role']})"
+    who = auth.signature(user)
     r = t.world.undo_action(aid, by=who, reason=reason, user=user)
     if not r["ok"]:
         return JSONResponse(r, status_code=409)
@@ -704,7 +705,7 @@ def redo_action(aid: str, request: Request):
         return JSONResponse({"ok": False, "error": "unknown action"}, status_code=404)
     if not can_undo(t, user, a):
         return JSONResponse({"ok": False, "error": "you can only redo AI actions on your own trucks"}, status_code=403)
-    r = t.world.redo_action(aid, by=f"{user['name']} ({user['username']}, {user['role']})", user=user)
+    r = t.world.redo_action(aid, by=auth.signature(user), user=user)
     return r if r["ok"] else JSONResponse(r, status_code=409)
 
 
@@ -798,7 +799,7 @@ def setup_preview(request: Request, f: SetupFileIn):
     gone = _replaces(t, f, result)
     summary = setup_import.summary_of(f.kind, result)
     if gone:
-        summary += f"; replaces the {len(gone)} sample vehicles"
+        summary += f"; replaces the {count(len(gone), 'sample vehicle')}"
     return {"ok": True, "kind": f.kind, "summary": summary, "replaces": gone, **result}
 
 
@@ -810,7 +811,7 @@ def setup_save(f: SetupFileIn, request: Request):
     if bad:
         return bad
     if result["errors"]:
-        return JSONResponse({"ok": False, "error": f"{len(result['errors'])} error(s) in the file: nothing was saved",
+        return JSONResponse({"ok": False, "error": f"{count(len(result['errors']), 'error')} in the file: nothing was saved",
                              "errors": result["errors"]}, status_code=422)
     if not result["rows"]:
         return JSONResponse({"ok": False, "error": "no rows to save"}, status_code=422)
@@ -866,9 +867,16 @@ def autonomy(request: Request, weeks: int = 6):
 
 
 # ---------- weekly savings report (company admin) ----------
+def report_weeks(t):
+    """The last 12 weeks, without those before the company existed. (The first company's start isn't known: all 12.)"""
+    since = (t.info["created_at"] or "")[:10]
+    weeks = autonomy_weeks(12)
+    return [w for w in weeks if w["to"] >= since] or weeks[:1]
+
+
 def savings_report(t, week=None):
     t.store.sync(t.world)
-    weeks = autonomy_weeks(12)
+    weeks = report_weeks(t)
     w = next((x for x in weeks if x["week"] == week), None) if week else weeks[0]
     if w is None:
         return None, weeks
@@ -894,7 +902,7 @@ def savings_weeks(request: Request):
     """Past weeks' reports at a glance (newest first): the four figures per week, each downloadable as CSV."""
     t = request.state.tenant
     t.store.sync(t.world)
-    weeks = autonomy_weeks(12)
+    weeks = report_weeks(t)
     counts = t.store.autonomy_counts([w["week"] for w in weeks])
     name = t.settings()["company_name"]
     out = []
@@ -1359,7 +1367,7 @@ def set_settings(body: SettingsIn, request: Request):
                       "approval")
     if body.location_days is not None:
         put("location_days", body.location_days)
-        t.world.add_log("Fleet manager", f"{who} set the location history to {body.location_days} days.", "approval")
+        t.world.add_log("Fleet manager", f"{who} set the location history to {count(body.location_days, 'day')}.", "approval")
     if body.ai_daily_cap_usd is not None:
         put("ai_daily_cap_usd", body.ai_daily_cap_usd)
         what = "changed the daily limit for Claude" if body.ai_daily_cap_usd else "turned Claude off for the company"
@@ -1438,10 +1446,10 @@ def _create_user(t, by, user, username, name, role, vehicle_id=None, first=False
         return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
     password = auth.temporary_password()
     if not t.store.add_user(username, name, role, auth.hash_password(password), vehicle_id, first=first, note=audit.note(
-            user, "user.create", username, f"role: {role}" + (f"; vehicle: {vehicle_id}" if role == "driver" else ""))):
+            user, "user.create", username, f"role: {auth.role_name(role)}" + (f"; vehicle: {vehicle_id}" if role == "driver" else ""))):
         return JSONResponse({"ok": False, "error": "this username is taken"}, status_code=409)
     telegram_bot.forget(t.store, t.bot, username)       # a chat of a deleted account with this name isn't theirs
-    t.world.add_log("Fleet manager", f"{by} added the user {name} ({role}).", "approval")
+    t.world.add_log("Fleet manager", f"{by} added the user {name} ({auth.role_name(role)}).", "approval")
     return _temporary(t, username, password, status_code=201)
 
 
@@ -1517,7 +1525,7 @@ def user_edit(username: str, body: UserEditIn, request: Request):
         return JSONResponse({"ok": False, "error": str(e)}, status_code=409)
     if moved:
         telegram_bot.forget(t.store, t.bot, u["username"])
-        t.world.add_log("Fleet manager", f"{who['name']} changed {name} to {role}" + (f" on {vehicle}." if vehicle else "."),
+        t.world.add_log("Fleet manager", f"{who['name']} changed {name} to {auth.role_name(role)}" + (f" on {vehicle}." if vehicle else "."),
                         "approval")
     return {"ok": True, "user": _user_view(t, t.store.company_user(u["username"]))}
 
@@ -1802,7 +1810,7 @@ def history(request: Request, what: str, limit: int = 100, status: str | None = 
     if what == "orders" and request.state.user["role"] not in auth.ADMIN_VIEW:
         for r in rows:
             r["data"] = {k: v for k, v in (r.get("data") or {}).items() if k not in auth.PRICE_FIELDS}
-    if what == "approvals" and request.state.user["role"] == "superadmin":      # no trip costs in the support view
+    if what != "orders" and request.state.user["role"] == "superadmin":      # no trip costs in the support view
         rows = auth.hide_money(rows)
     if what == "decisions" and request.state.user["role"] != "superadmin":      # FleetMind's own sales list
         rows = [r for r in rows if r["agent"] != "GTM Agent"]

@@ -22,6 +22,7 @@ from xml.etree import ElementTree as ET
 
 from .data import DEPOTS, LOCATIONS, VEHICLE_DIMENSIONS, VEHICLE_TYPES
 from .untrusted import plain
+from .words import count
 
 KINDS = ("depots", "vehicles", "drivers")
 MAX_BYTES = 1_000_000
@@ -419,4 +420,4 @@ def known_now(world):
 def summary_of(kind, result):
     n = len(result["rows"])
     what = {"depots": "depot", "vehicles": "vehicle", "drivers": "driver"}[kind]
-    return f"{n} {what}{'' if n == 1 else 's'} ready, {len(result['errors'])} error(s), {len(result['warnings'])} warning(s)"
+    return f"{count(n, what)} ready, {count(len(result['errors']), 'error')}, {count(len(result['warnings']), 'warning')}"
