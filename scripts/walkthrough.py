@@ -114,7 +114,8 @@ class Story:
     # ---------------- on a page ----------------
     @staticmethod
     def field(where, w, key, nth=0):
-        return where.get_by_label(w.text(key)).nth(nth)
+        controls = where.locator("input, select, textarea")      # not a map whose name starts the same way
+        return where.get_by_label(w.text(key)).and_(controls).nth(nth)
 
     def fill(self, where, w, key, value, nth=0):
         self.field(where, w, key, nth).fill(value)
