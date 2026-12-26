@@ -30,7 +30,7 @@ export const orders = {
   // ---------- new order ----------
   newOrder: 'New order', newOrderHelp: 'It goes into the queue and Dina suggests a vehicle straight away.',
   pickup: 'Pickup', dropoff: 'Drop-off', weightKg: 'Weight (kg)', priority: 'Priority', normal: 'Normal', urgent: 'Urgent',
-  cargoOptional: 'Cargo (optional)', cargoExample: 'e.g. 12 pallets of timber', checkImpact: 'Check the impact first',
+  cargoOptional: 'Cargo (optional)', cargoExample: 'e.g. 12 pallets of timber', customerOptional: 'Customer (optional, printed on the invoice)', checkImpact: 'Check the impact first',
   creating: 'Creating…', create: 'Create order',
   address: {                  // customer addresses (components/CustomerPlaces.tsx)
     add: 'New address', help: 'Click the place on the map, or type the coordinates. It is saved for your company, so you can pick it again next time.',

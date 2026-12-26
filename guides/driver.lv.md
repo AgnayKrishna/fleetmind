@@ -28,13 +28,13 @@ svaru, tāpēc skaties ceļa zīmes. Biroja ziņas ir sadaļā **No dispečera**
 5. Spied **Piegādāts**.
 
 **Ziņot par problēmu.** Lieto to, kad auto **nevar turpināt ceļu**. Uzraksti, kas noticis, un spied **Sūtīt**. Birojs tad redz, ka auto ir
-salūzis, un var atdot tavu kravu citam auto. Tam vajag signālu. Ja ir briesmas, vispirms zvani 112. Par sīkumiem zvani birojam.
+salūzis, un var atdot tavu kravu citam auto. Ja ir briesmas, vispirms zvani 112. Par sīkumiem zvani birojam.
 
 **Pārtraukums.** Spied **Sākt pārtraukumu**. FleetMind skaita 45 minūtes. Lapa rāda arī, cik ilgi vēl drīksti braukt šodien un šonedēļ.
 Tas ir tikai palīgs. **Galvenais ir tahogrāfs, nevis FleetMind.**
 
-**Nav signāla?** Turpini strādāt. Soļi un foto gaida telefonā un tiks nosūtīti vēlāk. Tikai **Ziņot par problēmu** netiek saglabāts:
-zvani.
+**Nav signāla?** Turpini strādāt. Soļi, foto un ziņojums par problēmu gaida telefonā un tiks nosūtīti vēlāk. Ja problēma ir
+steidzama, zvani.
 
 **Telegram** (ja uzņēmums to lieto)
 

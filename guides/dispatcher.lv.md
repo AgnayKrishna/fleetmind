@@ -15,13 +15,14 @@ Ja “Mani auto” ir tukšs, palūdziet administratoram piešķirt jums auto.
 **Jauns pasūtījums**
 
 1. Atveriet **Pasūtījumi** un spiediet **Jauns pasūtījums**.
-2. Izvēlieties vietas laukos **Iekraušana** un **Izkraušana**, ierakstiet svaru, izvēlieties prioritāti.
+2. Izvēlieties vietas laukos **Iekraušana** un **Izkraušana**, ierakstiet svaru, izvēlieties prioritāti. Ja zināt, ierakstiet
+   arī laukus **Klients** (drukā rēķinā) un **Termiņš**.
 3. Spiediet **Izveidot pasūtījumu**.
 
 **Pasūtījums no e-pasta vai čata**
 
 1. Sadaļā **Pasūtījumi** spiediet **No ziņas**. Ielīmējiet tekstu un spiediet **Nolasīt**.
-2. Pārbaudiet katru lauku. Aizpildiet, kā trūkst. Šeit var ierakstīt arī termiņu un klientu.
+2. Pārbaudiet katru lauku. Aizpildiet, kā trūkst, arī termiņu un klientu.
 3. MI ieteikumi tiek izmantoti tikai tad, kad nospiežat **Izmantot**. Salīdziniet tos ar ziņu.
 4. Spiediet **Izveidot pasūtījumu**. Pirms tam nekas netiek izveidots.
 
@@ -34,7 +35,7 @@ Lai piešķiršanu atsauktu, atveriet **MI darbības** un spiediet **Atsaukt**. 
 iekraušanas vietu.
 
 **Apstiprināšana.** Kartīte rāda izmaksas, ja tās ir zināmas. Spiediet dzelteno pogu vai **Citas iespējas**, tad **Apstiprināt** vai
-**Noraidīt**. Ja summa pārsniedz jūsu limitu, izlemj uzņēmuma administrators.
+**Noraidīt**. Ja summa pārsniedz jūsu limitu vai izmaksas nav zināmas, izlemj uzņēmuma administrators.
 
 **Auto salūzt**
 

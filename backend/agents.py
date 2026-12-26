@@ -17,7 +17,7 @@ import random
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import ai, llm, services
+from . import ai, llm, quotes, services
 from .data import PRICES
 from .sim import LOAD_MIN, MOVING, a_task, clock_str, run_task, task
 from .untrusted import data_block, for_prompt, has_link, plain
@@ -39,6 +39,13 @@ FAULTS_EV = [("Battery cooling fault", 180, 600), ("Flat tyre", 45, 120), ("Inve
 
 
 RULES = "rules engine"          # the model label of everything Claude had no part in
+_rates_of = None                # company id -> its own rates (Tenant.rates)
+
+
+def use_rates_of(fn):
+    """Once, when the app starts. Until then no cost can be estimated for a live company."""
+    global _rates_of
+    _rates_of = fn
 
 
 class AgentTeam:
@@ -164,7 +171,9 @@ class AgentTeam:
             return
         # Cost impact = the most expensive option on the card. Dispatchers may only decide
         # approvals up to the company's approval limit (see app.approve).
-        cost = round(max([o.get("cost_eur", 0) for o in options] or [0]), 2)
+        # None: no option has a known cost, so only the company admin may decide.
+        known = [o["cost_eur"] for o in options if o.get("cost_eur") is not None]
+        cost = round(max(known), 2) if known else None
         w.seq["appr"] += 1
         aid = f"A{w.seq['appr']}"
         w.approvals[aid] = {"id": aid, "event": event, "title": title, "summary": summary, "options": options,
@@ -407,12 +416,19 @@ class AgentTeam:
         return {o["id"]: "high" for o in options if o["id"] == "wait_repair" or o["id"].split(":", 1)[1] in free}
 
     def _live_breakdown(self, v, job, cands):
-        """Who takes over the order of a real broken vehicle: distances and times, no invented repair or cost."""
+        """Who takes over the order of a real broken vehicle: distances, times and an estimate of the drive's cost from the
+        company's own rates. The repair is never priced: nobody knows it, and it has to be paid whatever is decided here."""
         vid, never = v["id"], self.w.signal(v) == "never"
         far = " by its depot, it has no position yet" if never else ""
         options = [{"id": f"assign:{c['vehicle']}", "label": f"Send {c['vehicle']} ({c['type']})", "detail":
                     f"{c['deadhead_km']} km away{far}, ETA {c['eta'][-5:]}, {'on time' if c['on_time'] else 'LATE'}"} for c in cands]
-        options.append({"id": "wait_repair", "label": f"Wait for {vid} to be repaired", "detail": "the repair time isn't known"})
+        costs = self._estimates(job, cands, site_known=not never)
+        for o, eur in zip(options, costs):
+            o |= {"cost_state": "unknown"} if eur is None else {"cost_state": "estimate", "cost_eur": eur}
+        options.append({"id": "wait_repair", "label": f"Wait for {vid} to be repaired", "detail": "the repair time isn't known",
+                        "cost_state": "unknown"})
+        about = ("The costs are estimates from the company's own rates and straight-line distances. The repair is not in them."
+                 if any(c is not None for c in costs) else "The cost isn't known, so the company admin decides.")
         best = cands[0] if cands else None
         rule = {"id": f"assign:{best['vehicle']}", "why": f"{best['vehicle']} is closest that fits {job['weight']:,} kg with "
                 "enough driver hours and range."} if best else \
@@ -423,10 +439,25 @@ class AgentTeam:
                      "candidates": [{k: x for k, x in c.items() if k != "energy_cost_eur"} for c in facts_of(cands)]}
         self._decide("breakdown", f"Breakdown of {vid} carrying {job['id']}", situation, "Dispatch Agent", options, rule,
                      [("Maintenance Agent", f"The driver says: \"{v['fault']}\". The repair time and cost aren't known: call "
-                       f"{v['driver']}.")],
+                       f"{v['driver']}."), ("Fuel & Cost Agent", about)],
                      lambda c: "high", task("apply_breakdown", jid=job["id"], broken_id=vid, labels=labels_of(options)),
                      people={"cargo": job["cargo"], "driver_note": v["fault"]}, now=lambda: self._can_take_over(job, options))
         job.pop("deciding", None)
+
+    def _estimates(self, job, cands, site_known):
+        """EUR per candidate for the empty drive and the trip (quotes.trip_cost), or None where a number is missing: no
+        rates, or a load on board of a vehicle whose position was never known."""
+        rates, site = None, job.get("transfer_from")
+        if _rates_of and (site_known or not site):
+            try:
+                rates = _rates_of(self.company)
+            except Exception:  # noqa: BLE001 - a breakdown needs its card also without a price
+                log.exception("company %s: the rates can't be read", self.company)
+        if not rates:
+            return [None] * len(cands)
+        d = job["dropoff"]
+        km = services.haversine(site["lat"], site["lon"], d["lat"], d["lon"]) * 1.25 if site else job["est_km"]
+        return [quotes.trip_cost(rates, self.w.vehicles[c["vehicle"]]["type"], km, c["deadhead_km"])["cost_eur"] for c in cands]
 
     def _urgent(self, vehicle_id, source):
         w = self.w

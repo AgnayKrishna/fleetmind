@@ -73,6 +73,7 @@ export const shell: typeof EN = {
     ['2. Подключите их GPS', 'Настройки, GPS-трекеры: ваш аккаунт Mapon или устройства Teltonika']],
   addVehicles: 'Добавить машины', cantReachFleetMind: 'Нет связи с FleetMind', loadingFleet: 'Загружаем автопарк…',
   noAnswer: error => `Сервер не ответил (${error}). Если он был в спящем режиме, запуск может занять до минуты. Команда ИИ на сервере продолжает работать.`,
+  costUnknown: 'Стоимость неизвестна', costEstimate: sum => `Оценка расходов до ${sum}, без ремонта`, costAbout: sum => `около ${sum} (оценка)`,
   costUpTo: sum => `Влияние на расходы до ${sum}`, options: 'Варианты', recommended: 'Рекомендуем', recommendedOption: 'рекомендуемый',
   teamSaid: 'Что сказала команда ИИ', reject: 'Отклонить', approve: option => `Утвердить: ${option}`,
   temporaryFor: name => `Временный пароль: ${name}`,

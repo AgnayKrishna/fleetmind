@@ -78,6 +78,7 @@ export const shell = {
   addVehicles: 'Add vehicles', cantReachFleetMind: 'Can’t reach FleetMind', loadingFleet: 'Loading the fleet…',
   noAnswer: (error: string) => `The server didn’t answer (${error}). If it was asleep it can take up to a minute to wake up. The AI team keeps working on the server.`,
   // ---------- dialogs ----------
+  costUnknown: 'Cost unknown', costEstimate: (sum: string) => `Estimated cost up to ${sum}, without the repair`, costAbout: (sum: string) => `about ${sum} (estimate)`,
   costUpTo: (sum: string) => `Cost impact up to ${sum}`, options: 'Options', recommended: 'Recommended', recommendedOption: 'recommended',
   teamSaid: 'What the AI team said', reject: 'Reject', approve: (option: string) => `Approve: ${option}`,
   temporaryFor: (name: string) => `Temporary password for ${name}`,

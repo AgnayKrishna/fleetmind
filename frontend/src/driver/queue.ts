@@ -2,9 +2,10 @@
 // tests/test_photos.py can run it in Node.
 
 export interface Proof { receiver: string; signed: boolean; photos: number; damaged: boolean; note: string }
-export interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break' | 'photos'; proof?: Proof; at: number
+export interface Pending { action: 'arrived' | 'loaded' | 'delivered' | 'break' | 'photos' | 'problem'; proof?: Proof; at: number
   job?: string; photos?: string[]     // delivery photos not sent yet (JPEG base64), for that order
   tryAt?: number                      // the photo store was down: not before this time
+  id?: string; note?: string; vehicle?: string       // a problem report; with its id the server counts it once
   user?: string }                     // whose it is: another driver on this phone must not send it as their own
 /** later = the server answered, but couldn't save it now. No signal throws instead. */
 export type PhotoResult = 'sent' | 'refused' | 'later'
@@ -26,6 +27,17 @@ export function writeQueue(q: Pending[]): number {
     }
   }
 }
+
+/** Is this report really in the phone's storage? It can be full or blocked. */
+export const isKept = (id: string) => readQueue().some(p => p.id === id)
+
+/** Where a waiting action goes, and what it says. */
+export const requestOf = (p: Pending): [string, object] => p.action === 'problem'
+  ? ['/api/driver/problem', { note: p.note ?? '', id: p.id, vehicle: p.vehicle }]
+  : ['/api/driver/action', { action: p.action, proof: p.proof }]
+
+/** An answer that says nothing about the action itself (signed out, too busy, being updated): it stays and is sent later. */
+export const tryLater = (status: number) => [401, 408, 429, 502, 503, 504].includes(status)
 
 const KEEP_MS = 7 * 24 * 3600_000      // another driver's work waits this long for them to sign in again
 

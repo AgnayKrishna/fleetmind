@@ -13,13 +13,14 @@ If "My trucks" is empty, ask your admin to assign trucks to you.
 **New order**
 
 1. Open **Orders** and press **New order**.
-2. Choose **Pickup** and **Drop-off**, type the weight, choose the priority.
+2. Choose **Pickup** and **Drop-off**, type the weight, choose the priority. If you know them, add the **Customer** (printed on the
+   invoice) and the **Deadline**.
 3. Press **Create order**.
 
 **Order from an e-mail or chat**
 
 1. In **Orders** press **From a message**. Paste the text and press **Read it**.
-2. Check every field. Fill in what is missing. Here you can also enter the deadline and the customer.
+2. Check every field. Fill in what is missing, also the deadline and the customer.
 3. AI suggestions count only after you press **Use**. Check them against the message.
 4. Press **Create order**. Nothing is created before that.
 
@@ -31,7 +32,7 @@ it is in the list.
 assignment, open **AI activity** and press **Undo**. This works for your own trucks, and only until the truck reaches the pickup.
 
 **Approvals.** Each card shows its cost, if it is known. Press the amber button or **See other options**, then **Approve** or
-**Reject**. Over your limit, the decision goes to the company admin.
+**Reject**. Over your limit, or if the cost is unknown, the decision goes to the company admin.
 
 **A truck breaks down**
 
