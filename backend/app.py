@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel
 
-from . import (ai, ai_log, audit, auth, backup, company_setup, errorlog, fuel_service, invoices, llm, parse_order, photos, privacy,
+from . import (ai, ai_log, audit, auth, backup, company_setup, errorlog, fuel_service, invoices, llm, parse_order, photos, places, privacy,
                quotes, report, retention, sealed, services, setup_import, status, telegram_bot, tracking, whatif)
 from .agents import AGENTS
 from .db import DEFAULT_COMPANY, NotActive, Store, iso_week
@@ -1600,8 +1600,8 @@ def parse_order_text(request: Request, p: ParseIn):
     t = request.state.tenant
     if len(p.text) > 5000:
         return JSONResponse({"ok": False, "error": "paste at most 5000 characters"}, status_code=422)
-    places = t.places()
-    return {"ok": True, "draft": parse_order.suggest(p.text, parse_order.parse(p.text, places), places, t.id)}
+    known = t.places()
+    return {"ok": True, "draft": parse_order.suggest(p.text, parse_order.parse(p.text, known), known, t.id)}
 
 
 @app.get("/api/orders/board")
@@ -1632,8 +1632,8 @@ def orders_board(request: Request):
     if user["role"] == "superadmin" or user["role"] in auth.NO_MONEY:   # no trip costs in the support / guest view
         for s in suggestions.values():
             s.pop("energy_cost_eur", None)
-    places = [{"key": k, "name": v[0]} for k, v in t.places().items()]
-    out = {"ok": True, "places": places, "suggestions": suggestions, "delivered": list(reversed(delivered))}
+    listed = [{"key": k, "name": v[0], "customer": places.is_customer(k)} for k, v in t.places().items()]
+    out = {"ok": True, "places": listed, "suggestions": suggestions, "delivered": list(reversed(delivered))}
     if economics is not None:
         out["economics"] = economics
         out["target_margin_pct"] = rates["pricing_margin_pct"]
@@ -1821,6 +1821,7 @@ def control(request: Request, c: ControlIn):
 app.include_router(fuel_service.router)
 app.include_router(ai_log.router)
 app.include_router(company_setup.router)
+app.include_router(places.router)
 app.include_router(audit.router)
 app.include_router(privacy.router)
 status.install(app, tenants)          # /api/health and the status page
