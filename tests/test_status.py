@@ -264,6 +264,8 @@ def test_only_fleetmind_staff_see_the_page():
 def test_the_page(monkeypatch):
     monkeypatch.setenv("TOMTOM_API_KEY", "key-" + "hunter2")
     monkeypatch.setattr(httpx, "get", lambda *a, **kw: pytest.fail("a real call"))
+    # a running world refreshes its weather now and then in its own thread: that would count as a second error
+    monkeypatch.setattr("backend.sim.World._refresh_weather", lambda self: None)
     errorlog.note("osrm")
     response = httpx.Response(429, request=httpx.Request("GET", "https://x.example/?key=hunter2"))
     errorlog.note("tomtom", httpx.HTTPStatusError("hunter2", request=response.request, response=response))
