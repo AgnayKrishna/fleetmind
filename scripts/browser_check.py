@@ -1,7 +1,7 @@
 """Opens FleetMind in a real browser (headless Chromium) as every role and checks each page, dialog and menu on a phone, a
 tablet and a desktop, in EN, LV and RU, light and dark.
 
-    .venv/Scripts/python.exe scripts/browser_check.py                       everything (about 15 minutes)
+    .venv/Scripts/python.exe scripts/browser_check.py                       everything (about an hour: a second a screen)
     .venv/Scripts/python.exe scripts/browser_check.py --quick               phone, English, light
     ... --roles admin,driver --langs lv,ru --widths 390 --themes dark --states settings,orders --shots --out FOLDER
 
@@ -274,7 +274,7 @@ class Walk:
                                  "localStorage.setItem('fmLang', lang); localStorage.setItem('fmTheme', theme) })"
                                  f"({json.dumps([site.tokens.get(role, ''), lang, theme])})")
         self.page = p = self.ctx.new_page()
-        p.set_default_timeout(6000)
+        p.set_default_timeout(20000)       # a busy PC is no problem of the page
         # one or two letters: MapLibre's own (shortened) error name for the map tiles that are blocked here
         p.on("console", lambda m: self._note("console", m.text) if m.type == "error" and "ERR_BLOCKED_BY_CLIENT" not in m.text
              and not re.fullmatch(r"\s*\w{1,3}\s*", m.text) else None)
@@ -313,10 +313,13 @@ class Walk:
 
     def go(self, page="", file=""):
         if self.offline:
-            self.page.evaluate("localStorage.removeItem('fmDriverQueue')")
-            self.page.goto("about:blank")
-            self.ctx.set_offline(False)
-            self.offline, self.dirty = False, True
+            self.dirty = True
+            try:
+                self.page.evaluate("localStorage.removeItem('fmDriverQueue')")
+                self.page.goto("about:blank")
+            finally:
+                self.ctx.set_offline(False)
+                self.offline = False
         url = f"{self.site.url}{file}{f'#/{page}' if page else ''}"
         if self.dirty or file:
             self.page.goto("about:blank")
@@ -468,6 +471,10 @@ def driver(*css):
 
 
 def delivery(w):
+    world = w.site.backend.world
+    with world.lock:                # each visit sends a photo, and an order takes ten
+        job = world.jobs[world.vehicles["LV-T01"]["job_id"]]
+        job["photos"] = (job.get("photos") or [])[:2]
     driver("article button")(w)
     box = w.page.locator("canvas").bounding_box()
     w.page.mouse.move(box["x"] + 20, box["y"] + 40)
@@ -653,6 +660,9 @@ RING_AFTER = """() => { const e = document.activeElement; if (!e || e === docume
     cls: e.tagName.toLowerCase() + ' ' + (e.getAttribute('class') || '').slice(0, 150), inside: e.closest('[role=dialog],[role=menu]') === [...document.querySelectorAll('[role=dialog],[role=menu]')].at(-1) || !!e.closest('[data-radix-focus-guard]') } }"""
 MOVING = """() => document.getAnimations().filter(a => a.playState === 'running' && a.effect?.getComputedTiming().duration > 50)
   .map(a => ({ check: 'motion', what: a.animationName || a.transitionProperty || 'script', cls: (a.effect.target?.tagName || '').toLowerCase() + ' ' + (a.effect.target?.getAttribute?.('class') || '').slice(0, 120) }))"""
+# a dialog that is still fading in has pale colours; what moves for ever (the pulse on the map) isn't waited for
+STILL = """() => Promise.race([new Promise(r => setTimeout(r, 3000)), Promise.allSettled(document.getAnimations()
+  .filter(a => a.effect?.getComputedTiming().endTime !== Infinity).map(a => a.finished))]).then(() => null)"""
 AXE_RUN = """async () => { const r = await axe.run(document, { preload: false, resultTypes: ['violations'],runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'] })
   return r.violations.flatMap(v => v.nodes.map(n => ({ check: 'axe ' + v.id, cls: n.html.slice(0, 220),
     what: v.id === 'color-contrast' ? n.any[0]?.message?.replace(/^Element has insufficient color /, '').slice(0, 120) : v.help }))) }"""
@@ -661,6 +671,7 @@ AXE_RUN = """async () => { const r = await axe.run(document, { preload: false, r
 def check(w, keyboard=False):
     """Everything about what is on the screen now."""
     p, found = w.page, []
+    p.evaluate(STILL)
     found += p.evaluate(GEOMETRY, w.width < 1024)
     if AXE.exists():
         if not p.evaluate("!!window.axe"):

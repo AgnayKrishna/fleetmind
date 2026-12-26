@@ -359,7 +359,7 @@ export default function DriverApp() {
       ) : (
         <div className="flex gap-2 px-4 pt-3 pb-7">
           <button onClick={() => setProblem('')} disabled={v.status === 'broken' || pending('problem')}
-            className="min-h-[50px] flex-1 rounded-[14px] border-2 border-act bg-[var(--fm-solid)] px-2 text-[15px] font-extrabold text-act-text disabled:border-line disabled:text-muted-ink">
+            className="min-h-[50px] flex-1 rounded-[14px] border-2 border-act bg-[var(--fm-solid)] px-2 py-1.5 text-[15px] font-extrabold text-act-text disabled:border-line disabled:text-muted-ink">
             {v.status === 'broken' ? t.reported : t.report}
           </button>
           <button onClick={() => act('break')} disabled={busy || !d.allowed.break || pending('break')}
