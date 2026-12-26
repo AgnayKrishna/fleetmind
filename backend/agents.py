@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import ai, auth, llm, quotes, services
 from .data import PRICES
-from .sim import LOAD_MIN, MOVING, a_task, clock_str, run_task, task
+from .sim import LOAD_MIN, MOVING, a_task, clock_str, run_task, task, undo_while
 from .untrusted import data_block, for_prompt, has_link, plain
 from .words import count
 
@@ -701,7 +701,12 @@ def apply_reroute(w, choice, affected, zone_id, labels):
                             redo=task("redo_reroute", vids=moved, zone_id=zone_id))
 
 
+def still_avoiding(w, vids, zone_id):
+    return any(zone_id in w.vehicles[vid]["avoid_zones"] for vid in vids if vid in w.vehicles)
+
+
 @a_task
+@undo_while(still_avoiding)
 def undo_reroute(w, vids, zone_id):
     """Back to the fastest route, straight through the incident."""
     done = []
@@ -823,12 +828,18 @@ def apply_service(w, choice, vid):
             w.team._send_for_service(x, w.team._km_left(x), approved=True)
 
 
-@a_task
-def undo_service_trip(w, vid):
+def on_the_way_to_service(w, vid):
     v = w.vehicles.get(vid)
     heading = v and (v["status"] == "to_depot" or (v["status"] == "routing" and v["after_route"] == "to_depot"))
-    if not heading or not v.get("service_pending") or v["job_id"]:
+    return bool(heading and v.get("service_pending") and not v["job_id"])
+
+
+@a_task
+@undo_while(on_the_way_to_service)
+def undo_service_trip(w, vid):
+    if not on_the_way_to_service(w, vid):
         return None
+    v = w.vehicles[vid]
     v["service_pending"] = False
     v["status"], v["after_route"] = "idle", None
     v["route"], v["cum"], v["route_km"], v["pos_km"] = [], [], 0.0, 0.0

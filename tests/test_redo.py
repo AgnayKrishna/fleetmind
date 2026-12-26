@@ -121,6 +121,36 @@ def test_service_trip_redo_when_free_and_why_not_when_busy():
     assert not r["ok"] and f"{v['id']} is busy now" in r["error"] and "asks again when it is free" in r["error"]
 
 
+def offered(w, aid):
+    return next(a for a in w.actions_view() if a["id"] == aid)["reversible"]
+
+
+def test_undo_is_offered_only_while_it_still_works():
+    w = make_world()
+    aid, vid, jid = undone_assignment(w)
+    assert offered(w, aid)                                    # undone: the kind can be undone, so it says nothing else
+    assert w.redo_action(aid)["ok"] and offered(w, aid)       # on its way to the pickup
+    w.jobs[jid]["status"] = "loading"
+    assert not offered(w, aid) and not w.undo_action(aid)["ok"]
+    w.jobs[jid].update(status="delivered")
+    w.vehicles[vid].update(status="idle", job_id=None)
+    assert not offered(w, aid) and w.actions[aid]["state"] == "done"
+
+    v = next(x for x in w.vehicles.values() if x["status"] == "idle" and not x["job_id"] and x["id"] != vid)
+    AgentTeam(w)._send_for_service(v, 100)
+    trip = next(a["id"] for a in w.actions.values() if a["kind"] == "service_trip" and a["vehicles"] == [v["id"]])
+    assert offered(w, trip)
+    v["status"] = "service"                                   # it has arrived
+    assert not offered(w, trip) and not w.undo_action(trip)["ok"]
+
+    v["avoid_zones"].add("Z78")
+    way = w.record_action("Route Agent", "Rerouted", [v["id"]], kind="reroute",
+                          undo=task("undo_reroute", vids=[v["id"], "GONE"], zone_id="Z78"))
+    assert offered(w, way)
+    v["avoid_zones"].clear()                                  # the incident is over
+    assert not offered(w, way) and not w.undo_action(way)["ok"]
+
+
 @pytest.fixture
 def fresh(monkeypatch):
     w = make_world()
