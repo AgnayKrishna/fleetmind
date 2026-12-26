@@ -569,20 +569,21 @@ def can_decide(t, user, appr, limit):
     return False, "Only the company decides its own approvals."
 
 
-def can_undo(t, user, action):
+def can_undo(t, user, action, mine=None):
+    """mine: own_trucks(t, user), if the caller has it already."""
     if user["role"] == "logistics_admin":
         return True
     if user["role"] == "employee":
-        mine = own_trucks(t, user)
+        mine = own_trucks(t, user) if mine is None else mine
         return bool(action["vehicles"]) and set(action["vehicles"]) <= mine
     return False
 
 
 def actions_for(t, user):
-    out = t.world.actions_view()
+    out, mine = t.world.actions_view(), own_trucks(t, user)      # read once, not once per action
     for a in out:
-        a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(t, user, a)
-        a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(t, user, a)
+        a["can_undo"] = a["reversible"] and a["state"] == "done" and can_undo(t, user, a, mine)
+        a["can_redo"] = a["redoable"] and a["state"] == "undone" and can_undo(t, user, a, mine)
     return out
 
 
@@ -628,7 +629,7 @@ def state(request: Request, since: int = 0):
     else:      # sales outreach is for the superadmin only
         s["gtm_kpi"] = None
         s["log"] = [e for e in s["log"] if e["agent"] != "GTM Agent"]
-    return s
+    return JSONResponse(s)      # already plain data: FastAPI's own conversion takes 30 ms for 100 vehicles, on the event loop
 
 
 @app.get("/api/actions")

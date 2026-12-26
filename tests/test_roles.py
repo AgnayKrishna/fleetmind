@@ -112,6 +112,15 @@ def test_superadmin_cannot_decide_or_undo():
     assert sup.post("/api/settings", json={"approval_limit_eur": 1}).status_code == 403
 
 
+def test_the_live_feed_reads_a_dispatchers_trucks_a_fixed_number_of_times(monkeypatch):
+    emp, asked, real = client_for("employee"), [], store.trucks_for
+    monkeypatch.setattr(store, "trucks_for", lambda name: asked.append(name) or real(name))
+    for _ in range(5):
+        app_world.record_action("Route Agent", "test reroute", real("employee")[:1], undo=lambda w: "back")
+    assert emp.get("/api/state").status_code == 200
+    assert len(asked) <= 2, "not once per action in the list"
+
+
 def test_undo_only_on_own_trucks():
     mine = sorted(store.trucks_for("employee"))
     other = next(v for v in sorted(app_world.vehicles) if v not in mine)
