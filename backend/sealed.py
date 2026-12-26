@@ -15,10 +15,10 @@ log = logging.getLogger(__name__)
 _logged = set()
 
 
-def _not_ready(why):
+def _not_ready(why, level=logging.ERROR):
     if why not in _logged:
         _logged.add(why)
-        log.error("GPS accounts can't be connected: %s (see GPS trackers in DEPLOY.md)", why)
+        log.log(level, "GPS accounts can't be connected: %s (see GPS trackers in DEPLOY.md)", why)
     return ValueError(ASK)
 
 
@@ -30,7 +30,7 @@ def _box():
     """The cipher, or ValueError with what to tell a company admin."""
     secrets = [s.strip().replace("+", "-").replace("/", "_") for s in os.getenv(SETTING, "").split(",") if s.strip()]
     if not secrets:
-        raise _not_ready(f"{SETTING} is not set")
+        raise _not_ready(f"{SETTING} is not set", logging.WARNING)       # fine on a server without Mapon
     try:
         from cryptography.fernet import Fernet, MultiFernet
     except ImportError:
