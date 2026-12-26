@@ -188,7 +188,8 @@ export interface TripPlan {
   rest_where?: string
 }
 
-export interface ApprovalOption { id: string; label: string; detail?: string; cost_eur?: number }
+export interface ApprovalOption { id: string; label: string; detail?: string; cost_eur?: number | null
+  cost_state?: 'estimate' | 'unknown' }      // only a live company's breakdown
 
 export interface Approval {
   id: string
@@ -200,7 +201,7 @@ export interface Approval {
   state: string
   created: string
   notes: Record<string, string>
-  cost_eur?: number
+  cost_eur?: number | null
   can_decide: boolean
   blocked_reason: string | null
 }

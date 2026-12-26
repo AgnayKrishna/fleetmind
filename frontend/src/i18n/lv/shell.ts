@@ -73,6 +73,7 @@ export const shell: typeof EN = {
     ['2. Pieslēdziet to GPS', 'Iestatījumi, GPS ierīces: jūsu Mapon konts vai Teltonika ierīces']],
   addVehicles: 'Pievienot transportlīdzekļus', cantReachFleetMind: 'Nevar sasniegt FleetMind', loadingFleet: 'Ielādē autoparku…',
   noAnswer: error => `Serveris neatbildēja (${error}). Ja tas bija aizmidzis, pamošanās var ilgt līdz minūtei. MI komanda serverī turpina strādāt.`,
+  costUnknown: 'Izmaksas nav zināmas', costEstimate: sum => `Aplēstās izmaksas līdz ${sum}, bez remonta`, costAbout: sum => `aptuveni ${sum} (aplēse)`,
   costUpTo: sum => `Izmaksu ietekme līdz ${sum}`, options: 'Iespējas', recommended: 'Ieteicams', recommendedOption: 'ieteicamais',
   teamSaid: 'Ko teica MI komanda', reject: 'Noraidīt', approve: option => `Apstiprināt: ${option}`,
   temporaryFor: name => `Pagaidu parole: ${name}`,

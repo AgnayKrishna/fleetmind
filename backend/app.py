@@ -23,7 +23,7 @@ from pydantic import AfterValidator, BaseModel
 
 from . import (ai, ai_log, audit, auth, backup, company_setup, errorlog, fuel_service, invoices, llm, parse_order, photos, places, privacy,
                quotes, report, retention, sealed, services, setup_import, status, telegram_bot, tracking, whatif)
-from .agents import AGENTS
+from .agents import AGENTS, use_rates_of
 from .data import DEPOTS, LOCATIONS
 from .db import DEFAULT_COMPANY, NotActive, Store, iso_week
 from .gtm import GtmAgent
@@ -61,6 +61,7 @@ llm.init()
 tenants = Tenants(Store())
 demo = tenants.get(DEFAULT_COMPANY)       # the public demo company, also where guests look
 ai.plug_in(ai_log.DbLedger(demo.store), tenants.ai_cap)      # before any company starts: the log and each daily AI cap
+use_rates_of(lambda cid: tenants.get(cid).rates())            # estimates for a live company's breakdowns
 gtm = GtmAgent(demo.world, demo.store)    # FleetMind's own sales outreach (super admin only)
 
 
@@ -360,6 +361,8 @@ class DriverActionIn(BaseModel):
 
 class ProblemIn(BaseModel):
     note: Text = ""
+    id: Text | None = None         # made by the phone: a report sent again after a lost answer counts once
+    vehicle: Text | None = None    # the truck it is about: the report may have waited on the phone
 
 
 def _driver_vehicle(t, request):
@@ -449,8 +452,17 @@ def driver_problem(p: ProblemIn, request: Request):
     vid = _driver_vehicle(t, request)
     if not vid:
         return JSONResponse({"ok": False, "error": "no vehicle is linked to this driver account"}, status_code=404)
-    if t.world.vehicles[vid]["status"] == "broken":
-        return JSONResponse({"ok": False, "error": "already reported: the Maintenance Agent is on it"}, status_code=409)
+    if p.vehicle and p.vehicle != vid:
+        return JSONResponse({"ok": False, "error": f"this report is about {p.vehicle[:16]}, which isn't your vehicle any more: "
+                                                   "call the office"}, status_code=409)
+    with t.world.lock:
+        v, rid = t.world.vehicles[vid], (p.id or "")[:40]
+        if rid and rid in v.get("reports", ()):
+            return {"ok": True, "event": "breakdown"}
+        if v["status"] == "broken":
+            return JSONResponse({"ok": False, "error": "already reported: the Maintenance Agent is on it"}, status_code=409)
+        if rid:
+            v["reports"] = [*v.get("reports", ()), rid][-10:]
     note = " ".join(p.note.split())[:300]
     t.world.add_log("Fleet manager", f"Driver {request.state.user['name']} reported a problem on {vid}"
                   + (f": \"{note}\"" if note else "."), "alert")
@@ -558,11 +570,14 @@ def own_trucks(t, user):
 
 
 def can_decide(t, user, appr, limit):
-    """(allowed, reason). Admins decide any approval, dispatchers up to the limit, nobody else."""
+    """(allowed, reason). Admins decide any approval, dispatchers up to the limit, nobody else. A cost nobody knows can't be
+    compared with the limit: the admin decides (a company always has an active one, see Store.change_user)."""
     if user["role"] == "logistics_admin":
         return True, None
     if user["role"] == "employee":
-        if (appr.get("cost_eur") or 0) <= limit:
+        if appr.get("cost_eur") is None:
+            return False, f"The cost isn't known: sent to {t.admin_name()} for approval."
+        if appr["cost_eur"] <= limit:
             return True, None
         return False, f"Over your €{limit:g} limit: sent to {t.admin_name()} for approval."
     if user["role"] == "guest":
@@ -622,6 +637,7 @@ def state(request: Request, since: int = 0):
         for k in auth.COST_KPIS:
             s["kpi"][k] = None
         s["history"] = [{k: v for k, v in h.items() if k != "cost"} for h in s["history"]]
+        s["approvals"] = auth.hide_money(s["approvals"])
         for v in s["vehicles"]:
             if v.get("energy_stop"):
                 v["energy_stop"] = None
@@ -1786,6 +1802,8 @@ def history(request: Request, what: str, limit: int = 100, status: str | None = 
     if what == "orders" and request.state.user["role"] not in auth.ADMIN_VIEW:
         for r in rows:
             r["data"] = {k: v for k, v in (r.get("data") or {}).items() if k not in auth.PRICE_FIELDS}
+    if what == "approvals" and request.state.user["role"] == "superadmin":      # no trip costs in the support view
+        rows = auth.hide_money(rows)
     if what == "decisions" and request.state.user["role"] != "superadmin":      # FleetMind's own sales list
         rows = [r for r in rows if r["agent"] != "GTM Agent"]
     return {"ok": True, what: rows}
