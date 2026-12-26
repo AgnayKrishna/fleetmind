@@ -179,9 +179,43 @@ def test_polling_does_not_write_and_hardly_reads(tmp_path, monkeypatch):
     sessions.get(token)
     assert seen == ["SELECT"] * 2, "another process's logout is noticed after a few seconds"
     monkeypatch.setattr(auth.time, "time", lambda: now + auth.SESSION_SEEN_S + 60)
+    monkeypatch.setattr(auth, "SESSION_SEEN_WAIT_S", 0.2)
     sessions.get(token)
+    writer = sessions._seen_writer
     sessions.get(token)
+    assert seen == ["SELECT"] * 3, "the request itself doesn't write"
+    writer.join(10)
     assert seen == ["SELECT"] * 3 + ["UPDATE"], "last seen is written once in a while"
+
+
+def test_last_seen_is_written_together_and_brings_no_ended_session_back(url, monkeypatch):
+    st, sessions = make(url)
+    tokens = [sign_in(st, sessions, "admin") for _ in range(5)] + [sign_in(st, sessions, "employee")]
+    updates, later = [], auth.time.time() + auth.SESSION_SEEN_S + 60
+    event.listen(st.engine, "before_cursor_execute", lambda c, cur, sql, *a: sql.startswith("UPDATE") and updates.append(sql))
+    monkeypatch.setattr(auth.time, "time", lambda: later)
+    monkeypatch.setattr(auth, "SESSION_SEEN_WAIT_S", 0.5)
+    with st.wlock:                                     # someone is saving: nobody waits for that
+        assert all(sessions.get(t) for t in tokens)
+        writer = sessions._seen_writer
+    sessions.drop_all(tokens[-1])                      # logged out everywhere before last seen is written
+    assert sessions.get(tokens[-1]) is None
+    writer.join(10)
+    assert len(updates) == 1 and sessions.get(tokens[-1]) is None and count(st) == 5
+    with Session(st.engine) as s:
+        assert set(s.scalars(select(Login.seen_at))) == {later}
+
+
+def test_last_seen_that_can_not_be_written_is_tried_again(tmp_path, monkeypatch):
+    st, sessions = make(f"sqlite:///{tmp_path / 'fm.db'}")
+    token, write, now = sign_in(st, sessions, "admin"), st.logins_seen, auth.time.time()
+    monkeypatch.setattr(auth, "SESSION_SEEN_WAIT_S", 0.1)
+    for wait, broken in ((60, True), (120, False)):
+        monkeypatch.setattr(auth.time, "time", lambda t=now + auth.SESSION_SEEN_S + wait: t)
+        monkeypatch.setattr(st, "logins_seen", (lambda *a: 1 / 0) if broken else write)
+        assert sessions.get(token)
+        sessions._seen_writer.join(10)
+    assert st.get_login(auth._hash(token))["seen_at"] == now + auth.SESSION_SEEN_S + 120
 
 
 # ---------- over HTTP ----------

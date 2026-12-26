@@ -2,6 +2,7 @@
 Run: AGENT_MODE=rules python -m pytest tests
 Routing is replaced by straight lines so no test calls OSRM."""
 import os
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -11,8 +12,9 @@ os.environ["FLEETMIND_NO_DOTENV"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, event  # noqa: E402
 
-from backend import services  # noqa: E402
+from backend import db, services  # noqa: E402
 
 services.get_routes = lambda a, b, alternatives=False, **kw: [services._straight_route(a, b)] * (2 if alternatives else 1)
 
@@ -59,6 +61,55 @@ def test_orders_and_decisions_survive_restart():
     assert not set(w2.jobs) & set(w.jobs)
     s2.sync(w2)
     assert len(s2.history("orders", limit=1000)) == len(orders) + len(w2.jobs)
+
+
+def test_reading_goes_on_while_someone_saves():
+    """SQLite's default mode makes every reader wait for each commit: the slowest thing in the load test."""
+    s = Store(fresh_url())
+    engines = [s.engine, Store(s.engine.url.render_as_string()).engine]            # also after a restart
+    for engine in engines:
+        with engine.connect() as a, engine.connect() as b:
+            for con in (a, b):
+                assert con.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+                assert con.exec_driver_sql("PRAGMA synchronous").scalar() == 2, "FULL: on the disk before the app says ok"
+    with sqlite3.connect(s.engine.url.database, timeout=0) as other:
+        other.execute("BEGIN EXCLUSIVE")                       # as strong as the lock of a commit
+        assert s.next_seq() == (0, 0) and s.is_active()
+        other.rollback()
+    other.close()
+
+
+def test_the_app_starts_when_wal_can_not_be_switched_on(caplog):
+    s = Store(fresh_url())
+    path = s.engine.url.database
+    s.engine.dispose()
+    con = sqlite3.connect(path)
+    assert con.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+    con.execute("BEGIN")
+    con.execute("SELECT * FROM companies").fetchall()          # another program is reading the file
+    engine = create_engine(f"sqlite:///{path}", connect_args={"timeout": 0})
+    db._use_wal(engine)
+    assert "WAL mode could not be switched on" in caplog.text
+    con.close()
+    db._use_wal(engine)
+    with engine.connect() as c:
+        assert c.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+    engine.dispose()
+
+
+def test_the_saved_day_is_written_without_reading_it_back(request):
+    for url in (fresh_url(), request.getfixturevalue("pg_url")):
+        s = Store(url)
+        s.take_over()
+        w, seen = make_world(s), []
+        s.sync(w)
+        event.listen(s.engine, "before_cursor_execute", lambda c, cur, sql, *a: seen.append(sql))
+        w.send_message("LV-T01", "hello")
+        s.sync(w)
+        assert any("INTO world_parts" in q for q in seen)
+        assert not any(q.startswith("SELECT") and "world_parts" in q for q in seen)
+        assert "hello" in s.part("messages"), "the row that was there is replaced"
+        s.engine.dispose()
 
 
 def test_order_status_changes_are_saved():
