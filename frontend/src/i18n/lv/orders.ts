@@ -29,7 +29,7 @@ export const orders: typeof EN = {
   costDriver: (h, sum) => `vadītājs ${h} h ${sum}`, costTolls: sum => `ceļa nodevas ${sum}`,
   newOrder: 'Jauns pasūtījums', newOrderHelp: 'Tas nonāk rindā, un Dina uzreiz iesaka transportlīdzekli.',
   pickup: 'Iekraušana', dropoff: 'Izkraušana', weightKg: 'Svars (kg)', priority: 'Prioritāte', normal: 'Parasts', urgent: 'Steidzams',
-  cargoOptional: 'Krava (nav obligāti)', cargoExample: 'piem., 12 paletes kokmateriālu', checkImpact: 'Vispirms pārbaudīt ietekmi',
+  cargoOptional: 'Krava (nav obligāti)', cargoExample: 'piem., 12 paletes kokmateriālu', customerOptional: 'Klients (nav obligāti, drukā rēķinā)', checkImpact: 'Vispirms pārbaudīt ietekmi',
   creating: 'Izveido…', create: 'Izveidot pasūtījumu',
   address: {
     add: 'Jauna adrese', help: 'Noklikšķiniet uz vietas kartē vai ierakstiet koordinātas. Adrese tiek saglabāta jūsu uzņēmumam, un nākamreiz to varēs izvēlēties no saraksta.',

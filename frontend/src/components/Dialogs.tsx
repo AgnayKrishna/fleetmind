@@ -21,12 +21,15 @@ export function ApprovalDialog({ approval, onClose, onDecide }: {
   useEffect(() => { if (approval) setOpt(approval.recommended) }, [approval])
   if (!approval) return null
   const a = approval
+  const estimated = a.options.some(o => o.cost_state === 'estimate')
+  const unknown = !estimated && a.options.some(o => o.cost_state === 'unknown')
   return (
     <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className={box}>
         <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{tr(a.title)}</DialogTitle>
         <DialogDescription className="text-[14px] leading-[1.5] text-muted-ink">{tr(a.summary)}</DialogDescription>
-        {a.cost_eur != null && <div><Badge tone="neutral">{t.shell.costUpTo(eur(a.cost_eur))}</Badge></div>}
+        {unknown ? <div><Badge tone="watch">{t.shell.costUnknown}</Badge></div>
+          : a.cost_eur != null && <div><Badge tone="neutral" className="whitespace-normal">{(estimated ? t.shell.costEstimate : t.shell.costUpTo)(eur(a.cost_eur))}</Badge></div>}
         <fieldset className="flex flex-col gap-2" disabled={!a.can_decide || busy}>
           <legend className="sr-only">{t.shell.options}</legend>
           {a.options.map(o => (
@@ -37,6 +40,8 @@ export function ApprovalDialog({ approval, onClose, onDecide }: {
                 <span className="flex flex-wrap items-center gap-2 text-[15px] font-bold">{tr(o.label)}
                   {o.id === a.recommended && <Badge tone="amber">{t.shell.recommended}</Badge>}</span>
                 {o.detail && <span className="block text-[13px] text-muted-ink">{tr(o.detail)}</span>}
+                {o.cost_state === 'unknown' ? <span className="block text-[13px] text-muted-ink">{t.shell.costUnknown}</span>
+                  : o.cost_state && o.cost_eur != null && <span className="block text-[13px] text-muted-ink">{t.shell.costAbout(eur(o.cost_eur))}</span>}
               </span>
             </label>
           ))}

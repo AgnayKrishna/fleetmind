@@ -34,7 +34,8 @@ export interface Economics {
   loses_money: boolean; under_margin: boolean; breakdown: CostBreakdown
 }
 interface Board {
-  places: Place[]; suggestions: Record<string, Suggestion>; delivered: DeliveredJob[]
+  places: Place[]; depot?: string | null       // depot: the company's own, where a quote starts
+  suggestions: Record<string, Suggestion>; delivered: DeliveredJob[]
   economics?: Record<string, Economics>; target_margin_pct?: number
 }
 
@@ -58,6 +59,9 @@ export function columnOf(j: Job, s: FleetState): Col {
   if (j.status === 'assigned') return 'assigned'
   return 'progress'
 }
+
+/** HH:MM or empty (the usual time window); the server checks it again. */
+const deadlineOk = (v: string) => !v.trim() || /^\d{1,2}:\d{2}$/.test(v.trim())
 
 const placeName = (n: string) => n.replace(/\s*\(.*\)$/, '')
 
@@ -145,7 +149,8 @@ export function OrdersPage({ state, canWrite, newOrder, onNewOrderClose, pasteTe
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); onNewOrderClose() } return ok }} />}
       {canWrite && pasteOpen && <PasteOrderDialog places={board?.places ?? []} reload={load} initial={pasteInitial} onClose={() => { setPasteOpen(false); setPasteInitial('') }}
         onCreate={async o => { const ok = await onCreate(o); if (ok) { load(); setPasteOpen(false) } return ok }} />}
-      {econ && <QuoteDialog open={quoteOpen} places={board?.places ?? []} reload={load} canEdit={state.me.role === 'logistics_admin'}
+      {econ && quoteOpen && <QuoteDialog places={board?.places ?? []} depot={board?.depot ?? ''} live={state.company?.mode === 'live'}
+        reload={load} canEdit={state.me.role === 'logistics_admin'}
         onClose={() => setQuoteOpen(false)} onSaved={load} />}
     </div>
   )
@@ -265,13 +270,13 @@ function NewOrderDialog({ open, places, reload, onClose, onCreate, onWhatIf }: {
   reload: () => Promise<void>
   onClose: () => void
   onWhatIf?: (o: { pickup: string; dropoff: string; weight: number; urgent: boolean }) => void
-  onCreate: (o: { pickup: string; dropoff: string; weight: number; cargo?: string; priority: string }) => Promise<boolean>
+  onCreate: (o: NewOrder) => Promise<boolean>
 }) {
-  const [f, setF] = useState({ pickup: '', dropoff: '', weight: '1000', cargo: '', priority: 'normal' })
+  const [f, setF] = useState({ pickup: '', dropoff: '', weight: '1000', cargo: '', priority: 'normal', deadline: '', customer: '' })
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value }))
   const w = Number(f.weight)
-  const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000
+  const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000 && deadlineOk(f.deadline)
   const field = 'min-h-11 rounded-[14px] border border-line bg-chip px-3 text-[15px] text-ink outline-none focus-visible:border-amber'
   return (
     <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
@@ -283,8 +288,9 @@ function NewOrderDialog({ open, places, reload, onClose, onCreate, onWhatIf }: {
           if (!valid) return
           setBusy(true)
           try {
-            if (await onCreate({ pickup: f.pickup, dropoff: f.dropoff, weight: w, cargo: f.cargo.trim() || undefined, priority: f.priority }))
-              setF(x => ({ ...x, cargo: '' }))
+            if (await onCreate({ pickup: f.pickup, dropoff: f.dropoff, weight: w, cargo: f.cargo.trim() || undefined, priority: f.priority,
+              deadline: f.deadline.trim() || undefined, customer: f.customer.trim() || undefined }))
+              setF(x => ({ ...x, cargo: '', deadline: '', customer: '' }))      // the next order may be for somebody else
           } finally { setBusy(false) }
         }}>
           <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">{t.orders.pickup}
@@ -312,6 +318,13 @@ function NewOrderDialog({ open, places, reload, onClose, onCreate, onWhatIf }: {
           <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold">{t.orders.cargoOptional}
             <input value={f.cargo} maxLength={80} onChange={set('cargo')} placeholder={t.orders.cargoExample} className={field} />
           </label>
+          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">{t.orders.customerOptional}
+            <input value={f.customer} maxLength={80} onChange={set('customer')} className={field} />
+          </label>
+          <label className="col-span-2 flex flex-col gap-1 text-[13px] font-bold sm:col-span-1">{t.orders.deadlineHm}
+            <input value={f.deadline} maxLength={5} onChange={set('deadline')} placeholder={t.orders.usualWindow} aria-invalid={!deadlineOk(f.deadline)}
+              className={cn(field, !deadlineOk(f.deadline) && 'border-watch')} />
+          </label>
           {onWhatIf && (
             <Btn type="button" size="lg" className="col-span-2 py-2 whitespace-normal sm:col-span-1" disabled={!valid}
               onClick={() => onWhatIf({ pickup: f.pickup, dropoff: f.dropoff, weight: w, urgent: f.priority === 'urgent' })}>
@@ -331,15 +344,16 @@ interface QuoteResult extends CostBreakdown { margin_pct: number; urgent_surchar
 type Rates = Record<string, number>
 
 /** Quote calculator plus the company's pricing settings (company admin only; the guest view sees no money). */
-function QuoteDialog({ open, places, reload, canEdit, onClose, onSaved }: {
-  open: boolean
+function QuoteDialog({ places, depot, live, reload, canEdit, onClose, onSaved }: {
   places: Place[]
+  depot: string
+  live: boolean
   reload: () => Promise<void>
   canEdit: boolean
   onClose: () => void
   onSaved: () => void
 }) {
-  const [f, setF] = useState({ pickup: 'RIGA_DEPOT', dropoff: 'JELGAVA', weight: '5000', urgent: false })
+  const [f, setF] = useState({ pickup: depot, dropoff: live ? '' : 'JELGAVA', weight: '5000', urgent: false })
   const [q, setQ] = useState<QuoteResult | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [rates, setRates] = useState<Rates | null>(null)
@@ -349,22 +363,21 @@ function QuoteDialog({ open, places, reload, canEdit, onClose, onSaved }: {
   const w = Number(f.weight)
 
   useEffect(() => {
-    if (!open) return
     api<{ settings: Rates }>('/api/settings').then(d => {
       setRates(d.settings)
       setDraft(Object.fromEntries(RATE_FIELDS.map(r => [r.key, String(d.settings[r.key] ?? '')])))
     }).catch(() => { /* the quote still works with the saved rates */ })
-  }, [open])
+  }, [])
 
   const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000
   useEffect(() => {
-    if (!open || !valid) return
+    if (!valid) return
     const p = new URLSearchParams({ pickup: f.pickup, dropoff: f.dropoff, weight: String(Math.round(w)), urgent: String(f.urgent) })
     let live = true
     api<{ quote: QuoteResult }>(`/api/quote?${p}`).then(d => { if (live) { setQ(d.quote); setErr(null) } })
       .catch(e => { if (live) setErr(e instanceof Error ? e.message : String(e)) })
     return () => { live = false }
-  }, [open, valid, f.pickup, f.dropoff, f.urgent, w, rates])
+  }, [valid, f.pickup, f.dropoff, f.urgent, w, rates])
 
   const changed = rates ? RATE_FIELDS.filter(r => draft[r.key] !== '' && Number(draft[r.key]) !== rates[r.key]) : []
   async function save() {
@@ -387,7 +400,7 @@ function QuoteDialog({ open, places, reload, canEdit, onClose, onSaved }: {
     </div>
   )
   return (
-    <Dialog open={open} onOpenChange={o => { if (!o) onClose() }}>
+    <Dialog open onOpenChange={o => { if (!o) onClose() }}>
       <DialogContent className="glass max-h-[92vh] max-w-[620px] overflow-y-auto rounded-[22px] border-0 p-6 text-ink sm:max-w-[620px]">
         <DialogTitle className="text-[20px] font-extrabold tracking-[-0.3px]">{t.orders.quote}</DialogTitle>
         <DialogDescription className="text-[13px] text-muted-ink">
@@ -396,11 +409,13 @@ function QuoteDialog({ open, places, reload, canEdit, onClose, onSaved }: {
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.pickup}
             <select value={f.pickup} onChange={e => setF(x => ({ ...x, pickup: e.target.value }))} className={field}>
+              <option value="">{t.common.choose}</option>
               {places.map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.dropoff}
             <select value={f.dropoff} onChange={e => setF(x => ({ ...x, dropoff: e.target.value }))} className={field}>
+              <option value="">{t.common.choose}</option>
               {places.filter(p => p.key !== f.pickup).map(p => <option key={p.key} value={p.key}>{p.name}</option>)}
             </select>
           </label>
@@ -486,7 +501,7 @@ function PasteOrderDialog({ places, reload, initial, onClose, onCreate }: {
   }
 
   const w = Number(f.weight)
-  const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000 && (!f.deadline || /^\d{1,2}:\d{2}$/.test(f.deadline))
+  const valid = f.pickup && f.dropoff && f.pickup !== f.dropoff && w >= 1 && w <= 40000 && deadlineOk(f.deadline)
   const field = 'min-h-10 rounded-[12px] border border-line bg-chip px-3 text-[14px] text-ink outline-none focus-visible:border-amber'
   const flag = (k: string) => draft?.check.includes(k) ? 'border-watch' : ''
   return (
@@ -528,7 +543,7 @@ function PasteOrderDialog({ places, reload, initial, onClose, onCreate }: {
             setBusy(true)
             try {
               await onCreate({ pickup: f.pickup, dropoff: f.dropoff, weight: w, cargo: f.cargo.trim() || undefined,
-                priority: f.urgent ? 'urgent' : 'normal', deadline: f.deadline || undefined, customer: f.customer.trim() || undefined })
+                priority: f.urgent ? 'urgent' : 'normal', deadline: f.deadline.trim() || undefined, customer: f.customer.trim() || undefined })
             } finally { setBusy(false) }
           }}>
             <label className="flex flex-col gap-1 text-[13px] font-bold">{t.orders.pickup}

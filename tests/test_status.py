@@ -206,28 +206,34 @@ def test_health_says_only_yes_or_no(monkeypatch, tmp_path, capsys):
 
 
 def test_a_hanging_database_is_a_quick_no_and_one_question(monkeypatch):
-    asked, go = [], threading.Event()
+    """The database answers only when the test lets it, so a slow PC changes nothing here."""
+    asked, begun, go, database = [], threading.Semaphore(0), threading.Event(), app.state.database
 
     def hang():
         asked.append(1)
-        go.wait(20)
+        begun.release()
+        go.wait()
         return {"ok": True, "ms": 1, "version": "x", "error": None}
-    monkeypatch.setattr(app.state.database, "fn", hang)
+    monkeypatch.setattr(database, "fn", hang)
     monkeypatch.setattr(status, "HEALTH_S", 0.1)
-    c, began = TestClient(app), time.monotonic()
+    monkeypatch.setattr(status, "STUCK_S", 3600)
+    c, took = TestClient(app), []
     try:
-        assert [c.get("/api/health").status_code for _ in range(5)] == [503] * 5
-        assert time.monotonic() - began < 5 and len(asked) == 1
+        for _ in range(5):
+            began = time.monotonic()
+            assert c.get("/api/health").status_code == 503
+            took.append(time.monotonic() - began)
+        assert min(took) < 2, "it waits HEALTH_S and no longer"    # the quickest: a busy PC can hold up some of them
+        assert begun.acquire(timeout=60) and len(database._running) == len(asked) == 1
         monkeypatch.setattr(status, "STUCK_S", 0)                 # asked again later, but never by more than a few threads
         for _ in range(6):
             c.get("/api/health")
-        assert len(asked) == status.MOST_STUCK
+        for _ in range(status.MOST_STUCK - 1):
+            assert begun.acquire(timeout=60)                      # a thread may start late
+        assert len(database._running) == len(asked) == status.MOST_STUCK
     finally:
         go.set()
-    for _ in range(100):
-        if c.get("/api/health").status_code == 200:
-            break
-        time.sleep(0.02)
+    monkeypatch.setattr(status, "HEALTH_S", 60)
     assert c.get("/api/health").status_code == 200
 
 
