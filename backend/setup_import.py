@@ -410,8 +410,9 @@ def _update_vehicle(world, v, r):
 
 
 def known_now(world):
+    """Customer addresses (places.py, keys with "C-") are left out: a vehicle can't have its home at one."""
     with world.lock:
-        return {"depots": {k: p[0] for k, p in world.locations.items()}, "own": list(world.depots),
+        return {"depots": {k: p[0] for k, p in world.locations.items() if not k.startswith("C-")}, "own": list(world.depots),
                 "vehicles": set(world.vehicles)}
 
 

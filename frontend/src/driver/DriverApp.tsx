@@ -14,7 +14,7 @@ import { PasswordForm } from '@/components/ChangePassword'
 import { LangSwitch } from '@/components/fm'
 import { Login } from '@/components/Login'
 import { cn } from '@/lib/utils'
-import { readQueue, sendQueue, splitQueue, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
+import { isKept, readQueue, requestOf, sendQueue, splitQueue, tryLater, unsentPhotos, writeQueue, type Pending, type PhotoResult, type Proof } from './queue'
 import { STRINGS } from './i18n'
 import { TelegramCard } from './TelegramCard'
 
@@ -117,8 +117,8 @@ export default function DriverApp() {
     flushing.current = true
     try {
       const left = await sendQueue(mine, sendPhoto, async p => {
-        try { await api('/api/driver/action', { action: p.action, proof: p.proof }); toast.success(t.sent) }
-        catch (e) { if (e instanceof ApiError && e.status !== 401) toast.error(e.message); else throw e }      // refused: don't retry forever
+        try { await api(...requestOf(p)); toast.success(p.action === 'problem' ? t.reported : t.sent) }
+        catch (e) { if (e instanceof ApiError && !tryLater(e.status)) toast.error(e.message); else throw e }      // refused: don't retry forever
       }, Date.now(), force)
       const all = [...others, ...left, ...readQueue().slice(q.length)]        // and what was added meanwhile
       writeQueue(all)
@@ -126,7 +126,7 @@ export default function DriverApp() {
       if (force && unsentPhotos(left)) toast.error(t.photoFailed)
     } finally { flushing.current = false }
     refresh()
-  }, [refresh, username, t.sent, t.photoFailed])
+  }, [refresh, username, t.sent, t.reported, t.photoFailed])
 
   function enqueue(p: Pending) {
     if (writeQueue([...readQueue(), { ...p, user: username }])) toast.error(t.photoLost)
@@ -162,13 +162,21 @@ export default function DriverApp() {
 
   async function sendProblem() {
     setBusy(true)
+    const report: Pending = { action: 'problem', at: Date.now(), id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      note: (problem ?? '').trim(), vehicle: d?.vehicle.id }
     try {
-      await api('/api/driver/problem', { note: problem ?? '' })
+      await api(...requestOf(report))
       toast.success(t.reported)
       setProblem(null)
       refresh()
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)) }
-    finally { setBusy(false) }
+    } catch (e) {
+      if (e instanceof ApiError) toast.error(e.message)          // the text stays in the form
+      else {
+        enqueue(report)
+        if (isKept(report.id!)) { setProblem(null); toast(t.reportWaits) }
+        else toast.error(t.reportNotKept)
+      }
+    } finally { setBusy(false) }
   }
 
   async function signOutEverywhere() {
@@ -336,6 +344,7 @@ export default function DriverApp() {
       </>}
 
       <div className="flex-1" />
+      {pending('problem') && <p role="status" className="mx-4 mt-4 rounded-[14px] bg-watch-tint px-3.5 py-2.5 text-[14px] font-bold text-watch-text">{t.reportWaits}</p>}
       {problem !== null ? (
         <form className="mx-4 mt-4 flex flex-col gap-2 rounded-[16px] bg-[var(--fm-solid)] p-3" onSubmit={e => { e.preventDefault(); sendProblem() }}>
           <label className="text-[14px] font-bold">{t.whatsWrong}
@@ -349,7 +358,7 @@ export default function DriverApp() {
         </form>
       ) : (
         <div className="flex gap-2 px-4 pt-3 pb-7">
-          <button onClick={() => setProblem('')} disabled={v.status === 'broken'}
+          <button onClick={() => setProblem('')} disabled={v.status === 'broken' || pending('problem')}
             className="min-h-[50px] flex-1 rounded-[14px] border-2 border-act bg-[var(--fm-solid)] px-2 text-[15px] font-extrabold text-act-text disabled:border-line disabled:text-muted-ink">
             {v.status === 'broken' ? t.reported : t.report}
           </button>

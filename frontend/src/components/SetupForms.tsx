@@ -21,7 +21,7 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 }
 
 /** A small map to click on. The coordinates can also be typed, so nobody needs a mouse. */
-function PlacePicker({ lat, lon, onPick }: { lat: string; lon: string; onPick: (lat: number, lon: number) => void }) {
+export function PlacePicker({ lat, lon, onPick, label }: { lat: string; lon: string; onPick: (lat: number, lon: number) => void; label?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
   const pin = useRef<maplibregl.Marker | null>(null)
@@ -47,7 +47,7 @@ function PlacePicker({ lat, lon, onPick }: { lat: string; lon: string; onPick: (
     pin.current.setLngLat([x, y])
     if (!m.getBounds().contains([x, y])) m.jumpTo({ center: [x, y], zoom: 10 })
   }, [lat, lon])
-  return <div ref={box} role="application" aria-label={t.setup.map} className="h-[220px] w-full overflow-hidden rounded-[14px] border border-line" />
+  return <div ref={box} role="application" aria-label={label ?? t.setup.map} className="h-[220px] w-full overflow-hidden rounded-[14px] border border-line" />
 }
 
 export function AddDialog({ kind, depots, vehicles, onClose, onAdded }: {

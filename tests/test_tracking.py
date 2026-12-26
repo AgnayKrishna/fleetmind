@@ -2,6 +2,7 @@
 so, and nobody sees another company's trackers or any key. Mapon is a made-up server (httpx.MockTransport)."""
 import json
 import logging
+import threading
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from test_restart import _offline, clock, empty_db, start, url  # noqa: F401 - fixtures
 
 from backend import auth, sim, tracking
@@ -150,6 +152,72 @@ def test_a_failed_save_takes_nothing_so_the_device_can_send_again(url, clock, mo
             t.tracking.take_device(IMEI, [at(t, RIGA)])
     assert shown(t)["lat"] is None
     assert t.tracking.take_device(IMEI, [at(t, RIGA)]) and shown(t)["lat"] == RIGA[0]
+
+
+def together(t, sent):
+    """Every (imei, readings) in its own thread, all waiting before the first is taken. Returns the answers in order."""
+    answers = [None] * len(sent)
+
+    def send(i, imei, readings):
+        try:
+            answers[i] = t.tracking.take_device(imei, readings)
+        except Exception as e:  # noqa: BLE001 - the answer here
+            answers[i] = e
+    threads = [threading.Thread(target=send, args=(i, *x)) for i, x in enumerate(sent)]
+    with t.tracking.lock:
+        for x in threads:
+            x.start()
+        end = time.monotonic() + 10
+        while len(t.tracking.inbox) < len(sent) and time.monotonic() < end:
+            time.sleep(0.01)
+    for x in threads:
+        x.join(10)
+    return answers
+
+
+def test_devices_that_send_together_are_stored_together_and_each_gets_its_own_answer(url, clock, monkeypatch):  # noqa: F811
+    t = live(url, clock)
+    t.tracking.add_device(IMEI, "TR-0", "Eva")
+    t.tracking.add_device(IMEI2, "TR-1", "Eva")
+    saves, save = [], t.store.save_locations
+    monkeypatch.setattr(t.store, "save_locations", lambda p: saves.append(len(p)) or save(p))
+    # one device twice, newest first, and one nobody knows
+    sent = [(IMEI, [at(t, NEAR, 0)]), ("356307042441021", [at(t, RIGA)]), (IMEI2, [at(t, RIGA)]), (IMEI, [at(t, RIGA, 5)])]
+    assert together(t, sent) == [True, False, True, True] and saves == [3]
+    assert shown(t)["lat"] == NEAR[0] and shown(t, "TR-1")["lat"] == RIGA[0]
+    assert len(t.store.locations("TR-0", 0, 1e12)) == 2 and t.tracking.inbox == []
+    go(t, clock, 5)
+    again = [(IMEI, [at(t, RIGA)]), (IMEI2, [at(t, NEAR)])]
+    monkeypatch.setattr(t.store, "save_locations", lambda p: 1 / 0)
+    assert [type(x) for x in together(t, again)] == [ZeroDivisionError] * 2, "nobody is told it was kept"
+    monkeypatch.setattr(t.store, "save_locations", save)
+    assert together(t, again) == [True, True] and shown(t)["lat"] == RIGA[0]
+
+
+def test_one_device_that_cannot_be_stored_does_not_hold_up_the_others(url, clock, monkeypatch):  # noqa: F811
+    t = live(url, clock)
+    t.tracking.add_device(IMEI, "TR-0", "Eva")
+    t.tracking.add_device(IMEI2, "TR-1", "Eva")
+    save, calls = t.store.save_locations, []
+
+    def picky(points):
+        calls.append(len(points))
+        if any(vid == "TR-0" for vid, _ in points):
+            raise ValueError("bad data")
+        save(points)
+    monkeypatch.setattr(t.store, "save_locations", picky)
+    bad, good = together(t, [(IMEI, [at(t, RIGA)]), (IMEI2, [at(t, NEAR)])])
+    assert isinstance(bad, ValueError) and good is True
+    assert shown(t, "TR-1")["lat"] == NEAR[0] and len(t.store.locations("TR-1", 0, 1e12)) == 1
+
+    def away(points):
+        calls.append(len(points))
+        raise OperationalError("insert", {}, Exception("away"))
+    go(t, clock, 5)
+    calls.clear()
+    monkeypatch.setattr(t.store, "save_locations", away)
+    answers = together(t, [(IMEI, [at(t, RIGA)]), (IMEI2, [at(t, RIGA)])])
+    assert [type(x) for x in answers] == [OperationalError] * 2 and len(calls) == 1, "no waiting for the database once per device"
 
 
 def test_the_driver_confirms_the_arrival_and_gps_only_hints(url, clock):  # noqa: F811

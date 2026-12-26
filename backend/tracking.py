@@ -19,6 +19,8 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.exc import OperationalError
+
 from . import sealed
 from .services import haversine
 from .trackers.base import AccountProblem, RateLimited, Reading, TrackerError, WrongKey
@@ -101,6 +103,7 @@ class Tracking:
         self.company, self.world, self.store = company, world, store
         self.clock, self.transport = clock or (lambda: datetime.now(UTC)), transport
         self.lock = threading.RLock()
+        self.inbox, self.inbox_lock = [], threading.Lock()      # see take_device
         self.wake = threading.Event()         # something changed: ask now
         self.tracks, self.saved = {}, {}      # per vehicle: its Track, and (time, lat, lon) of the last stored point
         self.gaps = {}                        # vehicle -> (unit, start, end): a stored route still to ask for
@@ -167,13 +170,51 @@ class Tracking:
         return True
 
     def take_device(self, imei, readings):
-        """From the Teltonika gateway. False if the device isn't in a vehicle of this company (any more)."""
+        """From the Teltonika gateway. False if the device isn't in a vehicle of this company (any more).
+        Many devices send at the same moment, each in its own request. Whoever gets the lock stores what all of them
+        brought in one transaction: one save each made them wait in line until no thread was left for other requests."""
+        mine = {"imei": imei, "readings": readings, "done": False, "ok": False, "error": None}
+        with self.inbox_lock:
+            self.inbox.append(mine)
         with self.lock:
-            vid = self.store.devices().get(imei)
-            if vid is None or vid not in self.world.vehicles:
-                return False
-            self.take({vid: readings}, "teltonika")
-            return True
+            if not mine["done"]:
+                self._take_inbox()
+        if mine["error"]:
+            raise mine["error"]
+        return mine["ok"]
+
+    def _take_inbox(self):
+        """Call under self.lock. Every request gets its own answer. If storing them together failed, each vehicle is
+        tried alone, so one device with bad data never holds up the others; not if the database itself is away."""
+        with self.inbox_lock:
+            waiting, self.inbox = self.inbox, []
+        try:
+            devices, by_vehicle = self.store.devices(), {}
+            for m in waiting:
+                vid = devices.get(m["imei"])
+                m["ok"] = vid is not None and vid in self.world.vehicles
+                if m["ok"]:
+                    by_vehicle.setdefault(vid, []).extend(m["readings"])
+                    m["vid"] = vid
+            try:
+                if by_vehicle:
+                    self.take(by_vehicle, "teltonika")
+            except OperationalError:
+                raise
+            except Exception:  # noqa: BLE001 - see above
+                for vid, readings in by_vehicle.items():
+                    try:
+                        self.take({vid: readings}, "teltonika")
+                    except Exception as e:  # noqa: BLE001 - raised again in the requests of this vehicle
+                        for m in waiting:
+                            if m.get("vid") == vid:
+                                m["error"] = e
+        except Exception as e:  # noqa: BLE001 - raised again in each request
+            for m in waiting:
+                m["error"] = e
+        finally:
+            for m in waiting:
+                m["done"] = True
 
     def take_phone(self, vid, reading):
         """From a driver's live location in Telegram. False if the vehicle has a real tracker: a vehicle has one source."""
