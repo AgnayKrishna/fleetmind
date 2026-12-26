@@ -1,36 +1,34 @@
-# 5-minute demo script
+# Showing FleetMind in 5 minutes
 
-**Before class (at home):** set the PC to never sleep, run `share.bat`, and send yourself the `https://...trycloudflare.com/?key=...` link (WhatsApp or email). Open it on your phone to check the badge says 🤖 Claude.
-**In class:** open the link on the university PC about 3 minutes early so trucks are already on the road. Keep speed on 2×.
-**Backup plan:** if the tunnel fails, open the Railway / GitHub Pages link (rules mode), and keep a screen recording of the Claude version on a USB stick.
+The demo company is a simulation: 30 made-up vehicles, made-up customers and prices. Say so at the start.
 
-**0:00 – 0:40 · The problem**
-"Fleet managers in Latvia juggle trucks, drivers, fuel and breakdowns all day. FleetMind gives them a team of AI agents: an Orchestrator and four specialists for routes, dispatch, maintenance and fuel costs."
-Point at the map: 30 real vehicles, real OpenStreetMap roads, live Riga weather, real diesel price of €2.08.
+## Before the demo
 
-**0:40 – 1:30 · Routine work runs itself**
-Scroll the Agent activity panel: new orders get assigned, drivers take their mandatory break after 4.5 hours, low-battery EVs go for a charge. "These happen every minute, so they're fast rules. The LLM agents step in for exceptions."
+1. On your own PC, run `share.bat`. It asks for a demo password and then shows a link like `https://something.trycloudflare.com`.
+2. Add `/?key=` and the demo password to the link, and send it to yourself. Changes need this password; looking doesn't.
+   The link is new each time you run `share.bat`.
+3. Set the PC to never sleep. Keep both windows open.
+4. Open the link on the other computer a few minutes early, so trucks are already on the road. Sign in as `admin`.
+5. As a backup, have a screen recording ready, or a copy on a server ([DEPLOY.md](DEPLOY.md)).
 
-**1:30 – 2:20 · Traffic jam (auto-applied)**
-Click **🚧 Traffic jam**. A red zone appears on the map. Read the log: the Orchestrator calls the Route Agent and the Fuel & Cost Agent, they compare the detour against the delay, and the reroute is applied **automatically** because it's low risk.
+To use Claude in the demo, install Claude Code on your PC and sign in with it once. Without it the rules decide, and everything
+below still works.
 
-**2:20 – 3:40 · Breakdown (human approval)**
-Click **🔧 Breakdown**. The Maintenance Agent diagnoses the fault, the Dispatch Agent ranks replacement trucks, and the Orchestrator flags it as **high risk** (cargo transfer + tow cost). It shows up under *Waiting for your approval* with a recommendation. Click **Approve** and watch the new truck head to the breakdown site.
-Key point: "The AI can only choose from options the rules engine already checked (capacity, driver hours, EV range), and it can raise the risk level but never lower it."
+## By hand
 
-**3:40 – 4:30 · Chat**
-Open **💬 Ask the agents** → "Which jobs are at risk and what did fuel cost today?" The Orchestrator answers from live data.
+| Time | Show | Say |
+|---|---|---|
+| 0:00 | The map | "This is the fleet. Today it is simulated; a real company sees its own trucks here by GPS." |
+| 0:40 | **AI activity** | "Normal orders are given to trucks by fixed rules. Everything done automatically is listed here, and most of it has an Undo." |
+| 1:30 | The flask button at the top, **Traffic jam**. Then the activity on the map page | "The detour is cheap and low risk, so it is done at once." |
+| 2:20 | The flask button, **Breakdown**. Then **Needs you**, **Review**, and approve an option | "Moving a load to another truck is high risk, so a person decides. The rules check every option first. Claude may choose between them, but it can't skip the approval." |
+| 3:40 | Type "Which jobs are at risk?" in the search field at the top and choose **Ask the AI team** | "It answers from the live data." |
+| 4:30 | **Reports** | "On-time deliveries, cost per km, and what was decided by itself or by people." |
 
-**4:30 – 5:00 · Wrap up**
-KPI strip: on-time %, cost per km, CO₂, auto vs approved decisions. "Sonnet runs the orchestration, Haiku runs the specialists, all on a normal Claude subscription through Claude Code. The public version runs on Railway and GitHub Pages in rules mode."
+## The built-in tour
 
-**If Claude is slow:**, the same buttons still work. The rules engine answers in under a second and the log shows "rules fallback".
-
----
-
-## Built-in demo tour (new dashboard)
-
-The dashboard has its own guided 5-minute tour. Start it from the account menu (**Demo tour (5 min)**) or open the site with **`/?tour=1`** and sign in.
+The dashboard has its own guided 5-minute tour, for a simulation company. Start it from the account menu (**Demo tour (5 min)**) or
+open the site with **`/?tour=1`** and sign in.
 
 - A panel in the bottom-right corner gives each step: what is on screen, one line to say, and a timer against 5:00. **Next** moves the app by itself (page, vehicle, dialogs). Clicking Next also closes any dialog the step opened.
 - The 8 steps:
@@ -42,5 +40,5 @@ The dashboard has its own guided 5-minute tour. Start it from the account menu (
   6. what if a truck breaks down
   7. Undo teaches the team
   8. what is real and what is sample
-- **Sign in as the company admin (`admin`) for the full tour.** It then adds three sample orders tagged "Sample data" (sample customers; the Baltic Wood one loses money) and opens the email step with a sample email. With **View as guest** the tour still works, but read only: no sample orders and no email dialog.
+- **Sign in as the company admin (`admin`) for the full tour.** It then adds three sample orders tagged "Sample data" (sample customers; the Baltic Wood one loses money) and opens the email step with a sample email. Ending the tour takes these orders out again. With **View as guest** the tour still works, but read only: no sample orders and no email dialog.
 - Everything made up is tagged "Sample data". The last step says what is real (routing, EU driving-time rules, decision rules) and what is sample (fleet, customers, prices, fuel stations).
