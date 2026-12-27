@@ -96,6 +96,8 @@ def serve(port, fake, probe):
     threading.Thread(target=watch, daemon=True).start()
     if os.getenv("LOAD_PROFILE"):
         threading.Thread(target=sample_stacks, args=(os.environ["LOAD_PROFILE"],), daemon=True).start()
+    if os.getenv("LOAD_MEMORY"):
+        threading.Thread(target=sample_memory, args=(os.environ["LOAD_MEMORY"],), daemon=True).start()
     out.write(json.dumps(["pid", time.time(), "", os.getpid()]) + "\n")
     server.run()
 
@@ -125,6 +127,35 @@ def sample_stacks(path):
         if rounds % 200 == 0:
             Path(path).write_text(json.dumps({"rounds": rounds, "in": sorted(seen.items(), key=lambda x: -x[1])[:60],
                                               "at": sorted(own.items(), key=lambda x: -x[1])[:60]}), encoding="utf-8")
+
+
+def sample_memory(path):
+    """Every 30 s a line of JSON: what the app keeps. python_blocks: pieces of memory that Python has in use; if they stay the
+    same while the process grows, it is memory Python did not give back, not something the app keeps. (tracemalloc would
+    name the lines of code, but makes the app too slow for this load.)"""
+    import psutil
+    while not hasattr(sys.modules.get("backend.app"), "tenants"):
+        time.sleep(0.5)
+    from backend import services
+    me, began = psutil.Process(), time.time()
+    point = sys.getsizeof([0.1, 0.1]) + 2 * sys.getsizeof(0.1) + 8         # one [lat, lon] in a list
+    with open(path, "w", encoding="utf-8", buffering=1) as out:
+        while True:
+            with services._route_lock:
+                routes = list(services._route_cache.values())
+            worlds, now = [t.world for t in sys.modules["backend.app"].tenants.all()], time.time()
+            points = [sum(len(x["coords"]) for x in r[1]) for r in routes]
+            out.write(json.dumps({
+                "s": round(now - began), "process_mb": round(me.memory_info().rss / 1e6, 1), "python_blocks": sys.getallocatedblocks(),
+                "cached_routes": len(routes), "cached_routes_mb": round(sum(points) * point / 1e6, 1),
+                "expired_routes": sum(r[0] < now for r in routes),
+                "expired_routes_mb": round(sum(n for n, r in zip(points, routes) if r[0] < now) * point / 1e6, 1),
+                "driving_points": sum(len(v["route"]) for w in worlds for v in list(w.vehicles.values())),
+                "orders": sum(len(w.jobs) for w in worlds), "approvals": sum(len(w.approvals) for w in worlds),
+                "log_lines": sum(len(w.log) for w in worlds), "actions": sum(len(w.actions) for w in worlds),
+                "events": sum(len(w.autonomy_events) + len(w.report_events) + len(w.audit_events) for w in worlds)}) + "\n")
+            del routes, worlds
+            time.sleep(30)
 
 
 # ==================== the stand-in for TomTom and Open-Meteo ====================
@@ -614,6 +645,8 @@ def run(a):
     Path(f"{profile}.go").unlink(missing_ok=True)
     if a.profile:
         env["LOAD_PROFILE"] = str(profile)
+    if a.memory:
+        env["LOAD_MEMORY"] = str(OUT / "memory.jsonl")
     proc, log = None, open(folder / "server.log", "w+", encoding="utf-8", errors="replace")
     try:
         proc = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--serve", str(port), "--fake",
@@ -633,7 +666,7 @@ def run(a):
         show(result)
         if result["server_errors"]:
             print("the server logged errors, the first:", result["server_errors"][0])
-        print(f"saved: {out}" + (f"\nprofile: {profile}" if a.profile else ""))
+        print(f"saved: {out}" + (f"\nprofile: {profile}" if a.profile else "") + (f"\nmemory: {OUT / 'memory.jsonl'}" if a.memory else ""))
         return result
     finally:
         if proc:
@@ -652,6 +685,7 @@ def main(argv=None):
     p.add_argument("--database-url", help="an EMPTY PostgreSQL database; default: a temporary SQLite file")
     p.add_argument("--out", help="where to write the JSON file; default: .tmp/load/")
     p.add_argument("--profile", action="store_true", help="also write where the server spends its time (makes it a little slower)")
+    p.add_argument("--memory", action="store_true", help="also write what the server keeps in memory, to .tmp/load/memory.jsonl")
     for hidden in ("--fake", "--probe"):
         p.add_argument(hidden, help=argparse.SUPPRESS)
     p.add_argument("--serve", type=int, help=argparse.SUPPRESS)
