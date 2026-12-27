@@ -161,7 +161,7 @@ class Story:
         try:
             do()
         except Exception as e:  # noqa: BLE001 - written down; the next steps still show what works without it
-            s |= {"ok": False, "error": f"{type(e).__name__}: {re.sub(r"\s+", " ", str(e))[:600]}"}
+            s |= {"ok": False, "error": type(e).__name__ + ": " + re.sub(r"\s+", " ", str(e))[:600]}
         w = self.windows.get(who)
         if w:
             s["said"] = w.page.evaluate("[...document.querySelectorAll('[data-sonner-toast], [role=alert]')].map(e => e.innerText.trim()).filter(Boolean)")
