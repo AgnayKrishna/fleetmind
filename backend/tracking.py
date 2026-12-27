@@ -190,7 +190,7 @@ class Tracking:
         with self.inbox_lock:
             waiting, self.inbox = self.inbox, []
         try:
-            devices, by_vehicle = self.store.devices(), {}
+            devices, by_vehicle = self.store.devices({m["imei"] for m in waiting}), {}
             for m in waiting:
                 vid = devices.get(m["imei"])
                 m["ok"] = vid is not None and vid in self.world.vehicles

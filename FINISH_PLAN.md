@@ -123,7 +123,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
   First review done and fixed (24 Dec). Python package audit done (24 Dec, against osv.dev): nothing the app
   can reach. Second look done and fixed (25 Dec). Short look at what was merged after it done (26 Dec): one finding, fixed.
 - [x] Error logging without personal data, a health check that tests the database, and an admin status page.
-- [ ] Load test: 5 companies with 100 vehicles each for 10 minutes. Record speed and memory, fix the worst problem.
+- [x] Load test: 5 companies with 100 vehicles each for 10 minutes. Record speed and memory, fix the worst problem.
 - [x] Drafts of a privacy notice, driver information sheet and data processing agreement, marked "Draft, needs a lawyer".
 
 ## Block 5: finish the product

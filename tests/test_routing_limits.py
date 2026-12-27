@@ -251,6 +251,34 @@ def test_full_caches_drop_only_the_oldest(net, monkeypatch):
     assert net.calls.count("tiles") == 3 and [k[2] for k in services._tile_cache] == [2, 3]
 
 
+def test_what_ran_out_leaves_memory(net, monkeypatch):
+    """A route takes about 0.1 MB and the next one is from another place, so an old one is never asked for again."""
+    now = [1_800_000_000.0]
+    monkeypatch.setattr(services.time, "time", lambda: now[0])
+    for i in range(5):
+        source((A[0] + i / 100, A[1]), B)
+        services.tomtom_tile("traffic", 8, i, 78)
+    now[0] += services.LIVE_ROUTE_S - 1
+    source(A, C)
+    assert len(services._route_cache) == 6                    # still good, so still there
+    now[0] += 2
+    source(C, B)
+    assert len(services._route_cache) == 2
+    now[0] += services.TILE_CACHE_S
+    services.tomtom_tile("traffic", 8, 9, 78)
+    assert [k[2] for k in services._tile_cache] == [9]
+
+
+def test_roads_without_traffic_do_not_run_out(net, monkeypatch):
+    monkeypatch.setenv("ROUTING_PROVIDER", "osrm")
+    now = [1_800_000_000.0]
+    monkeypatch.setattr(services.time, "time", lambda: now[0])
+    source(A, B)
+    now[0] += 86400
+    source(A, C)
+    assert len(services._route_cache) == 2
+
+
 def test_a_fallback_route_is_replaced_when_live_traffic_is_back(net, monkeypatch):
     now = [1_800_000_000.0]
     monkeypatch.setattr(services.time, "time", lambda: now[0])

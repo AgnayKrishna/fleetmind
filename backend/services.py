@@ -238,6 +238,15 @@ def _put(cache, key, value, size):
         del cache[next(iter(cache))]
 
 
+def _put_until(cache, key, until, value, size):
+    """Like _put, for answers that are good until a moment: those that ran out go now. A live route is about 0.1 MB and is
+    asked from where a vehicle is, so hardly ever again; waiting for `size` newer ones would keep 0.5 GB of them."""
+    now = time.time()
+    for k in [k for k, (end, _) in cache.items() if end <= now]:
+        del cache[k]
+    _put(cache, key, (until, value), size)
+
+
 def vehicle_profile(v, cargo_kg=0, hazmat=False):
     """Truck routing parameters for one vehicle (dimensions in m, weight in kg: now, and the most it may weigh)."""
     return {"height_m": v["height_m"], "width_m": v["width_m"], "length_m": v["length_m"],
@@ -501,7 +510,7 @@ def _plan(key, a, b, alternatives, vehicle):
     # OSRM standing in for TomTom / HERE is also only kept for 5 minutes, so live traffic comes back after an outage
     until = float("inf") if chain[0] == "osrm" else time.time() + LIVE_ROUTE_S
     with _route_lock:
-        _put(_route_cache, key, (until, routes), ROUTE_CACHE_MAX)
+        _put_until(_route_cache, key, until, routes, ROUTE_CACHE_MAX)
     return routes
 
 
@@ -550,7 +559,7 @@ def tomtom_tile(layer, z, x, y):
 
     def cached():
         hit = _tile_cache.get(k)
-        return hit[1] if hit and time.time() - hit[0] < TILE_CACHE_S else None
+        return hit[1] if hit and time.time() < hit[0] else None
     return _shared(("tile", *k), cached, lambda: _fetch_tile(k))
 
 
@@ -567,7 +576,7 @@ def _fetch_tile(k):
         return None
     _succeeded("tomtom_tiles")
     with _route_lock:
-        _put(_tile_cache, k, (time.time(), r.content), TILE_CACHE_MAX)
+        _put_until(_tile_cache, k, time.time() + TILE_CACHE_S, r.content, TILE_CACHE_MAX)
     return r.content
 
 
