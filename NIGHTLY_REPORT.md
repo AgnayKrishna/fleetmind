@@ -1148,3 +1148,23 @@ Newest at the bottom.
 - The invoice PDF is in English, also for LV and RU companies. Should it follow the company's language?
 - On a breakdown card, a dispatcher may pick "Wait for repair" (cost unknown) when the known costs are within their limit.
   Say so if only the admin should.
+
+## 2026-12-27, finish plan: ninth run
+
+**Load test: done and in `nightly`.** 5 companies with 100 vehicles each, 10 minutes, SQLite, with nothing else running on this PC:
+
+| | 26 December | 27 December, after the fixes |
+|---|---|---|
+| Requests, errors | 36,203, none | 36,137, none |
+| Memory at the start, end, most | 147, 321, 321 MB, climbing | 150, 226, 228 MB, level |
+| GPS message, p50 / p95 / p99 | 32 / 261 / 545 ms | 25 / 141 / 323 ms |
+| Dashboard update (`/api/state`), p50 / p95 / p99 | 40 / 212 / 392 ms | 39 / 195 / 315 ms |
+| Driver page, p50 / p95 / p99 | 10 / 70 / 199 ms | 10 / 50 / 163 ms |
+| Server CPU, of one core | 54% | 51% |
+
+- The worst problem was memory. Routes with live traffic are good for 5 minutes, but stayed until 5,000 newer ones came: up to about
+  0.5 GB. Now they go when they run out. In a 22-minute run without the fix memory reached 451 MB and was still climbing.
+- Second fix: each GPS message read every device of the company from the database; now only the ones that sent.
+- In that same 22-minute run, with other work on the PC, the GPS p95 was 5 s. The cause wasn't found; it didn't come back.
+- Left as it is: delivered orders and decided approvals stay in memory until a restart. That grows slowly, but has no limit.
+- Not tested under load: PostgreSQL, and a rented server, which is often slower than this PC.
