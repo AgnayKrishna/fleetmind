@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="208" height="22" viewBox="0 0 208 22" role="img" aria-label="status: not for real drivers yet">
+  <rect width="208" height="22" rx="6" fill="#F2A42B"/>
+  <path d="M6 0H54V22H6a6 6 0 0 1-6-6V6a6 6 0 0 1 6-6z" fill="#3A3D44"/>
+  <g font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">
+    <text x="27" y="15" fill="#FFFFFF" textLength="38" lengthAdjust="spacingAndGlyphs">status</text>
+    <text x="131" y="15" fill="#1C1408" textLength="138" lengthAdjust="spacingAndGlyphs">not for real drivers yet</text>
+  </g>
+</svg>

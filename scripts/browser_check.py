@@ -64,7 +64,7 @@ class Site:
         def no_outside(*_a, **_k):
             raise httpx.ConnectError("browser_check never leaves this PC")
         httpx.get = httpx.post = no_outside
-        services._osrm = lambda a, b, alternatives: [r | {"source": "osrm"} for r in services._straight_routes(a, b, alternatives)]
+        services._osrm = self.routes
         services.get_weather = lambda *_a, **_k: {"temp_c": 4.0, "precip_mm": 0, "snow_cm": 0, "wind_kmh": 12, "code": 3,
                                                   "text": "Overcast", "source": "Open-Meteo (live)"}
         from backend import app as backend
@@ -89,6 +89,11 @@ class Site:
             self.__exit__()
             raise
         return self
+
+    def routes(self, a, b, alternatives):
+        """Instead of asking the OSRM server: straight lines."""
+        from backend import services
+        return [r | {"source": "osrm"} for r in services._straight_routes(a, b, alternatives)]
 
     def __exit__(self, *_):
         self.server.should_exit = True
@@ -262,11 +267,11 @@ console.log(JSON.stringify(out))"""
 class Walk:
     """A window of one role, language, width and theme. `go` opens a page, `press` a button by the key of its text."""
 
-    def __init__(self, site, browser, role, lang="en", width=390, theme="light", motion="no-preference"):
+    def __init__(self, site, browser, role, lang="en", width=390, theme="light", motion="no-preference", scale=1):
         self.site, self.role, self.lang, self.width, self.theme = site, role, lang, width, theme
         self.problems, self.dirty, self.stays_open, self.offline = [], True, False, False
         self.ctx = browser.new_context(viewport={"width": width, "height": HEIGHT.get(width, 844)}, reduced_motion=motion,
-                                       has_touch=width < 1024, locale="en-GB")
+                                       has_touch=width < 1024, locale="en-GB", device_scale_factor=scale)
         self.ctx.route(lambda url: not url.startswith(site.url) and not url.startswith(("blob:", "data:")), self._outside)
         if role and role not in ("guest", "new"):
             site.call(role, "/api/auth/language", {"lang": lang})
