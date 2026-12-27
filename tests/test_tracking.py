@@ -207,6 +207,18 @@ def test_devices_that_send_together_are_stored_together_and_each_gets_its_own_an
     assert together(t, again) == [True, True] and shown(t)["lat"] == RIGA[0]
 
 
+def test_only_the_devices_that_sent_are_looked_up(url, clock, monkeypatch):  # noqa: F811
+    """With 100 vehicles, reading the whole list for every message took longer than storing it."""
+    t = live(url, clock)
+    t.tracking.add_device(IMEI, "TR-0", "Eva")
+    t.tracking.add_device(IMEI2, "TR-1", "Eva")
+    read, devices = [], t.store.devices
+    monkeypatch.setattr(t.store, "devices", lambda *a: read.append(devices(*a)) or read[-1])
+    assert t.tracking.take_device(IMEI, [at(t, RIGA)]) and read == [{IMEI: "TR-0"}]
+    other = t.store.for_company("other")
+    assert other.devices([IMEI]) == {} and t.store.devices([]) == {}, "never one of another company"
+
+
 def test_one_device_that_cannot_be_stored_does_not_hold_up_the_others(url, clock, monkeypatch):  # noqa: F811
     t = live(url, clock)
     t.tracking.add_device(IMEI, "TR-0", "Eva")

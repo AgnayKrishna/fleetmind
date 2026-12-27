@@ -1279,11 +1279,13 @@ class Store:
             self._note(s, note)
             s.execute(delete(Tracker).where(Tracker.company == self.company, Tracker.provider == provider))
 
-    def devices(self):
-        """{imei: vehicle} of this company."""
+    def devices(self, imeis=None):
+        """{imei: vehicle} of this company. imeis: only these."""
+        q = select(GpsDevice.imei, GpsDevice.vehicle).where(GpsDevice.company == self.company).order_by(GpsDevice.imei)
+        if imeis is not None:
+            q = q.where(GpsDevice.imei.in_(list(imeis)))
         with Session(self.engine) as s:
-            return {d.imei: d.vehicle for d in
-                    s.scalars(select(GpsDevice).where(GpsDevice.company == self.company).order_by(GpsDevice.imei))}
+            return {imei: vehicle for imei, vehicle in s.execute(q)}
 
     def add_device(self, imei, vehicle, by=None, note=None):
         """False if the device is already in use, here or in another company."""
