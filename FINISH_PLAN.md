@@ -134,7 +134,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
 - [x] Undo for "Replace the sample fleet".
 - [x] Full walkthrough in the headless browser as super admin, admin, dispatcher, driver and guest, for a brand new company from setup to PDF invoice. Fix what breaks.
 - [x] README, DEPLOY.md and a one-page guide each for admin, dispatcher and driver.
-- [ ] Redesign README.md so it looks professional on GitHub. Plain, natural writing. No claim the code doesn't support.
+- [x] Redesign README.md so it looks professional on GitHub. Plain, natural writing. No claim the code doesn't support.
   - Top: the FleetMind logo (if there is no logo file, make an SVG in the Baltic Amber style, `design/DESIGN.md`, readable on
     GitHub's light and dark pages), one line saying what it does, and a few badges. Badges only for things that are true and
     checked; no "build passing" badge without a real build on GitHub.
@@ -147,7 +147,7 @@ All worktree steps go through `.venv/Scripts/python.exe scripts/wt.py` (run it w
   - Keep the "What is not proven yet" section, the setup steps and the links to all the guides, DEPLOY.md and DEMO.md.
   - After the push, check the page as GitHub shows it on the `nightly` branch, light and dark, desktop and phone width: every
     image loads, the diagrams draw, every link works. If GitHub can't be opened, say so in NIGHTLY_REPORT.md.
-- [ ] `OWNER_CHECKLIST.md`, last of all: a short list, in plain words and in order, of what the owner must do before release.
+- [x] `OWNER_CHECKLIST.md`, last of all: a short list, in plain words and in order, of what the owner must do before release.
   From "What only the owner can do" below, DEPLOY.md and the open "For the owner" questions in NIGHTLY_REPORT.md. No keys.
 
 ## Block 6: release (only after the owner has checked the screens and says yes)

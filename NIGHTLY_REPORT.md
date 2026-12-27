@@ -1168,3 +1168,17 @@ Newest at the bottom.
 - In that same 22-minute run, with other work on the PC, the GPS p95 was 5 s. The cause wasn't found; it didn't come back.
 - Left as it is: delivered orders and decided approvals stay in memory until a restart. That grows slowly, but has no limit.
 - Not tested under load: PostgreSQL, and a rented server, which is often slower than this PC.
+
+**README: done and in `nightly`.** Logo, pictures from a throwaway database with made-up data, roles, two diagrams and counted
+numbers. `scripts/readme_shots.py` makes the pictures again. Checked on GitHub on the `nightly` branch, signed out, light and dark, at
+1280 and 390 px: all pictures load, both diagrams draw, all 35 links work. `scripts/walkthrough.py` no longer needs Python 3.12.
+
+**`OWNER_CHECKLIST.md`: done.** What the owner must do before release, in order, with the open questions. Blocks 0 to 5 are
+finished. Block 6 waits for the owner's yes.
+
+**For the owner**
+- **The GitHub repository is still public**, with the real companies' sales data in old commits and on `main`.
+- The plan says the invoice prefix, payment term and VAT can be changed in the company settings. That was never built: they are
+  fixed in `backend/invoices.py`. It wasn't a task in the list, so it was missed. Should it be built before the first carrier?
+- Small things seen and not changed: the search field's text in the top bar is cut off on some wide screens, and
+  `legal/README.md` still names some problems that have been fixed since, such as support access without a trace.
