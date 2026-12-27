@@ -209,12 +209,14 @@ answers, a route is a straight-line estimate and the app says so.
 
 | What | Count |
 |---|---|
-| Automatic tests | 1292 |
+| Automatic tests | 1295 |
 | Screens | 12 in the dashboard, and the driver page |
 | Pages, dialogs and menus that the browser check opens | 86 |
 | Languages | 3: English, Latvian, Russian |
 
-<!-- LOAD_TEST_NUMBERS -->
+**Load test:** 5 companies with 100 vehicles each, for 10 minutes, on one PC with SQLite. The server answered 36,137 requests without an
+error. 95% of the dashboard updates took less than 0.2 seconds, and memory stayed below 230 MB. It was not tried on a rented server
+or with PostgreSQL. To repeat it: `.venv/Scripts/python.exe scripts/load_test.py --minutes 10`.
 
 <details>
 <summary>How this was counted</summary>
